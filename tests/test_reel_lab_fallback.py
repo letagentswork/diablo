@@ -26,7 +26,7 @@ def _busy(*a, **k):
     raise RuntimeError("Gemini is overloaded right now (503)")
 
 
-LAB = {"summary": "s", "hook": "h", "why_it_works": ["w"], "ideas": [], "recommendation": "r", "questions": ["q?"]}
+LAB = {"summary": "s", "lesson": "l", "builds": [], "recommendation": "r", "questions": ["q?"]}
 
 
 def test_busy_gemini_gives_heard_take_and_queues_retry(monkeypatch, tmp_path):
@@ -37,7 +37,7 @@ def test_busy_gemini_gives_heard_take_and_queues_retry(monkeypatch, tmp_path):
     monkeypatch.setattr(llm, "_backup", lambda prompt, *a: seen.setdefault("p", prompt) and json.dumps(LAB))
     assert reel_lab.start(url="https://www.instagram.com/reel/X/") == "asked"
     assert "AI receptionist" in seen["p"] and "books calls" in seen["p"]
-    assert "overloaded" in sent[-1] and "Reel dissected" in sent[-1]
+    assert "overloaded" in sent[-1] and "What we can learn" in sent[-1]
     with db.connect() as conn:
         job = json.loads(db.kv_get(conn, reel_lab.RETRY))
     assert job["url"].endswith("/reel/X/")

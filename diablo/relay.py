@@ -119,6 +119,8 @@ def push_brief() -> bool:
             db.kv_set(conn, "hq_link", data.get("link", ""))
             if data.get("title"):  # he renamed himself in chat; keep GitHub-side messages in step
                 db.kv_set(conn, "owner_title", data["title"])
+            if isinstance(data.get("notes"), list):  # what he told Diablo to remember: every brain follows it
+                db.kv_set(conn, "owner_notes", json.dumps(data["notes"][-30:]))
         return True
     except Exception as e:  # noqa: BLE001 - never break a run over this
         log.warning("Brief push failed: %s", e)

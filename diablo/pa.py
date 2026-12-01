@@ -63,6 +63,39 @@ def title() -> str:
         return db.kv_get(conn, "owner_title") or cfg().get("owner_title", "my lord")
 
 
+def notes() -> list[str]:
+    """What the owner told Diablo to remember in chat (synced from the Worker on every run)."""
+    with db.connect() as conn:
+        try:
+            return [str(n) for n in json.loads(db.kv_get(conn, "owner_notes") or "[]")]
+        except ValueError:
+            return []
+
+
+def notes_text() -> str:
+    n = notes()
+    return ("THE OWNER'S STANDING INSTRUCTIONS (always follow these):\n" + "\n".join(f"- {x}" for x in n)) if n else ""
+
+
+SYSTEMS = ("reel factory (research -> hooks -> script -> fact-check -> render -> owner approval -> post), "
+           "cross-posting to YouTube Shorts/Threads/Bluesky/Facebook, comment & DM keyword replies, trial reels "
+           "(A/B hooks), guides site + SEO blog, newsletter (Kit), Telegram PA chat, reel lab, daily growth "
+           "proposals, Tempest HQ dashboard, affiliate desk, digital products (Gumroad), lead capture & audits for "
+           "Offdefault, long-form YouTube, security scans, self-fix engineer, standing work for idle agents, "
+           "free AI pool (Gemini, Gemma, Workers AI)")
+
+
+def capabilities() -> str:
+    """What Tempest already has: every agent with its role, plus the systems. For 'do we already have it?'."""
+    from . import team
+
+    agents = []
+    for name in team.enabled():
+        mod = team.load(name)
+        agents.append(f"- {name.title()}: {getattr(mod, 'ROLE', '') if mod else ''}")
+    return "AGENTS:\n" + "\n".join(agents) + "\nSYSTEMS: " + SYSTEMS
+
+
 def tempest() -> list[dict]:
     """The owner's companies with their goal and latest number (Let Agents Work's comes from Instagram)."""
     comps = [dict(c) for c in (settings().get("tempest", {}) or {}).get("companies", [])]
@@ -146,6 +179,7 @@ def activity(limit: int = 15) -> list[dict]:
 
 def _facts() -> str:
     snap = office()
+    rules = notes_text()
     c, g = snap.get("company", {}), snap.get("company", {}).get("goal", {})
     lines = [
         f"Let Agents Work Instagram: {c.get('followers', '?')} followers; goal {g.get('target')} by {g.get('deadline')} "
@@ -193,6 +227,8 @@ def _facts() -> str:
     feed = snap.get("activity", [])[:6]
     if feed:
         lines.append("Recent activity: " + "; ".join(f["text"][:90] for f in feed))
+    if rules:
+        lines.insert(0, rules)
     return "\n".join(lines)
 
 

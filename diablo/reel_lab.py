@@ -1,14 +1,13 @@
-"""Reel lab: the owner shares a reel (Instagram's share button -> Telegram, a link, or the video file) and
-Diablo takes it apart, suggests what Tempest can do with it, asks a few questions, then builds on his answers.
+"""Reel lab: the owner shares a reel (Instagram's share button -> Telegram, a link, or the video file) so Tempest
+can LEARN from it. Not to re-make the reel: Diablo finds the skill, agent, plugin, tool or workflow behind it and
+plans our own version (which company, which agent, do we already have it, what happens once we do).
 
-1. start(): fetch the video (Telegram file, or yt-dlp for a link), shrink it if needed, ask Gemini to watch it
-   (free tier video understanding) and send the analysis + 2-3 questions. The session is kept in kv
-   "reel_lab", and pa.brief() tells the Worker's chat brain about it.
+1. start(): fetch the video (Telegram file, or yt-dlp for a link), let Gemini watch it (several free models; if all
+   are down, Whisper + caption via the free brain pool, and a second look later) and send the plan + 2-3 questions.
+   The prompt carries what Tempest already has (pa.capabilities) and the owner's standing instructions (pa.notes,
+   synced from the chat brain). The session is kept in kv "reel_lab"; the chat brain sees it.
 2. The owner answers in chat. The brain turns his answers into `/reelbuild <answers>`.
-3. build(): one LLM call turns analysis + answers into our own reel brief, queued and started at once
-   (it still comes back for his Approve before anything is posted). Tweaks are just another /reelbuild.
-
-Copying is not the goal: we take the idea and the structure, never the footage, words or branding.
+3. build(): his choices become jobs for Diablo's engineer (engineer.queue); a reel is made only if he asked for one.
 """
 from __future__ import annotations
 
@@ -34,49 +33,63 @@ MAX_INLINE = 13 * 1024 * 1024  # Gemini takes ~20 MB per request; base64 adds a 
 URL_RE = re.compile(r"https?://\S+")
 REEL_LINK = re.compile(r"(instagram\.com/(reel|reels|p|tv)/|tiktok\.com/|youtube\.com/shorts/|youtu\.be/)", re.I)
 
-ANALYSE = """You are Diablo, strategist of Tempest, the owner's group of AI-run companies:
+# What the owner wants from a shared reel (his words, 1 Dec 2026): not a copy to re-make, but what Tempest can
+# LEARN from it: the skill, agent, plugin, tool or workflow behind it, who gets it, do we have it, what it changes.
+LEARN = """You are Diablo, strategist and chief engineer of Tempest, the owner's group of AI-run companies:
 {companies}
-Watch this short video carefully (picture, on-screen text, voice, music, pacing).
+
+WHAT TEMPEST ALREADY HAS:
+{capabilities}
+
+{notes}
+
+The owner shared this reel so Tempest can LEARN from it, not to re-make the reel. Find the technique, skill, tool,
+agent, plugin, workflow or system behind it and plan how we build OUR OWN version into Tempest.
+Example of the thinking he wants: a reel shows a Claude skill that finds why some videos go viral -> we build that
+skill, give it to an agent, it takes reels from our research agent and writes new scripts and topics from what it
+learned -> more viral reels for Let Agents Work.
+{source}
 
 Return JSON only:
-{{"summary": "what happens, 2 sentences",
-  "hook": "the first 2 seconds: what grabs attention",
-  "structure": ["beat 1", "beat 2", "..."],
-  "why_it_works": ["reason", "reason"],
-  "ideas": [{{"company": "which Tempest company", "idea": "what WE could make or do with this idea (our own version,
-             never copying footage, words or branding)", "effort": "low|medium|high"}}],
-  "recommendation": "the single best move, one sentence",
-  "questions": ["2 or 3 short questions you need answered before building (which company, angle, CTA, length...)"]}}
-{caption}"""
+{{"summary": "what the reel shows, 2 sentences",
+  "lesson": "the technique/skill/tool behind it, in one sentence",
+  "builds": [{{"name": "short name of what we build",
+              "kind": "skill|agent|plugin|tool|workflow|automation",
+              "company": "which Tempest company benefits",
+              "agent": "which existing agent gets it (from the list), or 'new agent: <name idea>'",
+              "have_it": "yes / partly / no, and what we already have that is close",
+              "impact": "what happens once we have it, with numbers if you can",
+              "how": "how we build it at $0, 1-2 sentences",
+              "effort": "low|medium|high"}}],
+  "content_lesson": "one line: what our own reels can learn from how THIS reel is made (hook, format), or ''",
+  "recommendation": "which build first and why, one sentence",
+  "questions": ["2 or 3 short questions you need answered before building"]}}
+Give 2 to 4 builds, best first. Only $0 options (free tiers, open source). Never copy their footage, words or brand."""
 
-HEARD = """You are Diablo, strategist of Tempest, the owner's group of AI-run companies:
-{companies}
-The owner shared a short video (reel). You cannot see the picture this time, only:
+WATCH_SOURCE = "Watch the video carefully (picture, on-screen text, voice). {caption}"
+HEARD_SOURCE = """You cannot see the picture this time, only:
 WHAT IS SAID IN IT (speech to text): {heard}
 THE POST'S OWN TITLE / CAPTION: {post}
 THE OWNER'S NOTE: {note}
-Work only from these. Don't invent visuals; where the picture matters, ask about it in your questions.
+Work only from these; where the picture matters, ask about it in your questions."""
 
-Return JSON only:
-{{"summary": "what the reel is about, 2 sentences",
-  "hook": "how it seems to open",
-  "structure": ["beat 1", "beat 2", "..."],
-  "why_it_works": ["reason", "reason"],
-  "ideas": [{{"company": "which Tempest company", "idea": "what WE could make or do with this idea (our own version,
-             never copying footage, words or branding)", "effort": "low|medium|high"}}],
-  "recommendation": "the single best move, one sentence",
-  "questions": ["2 or 3 short questions you need answered before building"]}}"""
-
-BUILD = """You are Diablo. The owner shared a reel; here is your analysis:
+BUILD = """You are Diablo, chief engineer of Tempest. The owner shared a reel to LEARN from; your plan was:
 {analysis}
 
-His answers / decisions: {answers}
+WHAT TEMPEST ALREADY HAS:
+{capabilities}
 
-Turn this into ONE reel for us to make (our own original version). Return JSON only:
-{{"topic": "the reel's topic and angle in one line (max 200 chars), written as a brief for our scriptwriter",
-  "for_company": "which Tempest company",
-  "not_a_reel": "if his answers ask for something that is NOT a reel (an app, automation, outreach...), say what, else ''",
-  "reply": "one or two sentences to him, in your voice, about what you're building"}}"""
+{notes}
+
+His answers / decisions now: {answers}
+
+Turn this into concrete work. Return JSON only:
+{{"jobs": [{{"what": "one precise engineering job for Diablo's engineer: what to build, which agent gets it, inputs,
+             outputs, where it plugs in (e.g. 'Add a viral-pattern skill to the research agent: ...'). Max 600 chars"}}],
+  "reel_topic": "ONLY if he explicitly asked for a reel to be made: the topic, else ''",
+  "owner_steps": ["things only he can do (an account, a key, a payment), else empty"],
+  "reply": "two or three sentences to him, in your voice: what you're building and what happens next"}}
+Usually 1-3 jobs. Respect his standing instructions."""
 
 
 def current() -> dict | None:
@@ -137,11 +150,25 @@ def shrink(path: Path) -> Path:
     return small
 
 
+def _context() -> dict:
+    from . import pa
+
+    try:
+        caps = pa.capabilities()
+    except Exception:  # noqa: BLE001
+        caps = pa.SYSTEMS
+    return {"companies": _companies(), "capabilities": caps, "notes": pa.notes_text()}
+
+
+def _learn_prompt(source: str) -> str:
+    return LEARN.format(source=source, **_context())
+
+
 def analyse(video: Path, caption: str = "", post: str = "") -> dict:
     """Gemini watches the video. Tries several video models (each has its own free allowance and load)."""
     data = base64.b64encode(shrink(video).read_bytes()).decode()
     extra = (f"\nThe post's own caption: {post}" if post else "") + (f"\nThe owner's note: {caption}" if caption else "")
-    prompt = ANALYSE.format(companies=_companies(), caption=extra)
+    prompt = _learn_prompt(WATCH_SOURCE.format(caption=extra))
     models = (settings().get("reel_lab", {}) or {}).get("models") or VIDEO_MODELS
     text = llm._gemini(prompt, "You analyse short-form video for a growth team. JSON only.", models[0], 2500, True,
                        image={"mime_type": "video/mp4", "data": data}, chain=models[1:])
@@ -158,8 +185,8 @@ def analyse_heard(video: Path, caption: str = "", post: str = "") -> dict | None
         log.warning("Couldn't transcribe the reel: %s", e)
     if not (heard or post or caption):
         return None
-    prompt = HEARD.format(companies=_companies(), heard=heard or "(no speech)", post=post or "(none)",
-                          note=caption or "(none)")
+    prompt = _learn_prompt(HEARD_SOURCE.format(heard=heard or "(no speech)", post=post or "(none)",
+                                               note=caption or "(none)"))
     system = "You analyse short-form video for a growth team. JSON only."
     try:
         if llm.backup_ready():
@@ -204,20 +231,70 @@ def retry_pending() -> bool:
 
 
 def message(lab: dict, rewatched: bool = False) -> str:
-    ideas = "\n".join(f"• <b>{fmt.esc(i.get('company', ''))}</b>: {fmt.esc(i.get('idea', ''))} "
-                      f"<i>({fmt.esc(i.get('effort', '?'))} effort)</i>" for i in lab.get("ideas", [])[:4])
+    builds = []
+    for b in lab.get("builds", [])[:4]:
+        builds.append(
+            f"• <b>{fmt.esc(b.get('name', ''))}</b> <i>({fmt.esc(b.get('kind', ''))}, "
+            f"{fmt.esc(b.get('effort', '?'))} effort)</i>\n"
+            f"   For: {fmt.esc(b.get('company', ''))} · Agent: {fmt.esc(b.get('agent', ''))}\n"
+            f"   Do we have it? {fmt.esc(b.get('have_it', ''))}\n"
+            f"   If we have it: {fmt.esc(b.get('impact', ''))}\n"
+            f"   How: {fmt.esc(b.get('how', ''))}")
     qs = "\n".join(f"{n}. {fmt.esc(q)}" for n, q in enumerate(lab.get("questions", [])[:3], 1))
-    why = "; ".join(lab.get("why_it_works", [])[:3])
+    content = f"\n<b>For our own reels:</b> {fmt.esc(lab['content_lesson'])}\n" if lab.get("content_lesson") else ""
     return fmt.Html(
-        ("<b>🔬 Now I've watched it properly</b>\n" if rewatched else "<b>🔬 Reel dissected</b>\n")
+        ("<b>🔬 Now I've watched it properly</b>\n" if rewatched else "<b>🔬 What we can learn from this reel</b>\n")
         + ("<i>Google's video eye was overloaded, so this first take comes from what is said in the reel and its "
            "caption. I'll watch the picture at my next check and tell you if it changes anything.</i>\n\n"
            if lab.get("watched") is False else "")
-        + f"{fmt.esc(lab.get('summary', ''))}\n\n"
-        f"<b>Hook:</b> {fmt.esc(lab.get('hook', ''))}\n<b>Why it works:</b> {fmt.esc(why)}\n\n"
-        f"<b>What Tempest can do with it</b>\n{ideas}\n\n"
-        f"<b>My pick:</b> {fmt.esc(lab.get('recommendation', ''))}\n\n"
-        f"<b>Before I build, tell me:</b>\n{qs}\n\n<i>Just reply in your own words.</i>")
+        + f"{fmt.esc(lab.get('summary', ''))}\n\n<b>The lesson:</b> {fmt.esc(lab.get('lesson', ''))}\n\n"
+        + "<b>What we can build</b>\n" + "\n\n".join(builds) + "\n" + content
+        + f"\n<b>My pick:</b> {fmt.esc(lab.get('recommendation', ''))}\n\n"
+        + f"<b>Before I build, tell me:</b>\n{qs}\n\n<i>Reply in your own words; my engineer builds what you choose.</i>")
+
+
+def build(answers: str) -> str:
+    """Owner answered: his choices become engineer jobs (and a reel only if he asked for one)."""
+    lab = current()
+    if not lab:
+        return "I have no shared reel open right now. Send me one first, and I'll take it apart."
+    keep = {k: lab.get(k) for k in ("summary", "lesson", "builds", "recommendation", "questions")}
+    ctx = _context()
+    plan = llm.ask_json(BUILD.format(analysis=json.dumps(keep, ensure_ascii=False)[:5000], answers=answers[:1500],
+                                     capabilities=ctx["capabilities"], notes=ctx["notes"]), max_tokens=2500)
+    from . import engineer
+
+    jobs = [str(j.get("what") or "").strip() for j in (plan.get("jobs") or []) if isinstance(j, dict)]
+    jobs = [j for j in jobs if j][:3]
+    made = [engineer.queue(j, "reel_lab", detail=f"From a reel the owner shared: {lab.get('summary', '')[:400]}")
+            for j in jobs]
+    topic = str(plan.get("reel_topic") or "").strip()[:280]
+    started = None
+    if topic:
+        with db.connect() as conn:
+            q = json.loads(db.kv_get(conn, "queue", "[]"))
+            if topic not in q:
+                db.kv_set(conn, "queue", json.dumps(q + [topic]))
+        from .ceo import start_make_now
+
+        started = start_make_now()
+    lab["status"] = "building"
+    lab["builds_done"] = (lab.get("builds_done") or []) + [
+        {"answers": answers[:500], "jobs": [j["id"] for j in made], "reel": topic,
+         "at": datetime.now(timezone.utc).isoformat()}]
+    _save(lab)
+    msg = str(plan.get("reply") or "On it.").strip()
+    if made:
+        msg += "\n\n🛠 For my engineer:\n" + "\n".join(f"#{j['id']}: {j['what'][:140]}" for j in made)
+        msg += "\nSafe changes ship on their own once the tests pass; risky ones come to you for a tap."
+    if topic:
+        msg += "\n\n🎬 Reel: " + topic + (" (started now)" if started else " (queued)")
+    steps = [str(s) for s in (plan.get("owner_steps") or []) if s]
+    if steps:
+        msg += "\n\n👤 Your part:\n" + "\n".join(f"{n}. {s}" for n, s in enumerate(steps, 1))
+    if not made and not topic and not steps:
+        msg += "\n\nTell me which of the builds you want, and I'll hand it to my engineer."
+    return msg
 
 
 def start(url: str | None = None, file_id: str | None = None, caption: str = "", retry: bool = False) -> str:
@@ -263,42 +340,11 @@ def start(url: str | None = None, file_id: str | None = None, caption: str = "",
         shutil.rmtree(work, ignore_errors=True)
     if lab.get("watched"):
         _clear_retry()
-    lab.update(url=url or "", status="asking", at=datetime.now(timezone.utc).isoformat(), builds=[])
+    lab.update(url=url or "", status="asking", at=datetime.now(timezone.utc).isoformat())
     _save(lab)
     telegram.send(message(lab, rewatched=retry))
     return "asked"
 
-
-def build(answers: str) -> str:
-    """Owner answered (or asked for a tweak). Queues our own reel and starts it now."""
-    lab = current()
-    if not lab:
-        return "I have no shared reel open right now. Send me one first, and I'll dissect it."
-    keep = {k: lab.get(k) for k in ("summary", "hook", "structure", "why_it_works", "ideas", "recommendation")}
-    plan = llm.ask_json(BUILD.format(analysis=json.dumps(keep, ensure_ascii=False)[:4000], answers=answers[:1500]))
-    topic = str(plan.get("topic") or "").strip()[:280]
-    if not topic:
-        return "Forgive me, I couldn't turn that into a reel brief. Tell me the angle in one line?"
-    with db.connect() as conn:
-        q = json.loads(db.kv_get(conn, "queue", "[]"))
-        if topic not in q:
-            db.kv_set(conn, "queue", json.dumps(q + [topic]))
-    from .ceo import start_make_now
-
-    started = start_make_now()
-    lab["status"] = "building"
-    lab["builds"] = (lab.get("builds") or []) + [{"answers": answers[:500], "topic": topic, "at": datetime.now(timezone.utc).isoformat()}]
-    _save(lab)
-    msg = str(plan.get("reply") or f"Building: {topic}").strip()
-    msg += "\n\n🛠 " + ("Started now; it comes to you for approval in about 10 minutes."
-                        if started else "It's in the queue; you'll get it for approval soon.")
-    if plan.get("not_a_reel"):
-        from . import engineer
-
-        job = engineer.queue(str(plan["not_a_reel"]), "reel_lab")
-        msg += (f"\n\nAlso: {plan['not_a_reel']}. That needs real building, so my engineer has it (job #{job['id']}); "
-                "safe changes ship on their own, risky ones come to you for a tap.")
-    return msg
 
 
 def from_message(m: dict) -> dict | None:

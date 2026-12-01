@@ -96,6 +96,12 @@ export function buildPrompt(brief, history, notes, text) {
     "Only when it truly needs HIS hands (creating an account, a password or API key, a payment, a phone/email",
     "confirmation), tell him the exact steps himself. Mention Claude Code only if your engineer already failed twice.",
     "Never invent numbers. Only use the facts below. If a fact is missing, say you don't know yet.",
+    "NEVER say you did, started or will do something (\"I shall instruct X\", \"I'll build it\") unless your action",
+    "below does exactly that now. If no command fits, say plainly what you can't do yet and use /fix to get it built.",
+    "If there is an OPEN REEL LAB in the facts and his message reacts to it (answers, corrections, what he wants from",
+    "that reel), your action is /reelbuild with his words: that turns them into real builds.",
+    "When he states a rule, preference or way of working (\"remember this\", \"always\", \"I don't want\"), put it in",
+    "remember, in his words, complete (it is shared with all of Diablo's agents).",
     "Anything public, any money and any first contact with a person needs the owner's tap: offer, don't assume.",
     "",
     "THINGS THE OWNER ASKED YOU TO REMEMBER:", notes.length ? notes.map((n) => "- " + n).join("\n") : "- (nothing yet)",
@@ -107,7 +113,7 @@ export function buildPrompt(brief, history, notes, text) {
     "OWNER NOW: " + text,
     "",
     'Reply with JSON only: {"reply": "what you say, plain text, short like a chat, no markdown", ' +
-      '"action": null or {"cmd": "/one-of-the-commands", "arg": "text"}, "remember": null or "a short fact to keep", "title": null or "what he now wants to be called, ONLY when he asks for a new name"}',
+      '"action": null or {"cmd": "/one-of-the-commands", "arg": "text"}, "remember": null or "a fact or standing instruction to keep, max 300 chars", "title": null or "what he now wants to be called, ONLY when he asks for a new name"}',
   ].join("\n");
 }
 
@@ -123,7 +129,7 @@ export function parseBrain(raw, allowed) {
     const cmd = j.action.cmd.trim().split(/\s+/)[0].toLowerCase();
     if (allowed.includes(cmd)) action = {cmd, arg: String(j.action.arg || "").slice(0, 500)};
   }
-  return {reply: j.reply.trim(), action, remember: typeof j.remember === "string" && j.remember.trim() ? j.remember.trim().slice(0, 200) : null,
+  return {reply: j.reply.trim(), action, remember: typeof j.remember === "string" && j.remember.trim() ? j.remember.trim().slice(0, 300) : null,
           title: typeof j.title === "string" && j.title.trim() ? j.title.trim().slice(0, 40) : null};
 }
 
@@ -268,7 +274,9 @@ export default {
       if (b.brief) await env.TG.put("brief", JSON.stringify(b.brief));
       if (b.office) await env.TG.put("office", JSON.stringify(b.office));
       await env.TG.put("last_run", String(Date.now()));
-      return Response.json({ok: true, link: `${url.origin}/hq?k=${await linkKey(env)}`, title: await env.TG.get("owner_title")});
+      // the owner's standing instructions go back to GitHub, so the reel lab, strategist and agents follow them too
+      return Response.json({ok: true, link: `${url.origin}/hq?k=${await linkKey(env)}`, title: await env.TG.get("owner_title"),
+                            notes: await getJSON(env, "notes", [])});
     }
     if (url.pathname === "/chat" && request.method === "POST") {
       if (!bearer) return new Response("no", {status: 403});

@@ -79,6 +79,12 @@ Shared tools every agent can use: `diablo/reach.py` (Agent Reach, no-login chann
 - **Tempest HQ**: `<worker>/hq` (Telegram menu button; owner-only via Mini App sign-in or private `?k=` link,
   `/hq` in chat sends it). Page: `diablo/worker/hq.html`. 3D world uploaded to `/hq/world` (static, not live).
 - **Heartbeat**: Worker cron every 30 min; no run reported for 5 h -> dispatches `hourly.yml` + tells the owner.
+- **Owner's standing instructions**: what he tells the chat brain to remember (Worker KV `notes`) comes back with
+  every `push_brief` into kv `owner_notes`; `pa.notes_text()` is in `pa._facts()`, so the strategist, standing work
+  and reel lab follow it. The brain must never promise work without the action that does it.
+- **Reel lab is for LEARNING, not re-making reels** (owner's rule, 1 Dec): plan = the skill/agent/plugin/tool/workflow
+  behind the reel, which company + agent, do we have it (`pa.capabilities()`), impact, how at $0; his answers ->
+  `/reelbuild` -> engineer jobs (a reel only if he explicitly asks).
 - **Reel lab** (`diablo/reel_lab.py`): shared reel -> yt-dlp/Telegram file -> Gemini watches it -> ideas +
   questions; owner's answers -> `/reelbuild` -> queued + `make-next` started at once (`ceo.start_make_now`).
   Never fails on a busy Gemini: `reel_lab.VIDEO_MODELS` chain (5xx/404/429 hand over, `llm._gemini(chain=)`);

@@ -79,26 +79,40 @@ def test_shared_reel_link_or_video_starts_the_lab(sent, monkeypatch):
 
 # ---------------------------------------------------------------- reel lab
 
-ANALYSIS = {"summary": "A vet explains AI triage.", "hook": "Your dog can't talk", "structure": ["hook", "demo", "cta"],
-            "why_it_works": ["emotion", "fast demo"], "ideas": [{"company": "SnoutSync", "idea": "our own pet-health reel", "effort": "low"}],
-            "recommendation": "Make it for SnoutSync", "questions": ["Which company?", "What CTA?"]}
+ANALYSIS = {"summary": "A creator shows a Claude skill that finds why some videos go viral.",
+            "lesson": "Compare winners vs losers to find the exact words that drive views.",
+            "builds": [{"name": "Viral-pattern skill", "kind": "skill", "company": "Let Agents Work",
+                        "agent": "research agent", "have_it": "partly: hook tests", "impact": "scripts built on proven patterns",
+                        "how": "Gemini compares top vs flop reels weekly", "effort": "medium"}],
+            "content_lesson": "contrast numbers in the hook", "recommendation": "Build the skill first",
+            "questions": ["Which accounts to learn from?", "How many reels a week?"]}
 
 
-def test_reel_lab_analyses_asks_then_builds(sent, monkeypatch, tmp_path):
+def test_reel_lab_plans_builds_and_answers_become_engineer_jobs(sent, monkeypatch, tmp_path):
+    from diablo import engineer
+    monkeypatch.setattr(engineer, "dispatch", lambda: False)
+    with dbmod.connect() as conn:
+        dbmod.kv_set(conn, "owner_notes", '["Shared reels are to learn from, not to recreate"]')
     vid = tmp_path / "v.mp4"
     vid.write_bytes(b"\0" * 1000)
     monkeypatch.setattr(reel_lab, "fetch_link", lambda url, d: vid)
     monkeypatch.setattr(reel_lab, "analyse", lambda video, caption="", post="": dict(ANALYSIS))
     assert reel_lab.start(url="https://www.instagram.com/reel/X/") == "asked"
-    assert "Reel dissected" in sent[-1][0] and "Which company?" in sent[-1][0]
-    assert reel_lab.current()["status"] == "asking"
-    assert "OPEN REEL LAB" in pa._facts()
+    text = sent[-1][0]
+    assert "What we can learn" in text and "Viral-pattern skill" in text and "Do we have it?" in text
+    assert "Which accounts to learn from?" in text
+    assert "OPEN REEL LAB" in pa._facts() and "learn from, not to recreate" in pa._facts()
+    assert "learn from, not to recreate" in reel_lab._learn_prompt("src") and "Testarossa" in reel_lab._learn_prompt("src")
 
-    monkeypatch.setattr(llm, "ask_json", lambda prompt, **kw: {"topic": "Your dog can't talk: AI triage for pet owners",
-                                                                "reply": "Kufufu, SnoutSync it is.", "not_a_reel": ""})
-    msg = reel_lab.build("SnoutSync, CTA download the app")
-    assert "SnoutSync it is" in msg and "Started now" in msg
-    assert queue() == ["Your dog can't talk: AI triage for pet owners"]
+    seen = {}
+    monkeypatch.setattr(llm, "ask_json", lambda prompt, **kw: seen.setdefault("p", prompt) and {
+        "jobs": [{"what": "Add a viral-pattern skill to the research agent: compare top vs flop reels weekly"}],
+        "reel_topic": "", "owner_steps": [], "reply": "Kufufu, the skill it is."})
+    msg = reel_lab.build("Learn from @kallaway and our own reels, weekly")
+    assert "the skill it is" in msg and "For my engineer" in msg
+    assert engineer.jobs()[-1]["what"].startswith("Add a viral-pattern skill")
+    assert queue() == []                                   # no reel unless he asks for one
+    assert "learn from, not to recreate" in seen["p"]
     assert reel_lab.current()["status"] == "building"
 
 
