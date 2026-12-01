@@ -96,8 +96,17 @@ jobs:
             npm i -g -s @anthropic-ai/claude-code
             env -u CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_BASE_URL=http://127.0.0.1:3001 ANTHROPIC_AUTH_TOKEN="$LLM_FALLBACK_KEY" \
               ANTHROPIC_API_KEY="$LLM_FALLBACK_KEY" ANTHROPIC_SMALL_FAST_MODEL=auto \
-              claude -p "$P" --model auto --permission-mode acceptEdits --max-turns 60 \
+              claude -p "$P" --model "${FREE_MODEL:-auto}" --permission-mode acceptEdits --max-turns 60 \
               --allowedTools "$TOOLS" > "$RUNNER_TEMP/coder.log" 2>&1 || true
+            if grep -q "issue with the selected model" "$RUNNER_TEMP/coder.log" && [ -z "$FREE_MODEL" ]; then
+              echo "free pool refused 'auto'; what it says:"
+              curl -s -m 60 http://127.0.0.1:3001/v1/messages -H "x-api-key: $LLM_FALLBACK_KEY" -H "anthropic-version: 2023-06-01" \
+                -H "content-type: application/json" -d '{"model":"auto","max_tokens":5,"messages":[{"role":"user","content":"ping"}]}' | head -c 400; echo
+              FREE_MODEL="$(curl -s -m 30 http://127.0.0.1:3001/v1/models -H "Authorization: Bearer $LLM_FALLBACK_KEY" \
+                | python -c "import json,sys; ids=[m['id'] for m in json.load(sys.stdin).get('data',[])]; print(next((i for i in ids if 'coder' in i.lower()), ids[0] if ids else ''))")"
+              echo "retrying with model: $FREE_MODEL"
+              [ -n "$FREE_MODEL" ] && free_coder
+            fi
           }
           if [ "$CODER" = "free" ] && [ -n "$FREE_POOL" ]; then
             free_coder
