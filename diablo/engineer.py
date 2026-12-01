@@ -175,6 +175,11 @@ def finish(job_id: int, branch: str, files: list[str], lines_changed: int, tests
     summary = (summary or "").strip()[:900]
     if not files or not tests_ok:
         reason = "no change was made" if not files else "the tests failed"
+        if files and branch:
+            try:  # don't leave broken attempts lying around
+                _gh("DELETE", f"/git/refs/heads/{branch}")
+            except Exception:  # noqa: BLE001
+                pass
         if j["tries"] < 2:
             _update(job_id, status="queued", last_error=reason)
             return "retry"
