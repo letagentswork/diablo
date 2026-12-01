@@ -223,7 +223,8 @@ def _facts() -> str:
         lines.append(f"OPEN REEL LAB {n} (he shared a reel; when he answers or picks builds, use /reelbuild with his "
                      f"words): {hq.scrub(lab.get('summary', ''), 200)} | {len(lab.get('builds') or [])} builds: "
                      + ", ".join(str(b.get('name', ''))[:40] for b in lab.get("builds") or [])
-                     + f" | status: {lab.get('status')} | Your questions were: {' / '.join(lab.get('questions', []))}")
+                     + (f" | Your questions were: {' / '.join(lab.get('questions', []))}" if lab.get("status") == "asking"
+                        else " | he already answered; it's with your engineer, don't ask again"))
     try:
         from . import standing
 
