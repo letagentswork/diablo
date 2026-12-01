@@ -72,6 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     ff = sub.add_parser("fix-finish"); ff.add_argument("--topic", required=True, help="engineer job id")
     sub.add_parser("engineer-audit")
     sub.add_parser("voices")
+    sub.add_parser("company-check")
     br = sub.add_parser("board-report"); br.add_argument("--topic", required=True, help="company id or name")
     cr = sub.add_parser("ceo-run"); cr.add_argument("--topic", required=True, help="company id or name")
     fx = sub.add_parser("fix"); fx.add_argument("--topic", required=True, help="what the engineer should fix or build")
@@ -269,6 +270,15 @@ def main(argv: list[str] | None = None) -> int:
         t = args.topic.strip()
         out = ({"cancelled": engineer.cancel(int(t.split()[1]))} if t.lower().startswith("cancel ")
                else {"job": engineer.queue(t, "owner")})
+    elif args.cmd == "company-check":  # can Diablo read each company's repos (COMPANY_GH_TOKEN)? refreshes context
+        from . import companies
+        out = {"code_access": companies.code_access(), "repos": {}}
+        for c in companies.all():
+            for r in c.get("repos") or []:
+                out["repos"][r] = "ok" if not companies._repo(r).startswith(f"{r}: can") else companies._repo(r)[:120]
+            if c.get("repos"):
+                with __import__("diablo.db", fromlist=["db"]).connect() as conn:
+                    conn.execute("DELETE FROM kv WHERE key=?", (f"company_ctx:{c['id']}",))
     elif args.cmd == "board-report":  # a company's monthly board report now (normally on the 1st)
         from . import board, companies
         c = companies.find(args.topic)
