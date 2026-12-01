@@ -1,0 +1,17 @@
+{
+  "name": "diablo-hq-world",
+  "private": true,
+  "description": "Diablo HQ: the Let Agents Work company as a 3D sky city (based on Skyborne, Apache-2.0)",
+  "scripts": {
+    "build": "node build.js",
+    "build:v1": "node build.js v1",
+    "shots": "node tools/shots.js"
+  },
+  "devDependencies": {
+    "@fontsource-variable/jetbrains-mono": "5.3.0",
+    "@fontsource-variable/space-grotesk": "5.3.0",
+    "esbuild": "0.28.2",
+    "playwright": "1.63.0",
+    "three": "0.170.0"
+  }
+}

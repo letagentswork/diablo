@@ -1,0 +1,407 @@
+"""Carousels and Stories: repurpose a reel into a save-worthy IG carousel and a 3-4 frame story arc.
+
+Plans come from the LLM (carousel-builder / story-sequencer skills), images from the Remotion
+stills in remotion/src/stills (same brand style and light/dark theme as the reel). Everything is
+stored in the `extras` table; the owner approves on Telegram (xapprove:<id> / xreject:<id>) and
+post_due() publishes approved ones at their slot through publish/ig_images.py.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import shutil
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from .. import llm
+from ..config import ROOT, settings
+from ..craft import HUMANIZER_RULES
+from ..db import connect, now, to_json
+from . import motion
+
+log = logging.getLogger("diablo.carousel")
+RENDERS = ROOT / "renders" / "extras"
+ENTRY = "src/stills/entry.ts"
+MINI_TYPES = {"checklist", "terminal", "compare", "stat", "flow", "none"}
+MAX_WORDS = 25
+DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+def ensure_tables(conn) -> None:
+    conn.execute("""CREATE TABLE IF NOT EXISTS extras (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        reel_id INTEGER NOT NULL,
+        kind TEXT NOT NULL,            -- carousel | story
+        status TEXT DEFAULT 'planned', -- planned | rendered | awaiting_approval | approved | posted | rejected | failed
+        plan_json TEXT,
+        paths_json TEXT,
+        ig_media_ids TEXT,             -- JSON list (one id for a carousel, one per story frame)
+        due_at TEXT,                   -- UTC ISO time the approved extra should go out
+        created_at TEXT,
+        updated_at TEXT)""")
+
+
+def opts() -> dict:
+    """settings.yaml `extras:` block with defaults."""
+    d = {"carousel_days": ["tue", "thu", "sat"], "carousel_time": "13:00", "stories": True, "story_delay_min": 30}
+    return {**d, **(settings().get("extras") or {})}
+
+
+# ---------------------------------------------------------------- reel context
+
+def _reel(reel_id: int) -> dict:
+    with connect() as db:
+        r = db.execute("SELECT * FROM reels WHERE id=?", (reel_id,)).fetchone()
+    if not r:
+        raise ValueError(f"reel {reel_id} not found")
+    r = dict(r)
+    script = json.loads(r.get("script_json") or "{}")
+    guide = ""
+    if r.get("guide_path") and Path(r["guide_path"]).exists():
+        guide = Path(r["guide_path"]).read_text(encoding="utf-8")[:6000]
+    theme = (json.loads(r.get("production_json") or "{}") or {}).get("theme", "light")
+    return {"id": reel_id, "keyword": (r.get("keyword") or "GUIDE").upper(), "script": script, "guide": guide,
+            "theme": theme if theme in ("light", "dark") else "light", "posted_at": r.get("posted_at"), "status": r.get("status")}
+
+
+def _context(reel: dict) -> str:
+    s = reel["script"]
+    lines = [f"Reel title: {s.get('title', '')}", f"Hook: {s.get('hook', '')}", "Narration:"]
+    lines += [f"- {sc.get('narration', '')}" for sc in s.get("scenes", [])]
+    if reel["guide"]:
+        lines += ["", "Guide sent to people who comment the keyword (source of the practical steps):", reel["guide"]]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- cleaning LLM output
+
+def _clip(text, n: int) -> str:
+    words = str(text or "").split()
+    return " ".join(words[:n])
+
+
+def _mini(v) -> dict:
+    if not isinstance(v, dict) or v.get("type") not in MINI_TYPES:
+        return {"type": "none"}
+    t = v["type"]
+    if t == "checklist":
+        items = [_clip(i, 5)[:30] for i in (v.get("items") or [])][:4]
+        return {"type": t, "title": str(v.get("title") or "")[:24], "items": items} if items else {"type": "none"}
+    if t == "terminal":
+        return {"type": t, "command": str(v.get("command") or "")[:34], "lines": [str(x)[:30] for x in (v.get("lines") or [])][:3],
+                "result": str(v.get("result") or "")[:28]} if v.get("command") else {"type": "none"}
+    if t == "compare":
+        l, r = v.get("left") or {}, v.get("right") or {}
+        if not (isinstance(l, dict) and isinstance(r, dict) and l.get("value") and r.get("value")):
+            return {"type": "none"}
+        side = lambda s: {"label": str(s.get("label") or "")[:14], "value": str(s.get("value"))[:10]}  # noqa: E731
+        return {"type": t, "left": side(l), "right": side(r)}
+    if t == "stat":
+        return {"type": t, "value": str(v.get("value") or "")[:7], "label": _clip(v.get("label"), 6)} if v.get("value") else {"type": "none"}
+    if t == "flow":
+        nodes = [str(n)[:22] for n in (v.get("nodes") or [])][:4]
+        return {"type": t, "nodes": nodes} if len(nodes) >= 2 else {"type": "none"}
+    return {"type": "none"}
+
+
+def _slide(s: dict, kind: str) -> dict:
+    """Clamp one slide: headline <= 12 words, headline + body <= MAX_WORDS, accents must be headline words."""
+    head = _clip(s.get("headline"), 12)
+    body = _clip(s.get("body"), max(0, MAX_WORDS - len(head.split())))
+    words = {re.sub(r"[^a-z0-9$%]", "", w.lower()) for w in head.split()}
+    accent = [a for a in (s.get("accent") or []) if isinstance(a, str) and re.sub(r"[^a-z0-9$%]", "", a.lower()) in words][:2]
+    out = {"kind": kind, "headline": head, "accent": accent}
+    if body:
+        out["body"] = body
+    if s.get("kicker"):
+        out["kicker"] = str(s["kicker"])[:22]
+    return out
+
+
+def clean_carousel(raw: dict, keyword: str) -> dict:
+    slides = [s for s in (raw.get("slides") or []) if isinstance(s, dict) and s.get("headline")]
+    if len(slides) < 3:
+        raise ValueError("carousel plan has fewer than 3 slides")
+    slides = slides[:8]
+    middle = slides[1:-1][:6]
+    out = [_slide(slides[0], "cover")]
+    for i, s in enumerate(middle, 1):
+        sl = _slide(s, "point")
+        sl["number"] = i
+        sl["visual"] = _mini(s.get("visual"))
+        out.append(sl)
+    cta = _slide(slides[-1], "cta")
+    cta["keyword"] = keyword
+    out.append(cta)
+    caption = str(raw.get("caption") or "").strip()[:1800]
+    return {"slides": out, "caption": caption}
+
+
+def clean_stories(raw: dict, keyword: str) -> dict:
+    frames = [f for f in (raw.get("frames") or []) if isinstance(f, dict) and f.get("headline")][:4]
+    if len(frames) < 3:
+        raise ValueError("story plan has fewer than 3 frames")
+    out = [_slide(frames[0], "teaser")]
+    for f in frames[1:-1]:
+        opts_ = [str(o)[:40] for o in (f.get("options") or [])][:2]
+        if f.get("kind") == "poll" and len(opts_) == 2:
+            sl = _slide(f, "poll")
+            sl["options"] = opts_
+        else:
+            sl = _slide(f, "point")
+            sl["visual"] = _mini(f.get("visual"))
+        out.append(sl)
+    last = _slide(frames[-1], "link")
+    last["keyword"] = keyword
+    last["action"] = "dm" if frames[-1].get("action") == "dm" else "comment"
+    out.append(last)
+    return {"slides": out}
+
+
+# ---------------------------------------------------------------- planning
+
+CAROUSEL_PROMPT = """You turn one Instagram reel from @letagentswork (AI agents and automation for solo founders,
+mostly non-coders) into a save-worthy carousel. Voice: clear, practical, short sentences, no hype.
+
+{context}
+
+Write 6-8 slides:
+- Slide 1 (cover): a scroll-stopping claim or sharp question, max 9 words. Not the reel hook word for word.
+- Middle slides: ONE idea each, in order, taken from the reel and guide. Headline max 10 words, body max 15 words.
+  Total per slide max 25 words. If an idea needs more, it is two slides. The second-to-last slide is the
+  summary/checklist people screenshot.
+- Last slide (CTA): a short question offering the full guide; the reader comments the keyword {keyword}.
+- "accent": 1 word from that slide's headline to set in pink italic (the word that carries the emotion).
+- "visual" (middle slides only, optional), one of:
+  {{"type":"checklist","title":str,"items":[2-4 items, max 4 words each]}}
+  {{"type":"terminal","command":str (real, max 34 chars),"lines":[max 3, max 30 chars],"result":str}}
+  {{"type":"compare","left":{{"label":str,"value":str max 9 chars}},"right":{{"label":str,"value":str}}}}
+  {{"type":"stat","value":str max 6 chars (only true numbers),"label":str}}
+  {{"type":"flow","nodes":[2-4 steps, max 20 chars]}}
+  {{"type":"none"}}
+  Vary them; use none when the words are enough.
+- "caption": 2-4 short lines. First line restates the cover hook differently. Then "Save this" and
+  "Comment {keyword} for the full guide". No hashtags.
+Never invent statistics, prices or tool features that are not in the reel or guide.
+{humanizer}
+
+JSON: {{"slides":[{{"headline":str,"accent":[str],"body":str,"kicker":str optional,"visual":{{...}}}}],"caption":str}}"""
+
+STORY_PROMPT = """Plan a 4-frame Instagram Story arc that sends people to today's reel from @letagentswork
+(AI agents for solo founders). One ask for the whole sequence. Text is read at story speed: max 12 words per frame.
+
+{context}
+
+Frames, in this order:
+1. teaser: a hook worth tapping past, about the reel's payoff (max 9 words). "body" = "New reel on my profile" or similar.
+2. value: one concrete tip from the reel (headline max 10 words, body max 8 words), optional "visual" of type
+   checklist / flow / terminal / none (same shapes as: {{"type":"flow","nodes":[2-3 steps]}}).
+3. poll: kind "poll", a question with exactly two short "options" (max 4 words each). We cannot add a real
+   poll sticker by API, so it is a visual "which one?" and people reply A or B.
+4. link: kind "link", the ask: comment {keyword} on the reel for the guide (action "comment"), or DM it (action "dm").
+"accent": 1 word from the headline for pink italic. "kicker": 1-3 word label.
+{humanizer}
+
+JSON: {{"frames":[{{"kind":"teaser|value|poll|link","kicker":str,"headline":str,"accent":[str],"body":str,
+"options":[str,str],"visual":{{...}},"action":"comment|dm"}}]}}"""
+
+
+def _save(reel_id: int, kind: str, plan: dict) -> int:
+    with connect() as db:
+        ensure_tables(db)
+        cur = db.execute("INSERT INTO extras (reel_id, kind, status, plan_json, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                         (reel_id, kind, "planned", to_json(plan), now(), now()))
+        return cur.lastrowid
+
+
+def plan_carousel(reel_id: int) -> dict:
+    """LLM plan for a 6-8 slide carousel. Returns {extra_id, reel_id, kind, theme, slides, caption}."""
+    reel = _reel(reel_id)
+    raw = llm.ask_json(CAROUSEL_PROMPT.format(context=_context(reel), keyword=reel["keyword"], humanizer=HUMANIZER_RULES),
+                       tier="smart", max_tokens=3000)
+    plan = clean_carousel(raw if isinstance(raw, dict) else {"slides": raw}, reel["keyword"])
+    tags = " ".join(reel["script"].get("hashtags") or [])
+    plan["caption"] = (plan["caption"] or f"Save this. Comment {reel['keyword']} for the full guide.") + (f"\n\n{tags}" if tags else "")
+    plan.update(reel_id=reel_id, kind="carousel", theme=reel["theme"])
+    plan["extra_id"] = _save(reel_id, "carousel", plan)
+    return plan
+
+
+def plan_stories(reel_id: int) -> dict:
+    """LLM plan for a 3-4 frame story arc: teaser -> value -> question -> CTA."""
+    reel = _reel(reel_id)
+    raw = llm.ask_json(STORY_PROMPT.format(context=_context(reel), keyword=reel["keyword"], humanizer=HUMANIZER_RULES),
+                       tier="smart", max_tokens=2000)
+    plan = clean_stories(raw if isinstance(raw, dict) else {"frames": raw}, reel["keyword"])
+    plan.update(reel_id=reel_id, kind="story", theme=reel["theme"])
+    plan["extra_id"] = _save(reel_id, "story", plan)
+    return plan
+
+
+# ---------------------------------------------------------------- rendering
+
+def _render_deck(composition: str, slides: list[dict], theme: str, out_dir: Path, prefix: str) -> list[Path]:
+    """One Remotion bundle renders the whole deck: frame i = slide i, written as JPEG (Instagram wants JPEG)."""
+    motion.ensure_deps()
+    out_dir = Path(out_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    seq = out_dir / f"tmp_{prefix}_frames"  # no dot: Remotion rejects sequence dirs with an "extension"
+    shutil.rmtree(seq, ignore_errors=True)
+    props = out_dir / f"{prefix}-props.json"
+    props.write_text(json.dumps({"slides": slides, "theme": theme if theme in ("light", "dark") else "light",
+                                 "handle": "@" + settings()["brand"]["instagram"]}, ensure_ascii=False))
+    motion._npx("render", ENTRY, composition, str(seq), "--sequence", "--image-format=jpeg", "--jpeg-quality=92",
+                f"--props={props}", "--overwrite", timeout=600)
+    frames = sorted(seq.glob("*.jp*g"), key=lambda p: int(re.findall(r"\d+", p.stem)[-1]))
+    if len(frames) != len(slides):
+        raise RuntimeError(f"expected {len(slides)} images, Remotion wrote {len(frames)}")
+    paths = []
+    for i, f in enumerate(frames, 1):
+        dest = out_dir / f"{prefix}-{i:02d}.jpg"
+        shutil.move(str(f), dest)
+        paths.append(dest)
+    shutil.rmtree(seq, ignore_errors=True)
+    return paths
+
+
+def render_carousel(plan: dict, theme: str | None, out_dir: Path) -> list[Path]:
+    return _render_deck("CarouselDeck", plan["slides"], theme or plan.get("theme") or "light", out_dir, "slide")
+
+
+def render_stories(plan: dict, theme: str | None, out_dir: Path) -> list[Path]:
+    return _render_deck("StoryDeck", plan["slides"], theme or plan.get("theme") or "light", out_dir, "story")
+
+
+# ---------------------------------------------------------------- end-to-end + approval
+
+def _set(extra_id: int, **cols) -> None:
+    cols["updated_at"] = now()
+    with connect() as db:
+        ensure_tables(db)
+        db.execute(f"UPDATE extras SET {', '.join(f'{k}=?' for k in cols)} WHERE id=?", (*cols.values(), extra_id))
+
+
+def get(extra_id: int) -> dict | None:
+    with connect() as db:
+        ensure_tables(db)
+        r = db.execute("SELECT * FROM extras WHERE id=?", (extra_id,)).fetchone()
+    return dict(r) if r else None
+
+
+def make(reel_id: int, kind: str, preview: bool = True) -> int:
+    """Plan + render (+ send to Telegram for approval). kind = carousel | story. Returns the extra id."""
+    plan = plan_carousel(reel_id) if kind == "carousel" else plan_stories(reel_id)
+    out = RENDERS / f"reel-{reel_id:04d}-{kind}-{plan['extra_id']}"
+    paths = (render_carousel if kind == "carousel" else render_stories)(plan, plan["theme"], out)
+    _set(plan["extra_id"], status="rendered", paths_json=to_json([str(p) for p in paths]))
+    if preview:
+        send_preview(plan["extra_id"])
+    return plan["extra_id"]
+
+
+def send_preview(extra_id: int) -> None:
+    """Album of the images, then a message with Approve / Reject (albums cannot carry buttons)."""
+    from .. import telegram
+
+    x = get(extra_id)
+    paths = json.loads(x["paths_json"] or "[]")
+    plan = json.loads(x["plan_json"] or "{}")
+    label = "Carousel" if x["kind"] == "carousel" else "Stories"
+    telegram.send_photos(paths, caption=f"{label} #{extra_id} for reel #{x['reel_id']}")
+    when = (f"Posts at {opts()['carousel_time']} IST the day after the reel." if x["kind"] == "carousel"
+            else f"Posts {opts()['story_delay_min']} min after the reel goes live.")
+    text = f"{label} #{extra_id} ({len(paths)} images). {when}"
+    if plan.get("caption"):
+        text += f"\n\nCaption:\n{plan['caption']}"
+    telegram.send(text, buttons=[[("✅ Approve", f"xapprove:{extra_id}"), ("❌ Reject", f"xreject:{extra_id}")]])
+    _set(extra_id, status="awaiting_approval")
+
+
+def due_time(kind: str, reel_posted_at: str | None, at: datetime | None = None) -> datetime:
+    """Slot in UTC. Carousel: carousel_time IST on the day after the reel (or the next slot from now).
+    Story: story_delay_min after the reel posted (or now if that has passed)."""
+    at = at or datetime.now(timezone.utc)
+    tz = ZoneInfo(settings().get("timezone", "Asia/Kolkata"))
+    posted = datetime.fromisoformat(reel_posted_at) if reel_posted_at else None
+    if posted and posted.tzinfo is None:
+        posted = posted.replace(tzinfo=timezone.utc)
+    if kind == "story":
+        return max(at, posted + timedelta(minutes=int(opts()["story_delay_min"]))) if posted else at
+    hh, mm = (int(x) for x in str(opts()["carousel_time"]).split(":"))
+    base = (posted or at).astimezone(tz) + timedelta(days=1 if posted else 0)
+    slot = base.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    while slot.astimezone(timezone.utc) <= at:
+        slot += timedelta(days=1)
+    return slot.astimezone(timezone.utc)
+
+
+def on_action(action: str, extra_id: int) -> str:
+    """Handle a Telegram tap. telegram.poll() yields {"type": "xapprove"|"xreject", "reel_id": <extra_id>}."""
+    x = get(extra_id)
+    if not x:
+        return f"Extra #{extra_id} not found."
+    if action == "xreject":
+        _set(extra_id, status="rejected")
+        return f"❌ Rejected {x['kind']} #{extra_id}."
+    reel = _reel(x["reel_id"])
+    due = due_time(x["kind"], reel["posted_at"]) if (x["kind"] == "carousel" or reel["posted_at"]) else None
+    _set(extra_id, status="approved", due_at=due.isoformat(timespec="seconds") if due else None)
+    tz = ZoneInfo(settings().get("timezone", "Asia/Kolkata"))
+    return f"✅ Approved {x['kind']} #{extra_id}. " + (f"Posting {due.astimezone(tz):%a %H:%M} IST." if due else "Posting after the reel goes live.")
+
+
+def post_due(at: datetime | None = None) -> list[int]:
+    """Publish approved extras whose slot has come. Stories wait for their reel to be posted. Returns posted ids."""
+    from ..publish import ig_images
+
+    at = at or datetime.now(timezone.utc)
+    with connect() as db:
+        ensure_tables(db)
+        rows = [dict(r) for r in db.execute("SELECT * FROM extras WHERE status='approved' ORDER BY id")]
+    done = []
+    for x in rows:
+        reel = _reel(x["reel_id"])
+        if not x["due_at"]:
+            if not reel["posted_at"]:
+                continue
+            _set(x["id"], due_at=due_time(x["kind"], reel["posted_at"], at).isoformat(timespec="seconds"))
+            continue
+        if datetime.fromisoformat(x["due_at"]) > at:
+            continue
+        paths = json.loads(x["paths_json"] or "[]")
+        ids = json.loads(x["ig_media_ids"] or "[]") if x.get("ig_media_ids") else []
+        try:
+            if x["kind"] == "carousel":
+                ids = [ig_images.publish_carousel(paths, json.loads(x["plan_json"]).get("caption", ""))]
+            else:
+                for p in paths[len(ids):]:  # resume after the frames already posted: no duplicates on retry
+                    ids.append(ig_images.publish_story(p))
+                    _set(x["id"], ig_media_ids=to_json(ids))
+        except Exception as e:
+            log.error("Posting %s #%d failed: %s", x["kind"], x["id"], e)
+            from ..db import kv_get, kv_set
+
+            with connect() as db:
+                n = int(kv_get(db, f"extra_attempts:{x['id']}", "0")) + 1
+                kv_set(db, f"extra_attempts:{x['id']}", str(n))
+            if n >= int(settings().get("extras", {}).get("max_attempts", 3)):
+                _set(x["id"], status="failed")
+                try:
+                    from .. import telegram
+
+                    telegram.send(f"⚠️ Gave up posting {x['kind']} #{x['id']} after {n} tries: {e}")
+                except Exception:  # noqa: BLE001
+                    pass
+            continue  # stays approved: retried on the next check
+        _set(x["id"], status="posted", ig_media_ids=to_json(ids))
+        done.append(x["id"])
+    return done
+
+
+def wants_carousel(day: datetime | None = None) -> bool:
+    """True on the weekdays listed in extras.carousel_days (IST)."""
+    tz = ZoneInfo(settings().get("timezone", "Asia/Kolkata"))
+    d = (day or datetime.now(timezone.utc)).astimezone(tz)
+    return DAYS[d.weekday()] in [str(x).lower()[:3] for x in opts()["carousel_days"]]

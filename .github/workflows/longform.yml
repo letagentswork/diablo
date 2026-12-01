@@ -1,0 +1,109 @@
+name: Diablo long video
+# Veyron renders long YouTube videos at night: 21:17 UTC = 02:47 IST. Idle days exit in ~1 minute.
+on:
+  schedule:
+    - cron: "17 21 * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: write
+  actions: read
+  issues: write
+  models: read   # GitHub Models: free brain via the Actions token
+concurrency:
+  group: diablo
+  cancel-in-progress: false
+jobs:
+  longform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      DIABLO_DB_KEY: ${{ secrets.DIABLO_DB_KEY }}   # unlocks data/diablo.db.enc
+      DIABLO_PUBLIC_LOGS: "1"   # public repo: logs show outlines only
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      META_APP_ID: ${{ secrets.META_APP_ID }}
+      META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
+      META_SHORT_LIVED_TOKEN: ${{ secrets.META_SHORT_LIVED_TOKEN }}
+      META_PAGE_TOKEN: ${{ secrets.META_PAGE_TOKEN }}
+      META_USER_TOKEN: ${{ secrets.META_USER_TOKEN }}
+      IG_USER_ID: ${{ secrets.IG_USER_ID }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+      GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+      GH_GUIDES_TOKEN: ${{ secrets.GH_GUIDES_TOKEN }}
+      GOOGLE_SA_JSON: ${{ secrets.GOOGLE_SA_JSON }}
+      SHEET_ID: ${{ secrets.SHEET_ID }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # media store (release assets)
+      META_PAGE_ID: ${{ secrets.META_PAGE_ID }}   # team agents (empty until you add them)
+      THREADS_TOKEN: ${{ secrets.THREADS_TOKEN }}
+      THREADS_USER_ID: ${{ secrets.THREADS_USER_ID }}
+      BSKY_HANDLE: ${{ secrets.BSKY_HANDLE }}
+      BSKY_APP_PASSWORD: ${{ secrets.BSKY_APP_PASSWORD }}
+      GUMROAD_TOKEN: ${{ secrets.GUMROAD_TOKEN }}
+      RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID }}
+      RAZORPAY_KEY_SECRET: ${{ secrets.RAZORPAY_KEY_SECRET }}
+      PAYHIP_STORE_URL: ${{ secrets.PAYHIP_STORE_URL }}
+      KIT_API_KEY: ${{ secrets.KIT_API_KEY }}
+      COMMUNITY_CHAT_ID: ${{ secrets.COMMUNITY_CHAT_ID }}
+      LINKEDIN_TOKEN: ${{ secrets.LINKEDIN_TOKEN }}
+      LINKEDIN_PERSON_URN: ${{ secrets.LINKEDIN_PERSON_URN }}
+      X_ACCESS_TOKEN: ${{ secrets.X_ACCESS_TOKEN }}
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Cache voice models
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: kokoro-v1.0
+      - name: Install Diablo
+        run: pip install -q -r requirements.txt
+      - name: Open Diablo's memory
+        run: python -m diablo.vault open
+      - name: Backup brain (FreeLLMAPI; only when the FREELLMAPI_KEYS secret is set)
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          FREELLMAPI_KEYS: ${{ secrets.FREELLMAPI_KEYS }}
+        run: python -m diablo backup-brain
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Cache motion-graphics renderer
+        id: remotion-cache
+        uses: actions/cache@v4
+        with:
+          path: remotion/node_modules
+          key: remotion-${{ hashFiles('remotion/package-lock.json') }}
+      - name: Install motion-graphics renderer
+        if: steps.remotion-cache.outputs.cache-hit != 'true'
+        run: cd remotion && npm ci --no-audit --no-fund && npx remotion browser ensure
+      - name: Cache Whisper model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-base-en
+      - name: Make today's reel and send it on Telegram
+        run: python -m diablo longform
+      - name: Save Diablo's memory
+        if: always()
+        run: |
+          git config user.name "diablo-bot"
+          git config user.email "diablo-bot@users.noreply.github.com"
+          git config merge.diablovault.driver "python -m diablo.vault merge %O %A %B"  # two runs saving at once both keep their changes
+          python -m diablo.vault seal && git add -f data/diablo.db.enc guides || true
+          git diff --cached --quiet && exit 0
+          git commit -qm "Diablo: update memory [skip ci]"
+          for i in 1 2 3; do git pull -q --rebase origin main && git push -q && exit 0; sleep 5; done
+          exit 1

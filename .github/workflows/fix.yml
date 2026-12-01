@@ -1,0 +1,110 @@
+name: Diablo fix
+# Diablo's engineer (diablo/engineer.py): a coding agent fixes one job, the full test suite must pass, then
+# safe changes merge on their own and risky ones wait for the owner's tap on Telegram.
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: Engineer job id
+        required: true
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+  issues: write
+concurrency:
+  group: diablo-fix
+  cancel-in-progress: false
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      JOB: ${{ inputs.job }}
+      DIABLO_PUBLIC_LOGS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Install Diablo
+        run: pip install -q -r requirements.txt pytest
+      - name: Open Diablo's memory
+        env:
+          DIABLO_DB_KEY: ${{ secrets.DIABLO_DB_KEY }}
+        run: python -m diablo.vault open
+      - name: Write the job
+        env:
+          DIABLO_DB_KEY: ${{ secrets.DIABLO_DB_KEY }}
+        run: |
+          # the run that queued this job may still be saving Diablo's memory: wait for it (up to ~5 min)
+          for i in $(seq 1 20); do
+            python -m diablo fix-prompt --topic "$JOB" > "$RUNNER_TEMP/prompt.txt" 2>/dev/null && exit 0
+            sleep 15; git pull -q --rebase origin main; python -m diablo.vault open || true
+          done
+          echo "engineer job $JOB never appeared"; exit 1
+      - name: Coding agent (Claude Code with the owner's subscription token, else Gemini CLI on the free key)
+        # Only the coder's own key is visible here: no Telegram, Instagram or money secrets.
+        timeout-minutes: 25
+        continue-on-error: true
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          P="$(cat "$RUNNER_TEMP/prompt.txt")"
+          if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+            npm i -g -s @anthropic-ai/claude-code
+            claude -p "$P" --permission-mode acceptEdits --max-turns 60 \
+              --allowedTools "Read,Edit,Write,Glob,Grep,Bash(python -m pytest:*),Bash(git diff:*),Bash(git status:*)" \
+              > "$RUNNER_TEMP/coder.log" 2>&1 || true
+          else
+            npm i -g -s @google/gemini-cli
+            for M in gemini-flash-latest gemini-flash-lite-latest; do
+              gemini --yolo -m "$M" -p "$P" > "$RUNNER_TEMP/coder.log" 2>&1 && ! git diff --quiet && break
+            done
+          fi
+          tail -c 2500 "$RUNNER_TEMP/coder.log" || true
+      - name: Test and ship
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DIABLO_DB_KEY: ${{ secrets.DIABLO_DB_KEY }}
+        run: |
+          git restore --staged --worktree -- data .github 2>/dev/null || true
+          OK=0; python -m pytest -q > "$RUNNER_TEMP/tests.log" 2>&1 && OK=1 || tail -30 "$RUNNER_TEMP/tests.log"
+          git checkout -- data/ 2>/dev/null; python -m diablo.vault open   # the tests wrote to the memory: start clean
+          SUMMARY="$(cat fix_summary.txt 2>/dev/null || tail -c 600 "$RUNNER_TEMP/coder.log")"; rm -f fix_summary.txt
+          git config user.name "diablo-engineer"
+          git config user.email "diablo-bot@users.noreply.github.com"
+          BR="fix/$JOB-$GITHUB_RUN_ID"
+          git checkout -q -b "$BR"
+          git add -A -- . ':!data' ':!.github'
+          if git commit -qm "Diablo fix #$JOB"; then git push -q origin "$BR"; fi
+          FILES="$(git diff --name-only main "$BR" | paste -sd, -)"
+          LINES="$(git diff --numstat main "$BR" | awk '{s+=$1+$2} END {print s+0}')"
+          git checkout -q main
+          TESTS_OK=$OK FIX_BRANCH="$BR" FIX_FILES="$FILES" FIX_LINES="$LINES" FIX_SUMMARY="$SUMMARY" \
+            python -m diablo fix-finish --topic "$JOB"
+      - name: Save Diablo's memory
+        if: always()
+        env:
+          DIABLO_DB_KEY: ${{ secrets.DIABLO_DB_KEY }}
+        run: |
+          git checkout -q main 2>/dev/null || true
+          git config user.name "diablo-bot"
+          git config user.email "diablo-bot@users.noreply.github.com"
+          git config merge.diablovault.driver "python -m diablo.vault merge %O %A %B"
+          python -m diablo.vault seal && git add -f data/diablo.db.enc || true
+          git diff --cached --quiet && exit 0
+          git commit -qm "Diablo: update memory [skip ci]"
+          for i in 1 2 3; do git pull -q --rebase origin main && git push -q && exit 0; sleep 5; done
+          exit 1

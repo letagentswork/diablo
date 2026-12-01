@@ -1,0 +1,65 @@
+Diablo HQ world
+Copyright 2026 Let Agents Work
+
+Diablo HQ world is based on Skyborne by Mirza Ishraq Yeahia (Apache-2.0, https://github.com/ishraq21/skyborne).
+Modified by Let Agents Work.
+
+The changes: the live/recorded Claude Code session feed is replaced by a data adapter for Diablo's office.json;
+City Hall is Diablo Tower; the robots are restyled as "Orbits"; the console, branding, colours and fonts are
+Let Agents Work's; bus messages, approvals (Approve / Skip), celebrations, reel counters and the island layout
+config (LAYOUT / THEME) are new. Every source file that came from Skyborne says it was modified at its top.
+Diablo HQ does not use the Skyborne name or the Skybot logo (see Skyborne's TRADEMARK.md).
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+---------------------------------------------------------------------------------------------------------------
+Skyborne's NOTICE, as distributed with Skyborne:
+
+Skyborne
+Copyright 2026 Mirza Ishraq Yeahia
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Skyborne and the Skybot logo are trademarks of Mirza Ishraq Yeahia. Forks must use a different name
+and logo. The license grants no permission to use them beyond saying where the code came from
+(section 6); see TRADEMARK.md.
+
+The built city page (skyborne/web/, made from page/ by page/build.js) bundles the following
+third-party files, unchanged. Their license texts are in skyborne/web/assets/licenses/.
+
+three.js 0.170.0 (build/three.module.min.js and 15 files from examples/jsm)
+  Copyright (c) 2010-2024 three.js authors
+  MIT License. https://threejs.org
+
+Inter (variable, latin and latin-ext), via @fontsource-variable/inter 5.3.0
+  Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+  SIL Open Font License 1.1
+
+Unbounded (variable, latin and latin-ext), via @fontsource-variable/unbounded 5.3.0
+  Copyright 2022 The Unbounded Project Authors (https://github.com/googlefonts/unbounded)
+  SIL Open Font License 1.1
+
+JetBrains Mono (variable, latin and latin-ext), via @fontsource-variable/jetbrains-mono 5.3.0
+  Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+  SIL Open Font License 1.1
+
+Martian Mono (variable, latin and latin-ext), via @fontsource-variable/martian-mono 5.3.0
+  Copyright 2020 The Martian Mono Project Authors (https://github.com/evilmartians/mono)
+  SIL Open Font License 1.1
+
+---------------------------------------------------------------------------------------------------------------
+What a Diablo HQ build (index.html + assets/) bundles. License texts are in assets/licenses/.
+
+three.js 0.170.0 (the module build and the addons the page imports, bundled into index.html by esbuild)
+  Copyright (c) 2010-2024 three.js authors
+  MIT License. https://threejs.org
+
+Space Grotesk (variable, latin and latin-ext), via @fontsource-variable/space-grotesk 5.3.0
+  Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk)
+  SIL Open Font License 1.1
+
+JetBrains Mono (variable, latin and latin-ext), via @fontsource-variable/jetbrains-mono 5.3.0
+  Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+  SIL Open Font License 1.1
+
+(Inter, Unbounded and Martian Mono are no longer shipped: Diablo HQ uses Space Grotesk and JetBrains Mono.)

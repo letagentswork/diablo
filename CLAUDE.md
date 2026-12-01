@@ -1,0 +1,150 @@
+# Diablo — handoff for Claude Code
+
+Diablo is the owner's AI-agent company system for **Let Agents Work** (@letagentswork on Instagram,
+@LetAgentsWork on YouTube) and **Offdefault** (offdefault.in, AI agents/app development). It makes and posts
+faceless reels, runs a team of business agents, and talks to the owner on Telegram. Budget: **$0**.
+
+Repo: `letagentswork/diablo` (**PUBLIC** since 1 Dec 2026, for unlimited free Actions minutes; history restarted
+that day). Everything runs on **GitHub Actions**, not on the owner's PC. Because it is public: never commit
+personal data, never print secrets or owner/lead data in logs (`DIABLO_PUBLIC_LOGS=1` keeps CLI output to an
+outline; full output in kv `last_out:<cmd>`), workflow inputs carry no private text (tap gets only update_id).
+The owner is non-technical and busy: do as much as possible yourself, keep their input minimal, explain in
+simple English, and never make them paste secrets in chat.
+
+## House rules (do not break)
+- **Secrets** only go in GitHub → Settings → Secrets. Never in code, chat, Telegram, logs or commits.
+- **$0**: free tiers only. Ask before anything that costs money.
+- **The owner taps first** for anything public, anything involving money, and any first contact with a person:
+  `ledger.queue_approval(...)` + `@ledger.register_action`. Agents never move money.
+- Diablo only obeys `TELEGRAM_CHAT_ID` (the owner).
+- Ask before installing newly found skills/tools.
+- Use Firecrawl for external research when available.
+- Copyright: original designs only (the robots are original "Orbit" designs; no anime-character likeness).
+- Run `python -m pytest -q` before every push (350+ tests, all must pass; locally test_sfx_kit and
+  test_stuck_agent_is_stopped fail on Windows only).
+
+## How it runs
+| Workflow | When | What |
+|---|---|---|
+| `daily.yml` | 06:00 IST | research → script → render reels → Telegram approval |
+| `hourly.yml` | every 30 min | handle taps/commands, post at peak time, team agents tick, engineer audit (daily) |
+| `tap.yml` | on demand | started by the Cloudflare Worker the moment the owner taps a Telegram button |
+| `manual.yml` | by hand | `job` input: team, health, relay-setup, approve-later, site-files, … |
+| `longform.yml` | nightly | Veyron's long YouTube video |
+| `security.yml` | Sunday | Strix security check of this code (report on Telegram) |
+
+State lives in **`data/diablo.db`** (SQLite) but only **`data/diablo.db.enc`** is committed (`diablo/vault.py`,
+Fernet, key = secret `DIABLO_DB_KEY`; owner's backup copy at `~/.diablo/db.key`). Workflows run
+`python -m diablo.vault open` first and `seal` in "Save Diablo's memory". Merge driver `diablovault` decrypts and
+merges row by row (`diablo/dbmerge.py`). Locally: `python -m diablo.vault open` to read the memory; tests write
+to the plain file, which is git-ignored. Don't hand-edit; `git pull --rebase` before pushing.
+
+LLM: Gemini free tier (`diablo/llm.py`); key sent as header `x-goog-api-key` (never in URLs: errors print URLs).
+`_gemini(chain=)` hands busy/missing/limited models to the next. Reels get Gemini Flash first; the team uses the
+**free brain pool** (`models.pool`: Workers AI via the relay or FreeLLMAPI, then Gemma 4 on the Gemini key).
+Check every brain live with manual job `pa-test` (`llm.probe()`, kv `brain_status`). Retired on 1 Dec: gemma-3,
+gemini-2.5-*; GitHub Models didn't answer.
+
+## The team (`diablo/team.py`)
+Agents are modules with `NAME, ROLE, tick(), morning(), sheet_tab(s)(), health(), command(), on_message()`.
+They talk through `diablo/bus.py` (messages + goals). Diablo can hire more (`agents/factory.py`, owner approves).
+- **Diablo** (orchestrator, CEO/butler) · **Senna** CFO · **Monza** treasurer (weekly budget, subscriptions)
+- **Testarossa** Offdefault leads + scenario reels for 50 industries (`testarossa.industries`) · Calendly link set
+- **Ultima** digital products (Gumroad only) · **Carrera** collabs, sponsors, affiliates (`money/affdesk.py`:
+  one affiliate form a day on Telegram, inbox watch for approvals/links/payouts)
+- **Chiron** cross-posting · **Miura** newsletter (Kit), Telegram/Discord community, SEO blog, news radar
+- **Zonda** monetisation · **Huayra** SEO/AEO/GEO · **Veyron** long-form video
+- **Enzo** skills scout · **Valkyrie** doctor/monitor (`/health`)
+
+Shared tools every agent can use: `diablo/reach.py` (Agent Reach, no-login channels), `diablo/security.py`
+(Strix), the backup brain via `llm.ask`.
+
+## Telegram
+`diablo/telegram.py` + `diablo/fmt.py` (phone-friendly HTML). Instant taps: Cloudflare Worker `diablo-tg`
+(`diablo/relay.py`) at `https://diablo-tg.letagentswork.workers.dev` (also in `config/settings.yaml` →
+`telegram.relay_url`). While the webhook is on, Telegram refuses `getUpdates`; updates come from the Worker.
+
+## Diablo as the owner's Telegram PA (built 1 Dec 2026)
+- **Chat runs in the Cloudflare Worker** (`diablo/worker/worker.js`, deployed by manual job `relay-setup`):
+  plain messages get an instant in-persona reply (Gemini Flash-Lite, Workers AI backup), using the brief that
+  every `python -m diablo ...` run pushes at the end (`relay.push_brief()` -> `pa.brief()` / `pa.office()`).
+  Asked-for work -> one allowed command from `pa.ACTIONS`, handed to `tap.yml` with the owner's update_id.
+  Commands, buttons, voice notes, videos and reel links still go to `tap.yml`. Persona/companies: `settings.yaml`
+  `pa:` and `tempest:`. Owner preferences the brain was told to remember live in Worker KV `notes`.
+- **Tempest HQ**: `<worker>/hq` (Telegram menu button; owner-only via Mini App sign-in or private `?k=` link,
+  `/hq` in chat sends it). Page: `diablo/worker/hq.html`. 3D world uploaded to `/hq/world` (static, not live).
+- **Heartbeat**: Worker cron every 30 min; no run reported for 5 h -> dispatches `hourly.yml` + tells the owner.
+- **Reel lab** (`diablo/reel_lab.py`): shared reel -> yt-dlp/Telegram file -> Gemini watches it -> ideas +
+  questions; owner's answers -> `/reelbuild` -> queued + `make-next` started at once (`ceo.start_make_now`).
+  Never fails on a busy Gemini: `reel_lab.VIDEO_MODELS` chain (5xx/404/429 hand over, `llm._gemini(chain=)`);
+  if all are down, a first take from the reel's speech (Whisper) + caption via the backup brain, and kv
+  `reel_lab_retry` gets a silent second look in the next 2-hourly run. Manual job `reel-lab` (topic = link).
+- **Owner's title**: set in chat ("call me X") -> Worker KV `owner_title` (brain JSON `title`), synced back by
+  `push_brief` to kv `owner_title`; `pa.title()` everywhere. Default `pa.owner_title` (Sanjay-san).
+- **Strategist** (`diablo/strategist.py`): daily growth moves (after 10:00 IST, max 3 pending) with Approve/Skip;
+  kinds reel / agent / owner / build. "build" items + agent code bugs go to the **Claude Code backlog**:
+  `python -m diablo backlog` (manual job `backlog`). When the owner says "check Diablo's backlog", read it.
+- **Watchdog** (`team.watchdog`): per-agent vitals in kv `agent_vitals`; 1-2 fails at risk, 3+ about to die;
+  alerts per level, recovery announced, code bugs -> backlog.
+- **Backup brain**: FreeLLMAPI when `FREELLMAPI_KEYS` exists, else the Worker's `/v1/chat/completions`
+  (Workers AI). Debug the brains: manual job `pa-test` (shows `/debug`: which brain answered, errors).
+- Worker tests: `node tests/worker_test.mjs` (also run by pytest).
+
+## Diablo improves himself (built 1 Dec 2026)
+- **Standing work** (`diablo/standing.py`): an agent whose own schedule gave it nothing today gets one useful
+  draft job (`team.standing_work` or `DEFAULT_WORK`), on the free pool. Drafts in kv `standing_work`, fed to
+  proposals; nothing public/money without a tap.
+- **Engineer** (`diablo/engineer.py` + `.github/workflows/fix.yml`): jobs from `/fix <what>` in chat, approved
+  "build" proposals, watchdog code bugs, reel-lab non-reel builds, and a daily rule-based `audit()` (failing/slow
+  agents, dead brains, failed runs). fix.yml runs Claude Code if secret `CLAUDE_CODE_OAUTH_TOKEN` exists (owner's
+  subscription, `claude setup-token`), else Gemini CLI; full tests must pass; `risk()` decides: safe -> auto-merge,
+  risky (money, posting, Telegram/relay/worker, workflows, requirements, settings, >250 lines) -> Telegram
+  Ship/Drop. Fails twice -> owner told, it's for Claude Code (`engineer.backlog()`). The Actions token can't edit
+  workflow files, so those still need Claude Code. Manual jobs: `fix` (topic), `engineer-audit`.
+- The chat brain sends work that needs code to `/fix`, and only sends the owner to Claude Code for his own
+  manual steps (accounts, keys, payments) or after the engineer failed twice.
+
+## Google logins (two, because Google won't mix YouTube with Drive/Gmail)
+- `YT_REFRESH_TOKEN`: YouTube (working).
+- `GOOGLE_REFRESH_TOKEN`: Drive + Gmail send/read (saved 1 Dec 2026). To redo it, from this folder:
+  `python -m diablo.publish.youtube_auth --google` (the old `Diablo` folder's copy has no `--google`).
+  `youtube.google_access_token()` falls back to the YouTube token if the secret is missing.
+
+## GitHub CLI on the owner's PC
+`gh` has two accounts: **letagentswork** (owns this repo, keep it active here) and StayEdge-06 (other work).
+A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
+
+## Status on 1 Dec 2026 and what's next
+Done: all agents live, instant taps on, Calendly in, Ultima on (Gumroad), Search Console verified, affiliate
+desk built (Make, ElevenLabs, beehiiv joined; n8n, Descript, Lovable applied), plugins added (FreeLLMAPI backup
+brain, Strix, Agent Reach), DB merge fix, Google Drive + Gmail login (`GOOGLE_REFRESH_TOKEN`, proven by
+the manual `gmail-check` job on 1 Dec).
+
+Fixed on 1 Dec (verify in the next health checks):
+- Gemini 429s: `llm._gemini` now switches Flash → Flash-Lite at once (separate free quotas) and stops on a
+  spent daily quota instead of sleeping. Watch the "Gemini free quota" health line.
+- Actions minutes (was on pace for ~2409/2000): `team.tick_budget_s` 150 → 75; per-agent tick times are
+  logged ("Team: X tick took Ns"). Tune from those. If still over, run `hourly.yml` every 3 h.
+- Threads: Meta can't fetch Instagram CDN urls ("Blocked by fwdproxy destination filter"). Threads now gets
+  the reel from a short-lived asset on the public guides repo's `crosspost` release (`media.public_put`,
+  deleted after publishing), else text + link. Manual job `crosspost-retry` re-runs failed cross-posts.
+  Reels 4-8 are on Threads; Facebook reel 4 skipped (its video was never saved).
+- Bluesky posts links, not video, until the owner confirms the account email ("unconfirmed_email").
+
+Waiting on the owner:
+1. Optional: FreeLLMAPI keys for more backup models (FreeLLMAPI calls itself "personal experimentation only"; some free tiers forbid
+   business use) → secret `FREELLMAPI_KEYS`, one `provider=key` per line, never the Gemini key.
+2. Agent Reach login channels (Reddit/X) only with a separate account; never the main Instagram.
+3. Confirm the Bluesky account email (Bluesky → Settings → Account) so reels go up as videos.
+4. Later: Meta App Review (no business verification needed), `COMMUNITY_CHAT_ID`, Discord webhook.
+   (Threads, Bluesky, Facebook and the Kit API key are already configured.)
+
+Ideas in progress:
+- **Tempest HQ world** (`hq-world/`): 3D world, Founder's Palace + one island per company with its CEO.
+  CEO names: Sol Ventures → Veldora, SnoutSync → Milim, Let Agents Work → Benimaru, StayEdge → Shuna,
+  Diablo = butler. Reserve names for new companies: Guy Crimson, Luminous, Leon, Shion, Souei, Zegion, Geld,
+  Kaijin, Gabiru, Hakurou, Ramiris, Treyni, Ranga, Rigurd (assign automatically to new companies).
+  Next: connect it to live data (`diablo/hq.py` writes `data/office.json`) and publish it.
+- **Second brain per company** from the owner's ChatGPT/Claude chats (owner exports them first).
+
+Owner setup guide (living doc): https://claude.ai/artifact/Vo1F4zVGsgH1dC7Fjrr62A

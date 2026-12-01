@@ -1,0 +1,52 @@
+name: Diablo security check
+
+# Strix (Apache-2.0) reads Diablo's code once a week and reports on Telegram. It changes nothing.
+# A live site test runs only when you start it here by hand, and only for your own sites (settings security.sites).
+on:
+  schedule:
+    - cron: "23 9 * * 0"   # Sunday 14:53 IST
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "repo (Diablo's code) or one of your sites from settings security.sites"
+        default: "repo"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diablo-security
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install Diablo and Strix
+        run: pip install -q -r requirements.txt "strix-agent==1.7.0"
+      - name: Backup brain (FreeLLMAPI; only when the FREELLMAPI_KEYS secret is set)
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          FREELLMAPI_KEYS: ${{ secrets.FREELLMAPI_KEYS }}
+        run: python -m diablo backup-brain
+      - name: Security check
+        run: python -m diablo security-scan --topic "${{ github.event.inputs.target || 'repo' }}"
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: strix-report
+          path: strix_runs/
+          retention-days: 30
+          if-no-files-found: ignore

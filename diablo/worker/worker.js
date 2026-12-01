@@ -1,0 +1,341 @@
+// Diablo's Cloudflare Worker ("diablo-tg"). Free plan, no build step. Deployed by `python -m diablo relay-setup`.
+//
+// 1. Telegram webhook (/tg): only the owner (CHAT_ID) is heard.
+//    - plain messages: Diablo answers AT ONCE here (Gemini Flash-Lite, Workers AI as backup), in persona,
+//      with the latest company brief that every GitHub run pushes to KV. No GitHub minutes are spent on chat.
+//      When the owner asks for real work, the model picks one allowed command and the Worker hands it to the
+//      "Diablo tap" workflow as if the owner had typed it.
+//    - commands, buttons, voice notes, videos and reel links go straight to the tap workflow (as before).
+// 2. /updates, /brief, /chat, /asset: Diablo's runs read pending updates and push the brief, chat and assets.
+// 3. /hq: the live Tempest HQ page (also the Telegram menu button). Data only for the owner: Telegram
+//    Mini App sign-in, or the private link key.
+// 4. Cron every 30 min: if no GitHub run reported in 2 h, start the regular job and tell the owner.
+
+const TG = (env, method, body) => fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
+  method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
+
+const REEL_LINK = /(instagram\.com\/(reel|reels|p|tv)\/|tiktok\.com\/|youtube\.com\/shorts\/|youtu\.be\/)/i;
+const MENU_WORDS = /^[^\p{L}\p{N}]*\s*(calendar|approvals|health|money|team|help)\s*$/iu;
+const enc = new TextEncoder();
+
+async function hmac(key, msg) {
+  const k = await crypto.subtle.importKey("raw", typeof key === "string" ? enc.encode(key) : key,
+    {name: "HMAC", hash: "SHA-256"}, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", k, enc.encode(msg)));
+}
+const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+
+export async function linkKey(env) { return hex(await hmac(env.RELAY_SECRET, "hq-link")).slice(0, 32); }
+
+export async function initDataOk(env, initData, now = Date.now()) {
+  if (!initData) return false;
+  const p = new URLSearchParams(initData);
+  const hash = p.get("hash");
+  if (!hash) return false;
+  p.delete("hash");
+  const dcs = [...p.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${k}=${v}`).join("\n");
+  const secret = await hmac("WebAppData", env.BOT_TOKEN);
+  if (hex(await hmac(secret, dcs)) !== hash) return false;
+  if (now / 1000 - Number(p.get("auth_date") || 0) > 7 * 86400) return false;
+  try { return String(JSON.parse(p.get("user") || "{}").id) === String(env.CHAT_ID); } catch { return false; }
+}
+
+async function authed(request, env) {
+  const url = new URL(request.url);
+  const k = url.searchParams.get("k") || request.headers.get("x-hq-key");
+  if (k && k === await linkKey(env)) return true;
+  return initDataOk(env, request.headers.get("x-tg-init"));
+}
+
+async function dispatch(env, workflow, inputs) {
+  const r = await fetch(`https://api.github.com/repos/${env.REPO}/actions/workflows/${workflow}/dispatches`, {
+    method: "POST",
+    headers: {"authorization": `Bearer ${env.GH_TOKEN}`, "accept": "application/vnd.github+json",
+              "user-agent": "diablo-tg", "content-type": "application/json"},
+    body: JSON.stringify({ref: "main", inputs})});
+  if (!r.ok) await env.TG.put("last_error", `${workflow} ${r.status} ${await r.text()}`, {expirationTtl: 604800});
+  return r.ok;
+}
+
+async function toActions(env, u) {
+  const key = "u:" + String(u.update_id).padStart(14, "0");
+  await env.TG.put(key, JSON.stringify(u), {expirationTtl: 604800});
+  // Only the number: workflow inputs are public on a public repo. The run reads the update from /updates.
+  return dispatch(env, "tap.yml", {update: JSON.stringify({update_id: u.update_id})});
+}
+
+async function say(env, text, extra = {}) {
+  const parts = [];
+  for (let t = String(text || "").trim(); t; t = t.slice(3900)) parts.push(t.slice(0, 3900));
+  for (const p of parts) await TG(env, "sendMessage", {chat_id: env.CHAT_ID, text: p, disable_web_page_preview: true, ...extra});
+}
+
+const getJSON = async (env, key, dflt) => { try { return JSON.parse((await env.TG.get(key)) || "") ?? dflt; } catch { return dflt; } };
+
+// The owner can rename himself in chat ("call me X"): that title wins over the one in the pushed brief.
+export function titled(brief, t) {
+  if (!t || !brief.title || t === brief.title) return brief;
+  const out = {...brief, title: t};
+  for (const k of ["persona", "reel_ack", "offline_line"]) if (typeof out[k] === "string") out[k] = out[k].split(brief.title).join(t);
+  return out;
+}
+const getBrief = async (env) => titled(await getJSON(env, "brief", {}), await env.TG.get("owner_title"));
+
+// ------------------------------------------------------------------ the brain
+
+export function buildPrompt(brief, history, notes, text) {
+  const hist = history.map((h) => `${h.r === "u" ? "OWNER" : "DIABLO"}: ${h.t}`).join("\n");
+  return [
+    brief.persona || "You are Diablo, the owner's devoted, witty demon-butler PA.",
+    "",
+    "WHAT YOU CAN DO FOR REAL (pick at most ONE per reply, only when the owner wants it done):",
+    (brief.actions || []).map((a) => `- ${a.cmd}${a.arg ? " " + a.arg : ""}: ${a.does}`).join("\n"),
+    "Anything that needs a change to your own code (a bug, a new feature, a new integration, a free loophole, an",
+    "upgrade): use /fix with a clear description. Your engineer builds it, the tests must pass, safe changes ship",
+    "on their own and risky ones come back for his tap. Do NOT send him to Claude Code for these.",
+    "Only when it truly needs HIS hands (creating an account, a password or API key, a payment, a phone/email",
+    "confirmation), tell him the exact steps himself. Mention Claude Code only if your engineer already failed twice.",
+    "Never invent numbers. Only use the facts below. If a fact is missing, say you don't know yet.",
+    "Anything public, any money and any first contact with a person needs the owner's tap: offer, don't assume.",
+    "",
+    "THINGS THE OWNER ASKED YOU TO REMEMBER:", notes.length ? notes.map((n) => "- " + n).join("\n") : "- (nothing yet)",
+    "",
+    "LIVE FACTS (" + (brief.generated_at || "unknown time") + "):", brief.text || "(no brief yet)",
+    "",
+    "RECENT CHAT:", hist || "(new conversation)",
+    "",
+    "OWNER NOW: " + text,
+    "",
+    'Reply with JSON only: {"reply": "what you say, plain text, short like a chat, no markdown", ' +
+      '"action": null or {"cmd": "/one-of-the-commands", "arg": "text"}, "remember": null or "a short fact to keep", "title": null or "what he now wants to be called, ONLY when he asks for a new name"}',
+  ].join("\n");
+}
+
+export function parseBrain(raw, allowed) {
+  let j;
+  try { j = JSON.parse(raw); } catch {
+    const m = String(raw || "").match(/\{[\s\S]*\}/);
+    try { j = m ? JSON.parse(m[0]) : null; } catch { j = null; }
+  }
+  if (!j || typeof j.reply !== "string") return {reply: String(raw || "").trim().slice(0, 3000), action: null, remember: null, title: null};
+  let action = null;
+  if (j.action && typeof j.action.cmd === "string") {
+    const cmd = j.action.cmd.trim().split(/\s+/)[0].toLowerCase();
+    if (allowed.includes(cmd)) action = {cmd, arg: String(j.action.arg || "").slice(0, 500)};
+  }
+  return {reply: j.reply.trim(), action, remember: typeof j.remember === "string" && j.remember.trim() ? j.remember.trim().slice(0, 200) : null,
+          title: typeof j.title === "string" && j.title.trim() ? j.title.trim().slice(0, 40) : null};
+}
+
+async function gemini(env, model, prompt) {
+  // Some models refuse a thinking budget or JSON mode: on a 400, ask again plainly.
+  const base = {temperature: 0.8, maxOutputTokens: 1200};
+  const tries = [{...base, responseMimeType: "application/json", thinkingConfig: {thinkingBudget: 0}},
+                 {...base, responseMimeType: "application/json"}, base];
+  let last = "";
+  for (const generationConfig of tries) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: "POST", headers: {"content-type": "application/json", "x-goog-api-key": env.GEMINI_KEY}, signal: AbortSignal.timeout(20000),
+      body: JSON.stringify({contents: [{role: "user", parts: [{text: prompt}]}], generationConfig})});
+    if (r.ok) {
+      const j = await r.json();
+      return ((j.candidates || [])[0]?.content?.parts || []).map((p) => p.text || "").join("");
+    }
+    last = `gemini ${model} ${r.status}: ${(await r.text()).slice(0, 200)}`;
+    if (r.status !== 400) break;
+  }
+  throw new Error(last);
+}
+
+async function think(env, prompt, brief, log = []) {
+  const models = brief.models || ["gemini-flash-lite-latest", "gemini-flash-latest"];
+  for (const m of models) {
+    if (!env.GEMINI_KEY) break;
+    const t0 = Date.now();
+    try { const out = await gemini(env, m, prompt); log.push({brain: m, ms: Date.now() - t0, ok: true}); return out; }
+    catch (e) { log.push({brain: m, ms: Date.now() - t0, ok: false, error: String(e).slice(0, 300)}); }
+  }
+  if (env.AI) {
+    const t0 = Date.now();
+    try {
+      const out = await Promise.race([
+        env.AI.run(brief.cf_model || "@cf/meta/llama-3.3-70b-instruct-fp8-fast", {messages: [{role: "user", content: prompt}], max_tokens: 900}),
+        new Promise((_, no) => setTimeout(() => no(new Error("workers ai timeout")), 25000))]);
+      log.push({brain: "workers-ai", ms: Date.now() - t0, ok: true});
+      return typeof out.response === "string" ? out.response : JSON.stringify(out.response || "");
+    } catch (e) { log.push({brain: "workers-ai", ms: Date.now() - t0, ok: false, error: String(e).slice(0, 300)}); }
+  }
+  throw new Error("no brain answered: " + JSON.stringify(log));
+}
+
+export async function chat(env, text, {updateId = null} = {}) {
+  const brief = await getBrief(env);
+  const history = await getJSON(env, "chat", []);
+  const notes = await getJSON(env, "notes", []);
+  await TG(env, "sendChatAction", {chat_id: env.CHAT_ID, action: "typing"});
+  let out;
+  try {
+    const allowed = (brief.actions || []).map((a) => a.cmd);
+    out = parseBrain(await think(env, buildPrompt(brief, history.slice(-16), notes, text), brief), allowed);
+  } catch (e) {
+    out = {reply: brief.offline_line || "My apologies, my lord. My thoughts are tangled for a moment. Try me again shortly, or use the buttons.", action: null};
+    await env.TG.put("last_error", `chat: ${e}`, {expirationTtl: 604800});
+  }
+  if (out.reply) await say(env, out.reply);
+  if (out.remember) await env.TG.put("notes", JSON.stringify([...notes, out.remember].slice(-30)));
+  if (out.title) await env.TG.put("owner_title", out.title);
+  if (out.action && updateId != null) {
+    // same update_id as the owner's message (which itself is never queued), so Diablo's offset stays in step
+    const synth = {update_id: updateId, message: {chat: {id: Number(env.CHAT_ID)}, from: {id: Number(env.CHAT_ID)},
+      date: Math.floor(Date.now() / 1000), text: `${out.action.cmd} ${out.action.arg}`.trim(), via_pa: true}};
+    await toActions(env, synth);
+  }
+  const turn = [{r: "u", t: text.slice(0, 1500), at: Date.now()},
+    {r: "d", t: (out.reply || "").slice(0, 1500) + (out.action ? ` [did ${out.action.cmd} ${out.action.arg}]` : ""), at: Date.now()}];
+  await env.TG.put("chat", JSON.stringify([...history, ...turn].slice(-40)));
+  return out;
+}
+
+export function route(u) {
+  if (u.callback_query) return "actions";
+  const m = u.message || {};
+  const text = (m.text || m.caption || "").trim();
+  if (/^\/hq\b/i.test(text)) return "hq";
+  if (m.video || m.video_note || m.animation || (m.document && /^video\//.test(m.document.mime_type || ""))) return "reel";
+  if (REEL_LINK.test(text)) return "reel";
+  if (m.voice || m.audio || m.photo || m.document) return "actions";
+  if (text.startsWith("/") || MENU_WORDS.test(text)) return "actions";
+  return text ? "chat" : "ignore";
+}
+
+async function hqButton(env, origin) {
+  const k = await linkKey(env);
+  await TG(env, "sendMessage", {chat_id: env.CHAT_ID,
+    text: "Tempest HQ, live. Inside Telegram tap the button; anywhere else use the private link (keep it to yourself):\n" + `${origin}/hq?k=${k}`,
+    disable_web_page_preview: true,
+    reply_markup: {inline_keyboard: [[{text: "🏰 Open Tempest HQ", web_app: {url: `${origin}/hq`}}]]}});
+}
+
+// ------------------------------------------------------------------ HTTP
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const bearer = request.headers.get("authorization") === `Bearer ${env.RELAY_SECRET}`;
+
+    if (url.pathname === "/tg" && request.method === "POST") {
+      if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.RELAY_SECRET) return new Response("no", {status: 403});
+      const u = await request.json();
+      const chatId = String((u.callback_query && u.callback_query.from && u.callback_query.from.id) ||
+                          (u.message && u.message.chat && u.message.chat.id) || "");
+      if (chatId !== String(env.CHAT_ID)) return new Response("ok");
+      const kind = route(u);
+      if (kind === "chat") {
+        ctx.waitUntil(chat(env, (u.message.text || u.message.caption || "").trim(), {updateId: u.update_id}));
+      } else if (kind === "hq") {
+        ctx.waitUntil(hqButton(env, url.origin));
+      } else if (kind !== "ignore") {
+        if (u.callback_query) {
+          ctx.waitUntil(TG(env, "answerCallbackQuery", {callback_query_id: u.callback_query.id, text: "Got it ⏳ working on it"}));
+        } else if (kind === "reel") {
+          const brief = await getBrief(env);
+          ctx.waitUntil(say(env, brief.reel_ack || "A reel? Let me take it apart for you, my lord. Give me two or three minutes."));
+        }
+        ctx.waitUntil(toActions(env, u));
+      }
+      return new Response("ok");
+    }
+    if (url.pathname === "/updates") {
+      if (!bearer) return new Response("no", {status: 403});
+      const after = Number(url.searchParams.get("after") || "0");
+      const out = [];
+      let cursor;
+      do {
+        const page = await env.TG.list({prefix: "u:", cursor});
+        for (const k of page.keys) {
+          if (Number(k.name.slice(2)) >= after) {
+            const v = await env.TG.get(k.name);
+            if (v) out.push(JSON.parse(v));
+          }
+        }
+        cursor = page.list_complete ? undefined : page.cursor;
+      } while (cursor);
+      return Response.json({updates: out, last_error: await env.TG.get("last_error")});
+    }
+    if (url.pathname === "/brief" && request.method === "POST") {
+      if (!bearer) return new Response("no", {status: 403});
+      const b = await request.json();
+      if (b.brief) await env.TG.put("brief", JSON.stringify(b.brief));
+      if (b.office) await env.TG.put("office", JSON.stringify(b.office));
+      await env.TG.put("last_run", String(Date.now()));
+      return Response.json({ok: true, link: `${url.origin}/hq?k=${await linkKey(env)}`, title: await env.TG.get("owner_title")});
+    }
+    if (url.pathname === "/chat" && request.method === "POST") {
+      if (!bearer) return new Response("no", {status: 403});
+      const b = await request.json();
+      return Response.json(await chat(env, String(b.text || "")));  // the run itself does the action
+    }
+    if (url.pathname === "/debug" && request.method === "POST") {  // which brain answers, and how fast
+      if (!bearer) return new Response("no", {status: 403});
+      const brief = await getJSON(env, "brief", {});
+      const log = [];
+      let answer = null;
+      try { answer = await think(env, 'Reply with JSON only: {"reply": "pong"}', brief, log); } catch (e) { answer = String(e); }
+      return Response.json({log, answer: String(answer).slice(0, 300), ai_bound: !!env.AI, gemini_key: !!env.GEMINI_KEY,
+        last_error: await env.TG.get("last_error"), brief_at: brief.generated_at || null});
+    }
+    if (url.pathname === "/v1/chat/completions" && request.method === "POST") {
+      // OpenAI-style backup brain for Diablo's GitHub runs (Cloudflare Workers AI free tier) until FreeLLMAPI has keys
+      if (!bearer) return new Response("no", {status: 403});
+      if (!env.AI) return Response.json({error: "Workers AI not bound"}, {status: 503});
+      const b = await request.json();
+      const brief = await getJSON(env, "brief", {});
+      const model = brief.cf_model || "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+      try {
+        const out = await env.AI.run(model, {messages: b.messages || [], max_tokens: Math.min(Number(b.max_tokens) || 1024, 2048),
+                                             temperature: b.temperature ?? 0.7});
+        const content = typeof out.response === "string" ? out.response : JSON.stringify(out.response || "");
+        return Response.json({choices: [{message: {role: "assistant", content}}]}, {headers: {"x-routed-via": "workers-ai"}});
+      } catch (e) {
+        return Response.json({error: String(e).slice(0, 300)}, {status: 503});
+      }
+    }
+    if (url.pathname === "/asset" && request.method === "PUT") {
+      if (!bearer) return new Response("no", {status: 403});
+      const name = url.searchParams.get("name") || "";
+      if (!/^[a-z_]+$/.test(name)) return new Response("bad name", {status: 400});
+      await env.TG.put("asset:" + name, await request.text());
+      return Response.json({ok: true});
+    }
+    if (url.pathname === "/hq" || url.pathname === "/hq/") {
+      return new Response(HQ_HTML, {headers: {"content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+        "x-robots-tag": "noindex"}});
+    }
+    if (url.pathname === "/hq/data") {
+      if (!(await authed(request, env))) return Response.json({error: "not allowed"}, {status: 403});
+      const lastRun = Number((await env.TG.get("last_run")) || 0);
+      return Response.json({office: await getJSON(env, "office", {}), last_run: lastRun, now: Date.now()},
+        {headers: {"cache-control": "no-store"}});
+    }
+    if (url.pathname === "/hq/world") {
+      const html = await env.TG.get("asset:world");
+      return new Response(html || "The 3D world is not uploaded yet.", {headers: {
+        "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex"}});
+    }
+    return new Response("Diablo relay");
+  },
+
+  async scheduled(event, env, ctx) {
+    const last = Number((await env.TG.get("last_run")) || 0);
+    if (!last || Date.now() - last < 2 * 3600 * 1000) return;
+    if (await env.TG.get("hb_alert")) return;
+    await env.TG.put("hb_alert", "1", {expirationTtl: 6 * 3600});
+    const ok = await dispatch(env, "hourly.yml", {});
+    const hours = Math.round((Date.now() - last) / 3600000);
+    await say(env, `⚠️ My lord, no Diablo run has reported in ${hours} hours. ` +
+      (ok ? "I've started the 2-hourly check myself; I'll stay on it." :
+            "I couldn't restart it from here. Please open GitHub Actions, or Claude Code, when you can."));
+  },
+};
+
+const HQ_HTML = "__HQ_HTML__";

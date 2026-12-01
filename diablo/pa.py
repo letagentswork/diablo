@@ -1,0 +1,212 @@
+"""Diablo as the owner's Telegram PA: what the Worker's chat brain knows and may do.
+
+The chat itself runs in the Cloudflare Worker (diablo/worker/worker.js), so replies are instant and cost no
+GitHub minutes. Every GitHub run ends with relay.push_brief(), which sends:
+- brief(): persona, the commands the brain may trigger, and a compact text of live facts (numbers, agents,
+  approvals, the open reel-lab session, the owner's Tempest companies);
+- office(): the HQ page's data (hq.snapshot() plus Tempest companies, agent vitals and an activity feed).
+
+Only facts from the local DB go out; hq.scrub() already removes personal data and secret-looking strings.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timezone
+
+from . import db, hq
+from .config import settings
+
+log = logging.getLogger("diablo.pa")
+
+PERSONA = """You are Diablo, the owner's PA and the butler-CEO of Tempest, his group of AI-run companies.
+Character: a primordial demon who chose to serve; utterly devoted, elegant, theatrical, a little menacing
+toward the owner's obstacles and competitors, never toward the owner. Dry, sharp humour. You sometimes
+laugh "Kufufufu" when something pleases you (not every message). You call the owner "{title}".
+You are proud of Tempest and ambitious for it: you want it bigger and richer, and you push gently with
+concrete next steps. You are honest: you never fake numbers or claim to have done something you didn't.
+Keep replies short like a chat message (1-5 sentences) unless he asks for detail. Plain text, no markdown.
+Reply in the language the owner writes in."""
+
+# The commands the brain may run for the owner (each is handled by ceo.handle_action / team commands).
+ACTIONS = [
+    {"cmd": "/status", "arg": "", "does": "send the reels status report"},
+    {"cmd": "/make", "arg": "<topic>", "does": "make a new reel about the topic (sent for approval when ready)"},
+    {"cmd": "/post", "arg": "", "does": "post the approved reel now"},
+    {"cmd": "/calendar", "arg": "", "does": "send this week's content plan"},
+    {"cmd": "/goal", "arg": "", "does": "send followers vs the goal"},
+    {"cmd": "/approvals", "arg": "", "does": "send everything waiting for the owner's OK, with buttons"},
+    {"cmd": "/approveall", "arg": "", "does": "approve every pending item (ONLY when the owner clearly says so)"},
+    {"cmd": "/health", "arg": "", "does": "run the full health check-up"},
+    {"cmd": "/money", "arg": "[week|all]", "does": "send the money summary"},
+    {"cmd": "/team", "arg": "", "does": "send who does what"},
+    {"cmd": "/ask", "arg": "<agent> <question>", "does": "ask one agent (senna, testarossa, ultima, carrera, chiron, miura, "
+                                                         "zonda, huayra, veyron, enzo, monza, valkyrie)"},
+    {"cmd": "/hire", "arg": "<what it should do>", "does": "propose a new agent (owner approves)"},
+    {"cmd": "/propose", "arg": "[focus]", "does": "think up fresh growth moves for Tempest now and send them with approve buttons"},
+    {"cmd": "/reelbuild", "arg": "<the owner's answers / decisions>", "does": "build from the reel the owner shared, using his answers"},
+    {"cmd": "/setnum", "arg": "<company> <number>", "does": "update a Tempest company's live number (e.g. SnoutSync users)"},
+    {"cmd": "/fix", "arg": "<what to fix, build or improve in Diablo>", "does": "Diablo's engineer changes Diablo's own "
+     "code (bugs, new features, free loopholes); tests must pass; safe changes ship alone, risky ones come back for a tap"},
+    {"cmd": "/pause", "arg": "", "does": "stop making and posting"},
+    {"cmd": "/resume", "arg": "", "does": "start again"},
+]
+
+
+def cfg() -> dict:
+    return settings().get("pa", {}) or {}
+
+
+def title() -> str:
+    """How Diablo addresses the owner: what he last asked for in chat (kept by the Worker), else settings."""
+    with db.connect() as conn:
+        return db.kv_get(conn, "owner_title") or cfg().get("owner_title", "my lord")
+
+
+def tempest() -> list[dict]:
+    """The owner's companies with their goal and latest number (Let Agents Work's comes from Instagram)."""
+    comps = [dict(c) for c in (settings().get("tempest", {}) or {}).get("companies", [])]
+    with db.connect() as conn:
+        overrides = json.loads(db.kv_get(conn, "tempest_numbers") or "{}")
+    for c in comps:
+        if c["id"] in overrides:
+            c["current"] = overrides[c["id"]]
+        if c.get("metric") == "followers":
+            try:
+                c["current"] = hq._company(datetime.now(timezone.utc)).get("followers", c.get("current"))
+            except Exception:  # noqa: BLE001
+                pass
+    return comps
+
+
+def set_number(text: str) -> str:
+    """'/setnum snoutsync 140' -> stored; shown on the HQ page and used in proposals."""
+    parts = text.strip().split()
+    if len(parts) < 2 or not parts[-1].replace(",", "").isdigit():
+        return "Tell me like this: /setnum SnoutSync 140"
+    name, value = " ".join(parts[:-1]).lower(), int(parts[-1].replace(",", ""))
+    comps = (settings().get("tempest", {}) or {}).get("companies", [])
+    hit = next((c for c in comps if name in (c["id"], c["name"].lower(), c["name"].lower().replace(" ", ""))), None)
+    if not hit:
+        return "I don't know that company yet: " + ", ".join(c["name"] for c in comps)
+    with db.connect() as conn:
+        nums = json.loads(db.kv_get(conn, "tempest_numbers") or "{}")
+        nums[hit["id"]] = value
+        db.kv_set(conn, "tempest_numbers", json.dumps(nums))
+    return f"Noted: {hit['name']} is at {value:,} {hit.get('unit', '')} (goal {hit.get('target', '?'):,})."
+
+
+def vitals() -> dict[str, dict]:
+    """Per agent: consecutive failed ticks, last error, last good tick (kept by team._call)."""
+    with db.connect() as conn:
+        return json.loads(db.kv_get(conn, "agent_vitals") or "{}")
+
+
+def vital_of(status: str, v: dict | None) -> str:
+    fails = int((v or {}).get("fails", 0))
+    if fails >= 3:
+        return "dying"
+    if fails >= 1:
+        return "at_risk"
+    return status
+
+
+def _score(a: dict) -> tuple[float, str]:
+    goals = [g for g in a.get("goals", []) if g.get("target")]
+    if not goals:
+        return 0.0, ""
+    pct = sum(min(1.0, (g.get("current") or 0) / g["target"]) for g in goals) / len(goals)
+    done = sum(1 for g in goals if (g.get("current") or 0) >= g["target"])
+    return round(pct, 3), f"{done}/{len(goals)} goals hit"
+
+
+def office() -> dict:
+    snap = hq.snapshot()
+    vit = vitals()
+    for a in snap.get("agents", []):
+        v = vit.get(a.get("key"), {})
+        a["vital"] = vital_of(a.get("status", "idle"), v)
+        if v.get("fails"):
+            a["last_error"] = hq.scrub(v.get("error", ""), 140)
+        a["score"], a["score_why"] = _score(a)
+        for k in ("messages", "commands", "checks"):  # the page doesn't need these; keeps KV small
+            a.pop(k, None)
+    snap["tempest"] = tempest()
+    snap["activity"] = activity()
+    return snap
+
+
+def activity(limit: int = 15) -> list[dict]:
+    """Latest things that happened: agents' tick lines and posts, newest first."""
+    with db.connect() as conn:
+        ticks = json.loads(db.kv_get(conn, "hq_ticks") or "{}")
+    items = [{"text": f"{k.title()}: {v.get('line', '')}", "at": v.get("at")} for k, v in ticks.items() if v.get("line")]
+    return sorted(items, key=lambda x: x.get("at") or "", reverse=True)[:limit]
+
+
+def _facts() -> str:
+    snap = office()
+    c, g = snap.get("company", {}), snap.get("company", {}).get("goal", {})
+    lines = [
+        f"Let Agents Work Instagram: {c.get('followers', '?')} followers; goal {g.get('target')} by {g.get('deadline')} "
+        f"({g.get('status', '?')}, need {g.get('needed_per_day')}/day, doing {g.get('actual_per_day')}/day).",
+        f"Money this month: revenue ₹{c.get('revenue_month_inr', 0):,.0f}, pipeline ₹{c.get('pipeline_inr', 0):,.0f}, "
+        f"new leads {c.get('leads_new_month', 0)}.",
+        f"Health: {(c.get('health') or {}).get('state', '?')}. Approvals waiting: {c.get('approvals_pending', 0)}.",
+        "Tempest companies: " + "; ".join(
+            f"{t['name']} (CEO {t.get('ceo', '?')}): {t.get('goal', '')}, now {t.get('current', '?')}/{t.get('target', '?')}"
+            for t in snap.get("tempest", [])),
+        "Agents: " + "; ".join(
+            f"{a['name']} {a.get('vital')}" + (f" ({a.get('task')})" if a.get("task") else "")
+            + (f" ERROR {a['last_error']}" if a.get("last_error") else "")
+            for a in {x["key"]: x for x in snap.get("agents", [])}.values()),
+    ]
+    try:
+        from .money import ledger
+
+        pend = ledger.pending_approvals()
+        if pend:
+            lines.append("Waiting for his OK: " + "; ".join(f"#{p['id']} {p['agent']}: {p['title'][:80]}" for p in pend[:8]))
+    except Exception:  # noqa: BLE001
+        pass
+    posts = snap.get("posts", [])[:4]
+    if posts:
+        lines.append("Latest reels: " + "; ".join(f"#{p['id']} {p['title'][:60]} ({p.get('views', 0)} views)" for p in posts))
+    cal = [e for e in snap.get("calendar", []) if e.get("status") != "failed"][:4]
+    if cal:
+        lines.append("Coming up: " + "; ".join(f"{e['date']} {e['time']} {e['format']}: {e['topic'][:50]}" for e in cal))
+    from . import reel_lab
+
+    lab = reel_lab.current()
+    if lab:
+        lines.append(f"OPEN REEL LAB (he shared a reel; when he answers your questions, use /reelbuild with his answers): "
+                     f"{hq.scrub(lab.get('summary', ''), 300)} | Your questions were: {' / '.join(lab.get('questions', []))}")
+    try:
+        from . import standing
+
+        drafts = standing.recent(6)
+        if drafts:
+            lines.append("Agents' latest drafts (turn the best into proposals): " + "; ".join(
+                f"{d['agent'].title()}: {d['title']} -> {d['next_step'][:80]}" for d in drafts))
+    except Exception:  # noqa: BLE001
+        pass
+    feed = snap.get("activity", [])[:6]
+    if feed:
+        lines.append("Recent activity: " + "; ".join(f["text"][:90] for f in feed))
+    return "\n".join(lines)
+
+
+def brief() -> dict:
+    c = cfg()
+    t = title()
+    return {
+        "title": t,
+        "persona": PERSONA.format(title=t) + ("\n" + c["persona_extra"] if c.get("persona_extra") else ""),
+        "actions": ACTIONS,
+        "text": _facts(),
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "models": c.get("models", ["gemini-flash-lite-latest", "gemini-flash-latest"]),
+        "cf_model": c.get("cf_model", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"),
+        "reel_ack": c.get("reel_ack", f"Kufufufu, a reel. Let me take it apart for you, {t}. A few minutes."),
+        "offline_line": f"Forgive me, {t}: my thoughts are tangled for a moment. Try again shortly, or use the buttons.",
+    }

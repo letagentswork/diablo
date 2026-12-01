@@ -1,0 +1,1052 @@
+"""Diablo, the CEO agent of Let Agents Work.
+
+Two routines, run on a schedule (GitHub Actions):
+- daily(): research -> hooks -> strategy -> script -> render -> send to you on Telegram.
+- hourly(): read your taps and commands, post the approved reel at peak time, check trial reels.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+from . import fmt, telegram
+from .fmt import Html, b, esc, fold
+from .agents import hooks, hooktest, research, script, strategy
+from .config import ROOT, settings
+from .db import connect, kv_get, kv_set, now
+
+log = logging.getLogger("diablo")
+
+
+def _local_now() -> datetime:
+    return datetime.now(ZoneInfo(settings().get("timezone", "Asia/Kolkata")))
+
+
+def paused() -> bool:
+    with connect() as db:
+        return kv_get(db, "paused", "0") == "1"
+
+
+def daily(topic: str | None = None, skip_research: bool = False, render: bool = True) -> dict:
+    report: dict = {}
+    if not skip_research:
+        report["outliers_found"] = len(research.run())
+        report["hooks_saved"] = hooks.run()
+    reel_id = strategy.run(manual_topic=topic)
+    result = script.write(reel_id)
+    report["guide_url"] = _publish_guide(reel_id)
+    report.update(reel_id=reel_id, status=result["status"], title=result["script"].get("title"),
+                  hook=result["script"].get("hook"), guide=result["guide"])
+    if render:
+        from .production.produce import produce
+
+        report["render"] = produce(reel_id)
+    log.info("Daily run done: %s", report)
+    return report
+
+
+def _publish_guide(reel_id: int) -> str | None:
+    """Guides department: public page for the free guide (Telegraph now, branded site once set up)."""
+    from .publish import guides
+
+    try:
+        from .publish import drive
+
+        if settings().get("guides", {}).get("drive_pdfs", True) and _youtube_ready():
+            drive.upload_pdf(reel_id)  # so the guide page gets its Download button
+    except Exception as e:
+        log.warning("Drive PDF for reel %d failed: %s", reel_id, e)
+    try:
+        return guides.publish(reel_id)
+    except Exception as e:  # a guide page must never block the reel
+        log.warning("Guide page for reel %d failed: %s", reel_id, e)
+        return None
+
+
+def _guide_url(reel_id: int) -> str | None:
+    from .publish import guides
+
+    try:
+        return guides.url_for(reel_id)
+    except Exception:
+        return None
+
+
+def _youtube_ready() -> bool:
+    from .config import env
+
+    return bool(settings().get("youtube", {}).get("enabled", True) and env("YT_REFRESH_TOKEN", required=False))
+
+
+def _post_youtube(reel_id: int, video: str | None = None) -> str | None:
+    """YouTube department: upload the same reel as a Short. Never blocks Instagram."""
+    if not _youtube_ready():
+        return None
+    from pathlib import Path
+
+    from .publish import youtube
+
+    try:
+        with connect() as db:
+            row = dict(db.execute("SELECT * FROM reels WHERE id=?", (reel_id,)).fetchone())
+        if row.get("yt_video_id"):
+            return row["yt_video_id"]  # already uploaded
+        if video and Path(video).exists():
+            row["video_path"] = video
+        elif not (row.get("video_path") and Path(row["video_path"]).exists()):
+            row["video_path"] = _reel_video(row)  # each Actions run starts on a clean server
+        vid = youtube.publish(row, guide_url=_guide_url(reel_id), privacy=settings().get("youtube", {}).get("privacy", "public"))
+        with connect() as db:
+            db.execute("UPDATE reels SET yt_video_id=?, updated_at=? WHERE id=?", (vid, now(), reel_id))
+        telegram.send(Html(f"▶️ {b('On YouTube')} · Reel #{reel_id}\n{fmt.link('Open the Short', f'https://youtube.com/shorts/{vid}')}"))
+        return vid
+    except Exception as e:
+        telegram.send(Html(f"⚠️ {b('YouTube upload failed')} · Reel #{reel_id}\n{esc(str(e)[:300])}"))
+        return None
+
+
+def _once(key: str, period: str) -> bool:
+    """True the first time it's called in this period (e.g. today's date); used to run daily/weekly jobs from hourly."""
+    with connect() as db:
+        if kv_get(db, key) == period:
+            return False
+        kv_set(db, key, period)
+        return True
+
+
+def send_for_approval(reel_id: int) -> None:
+    with connect() as db:
+        r = db.execute("SELECT * FROM reels WHERE id=?", (reel_id,)).fetchone()
+        s = json.loads(r["script_json"])
+        check = json.loads(r["factcheck_json"] or "{}")
+        prod = json.loads(r["production_json"] or "{}")
+    flagged = [f for f in prod.get("frames", []) if f.get("flagged")]
+    caption = approval_caption(reel_id, s, r["keyword"], prod.get("theme", "light"), check, len(flagged), _guide_url(reel_id))
+    file_id = telegram.send_video(r["video_path"], caption,
+                                  buttons=[[("✅ Approve", f"approve:{reel_id}"), ("❌ Reject", f"reject:{reel_id}")]])
+    with connect() as db:
+        db.execute("UPDATE reels SET telegram_file_id=?, status=CASE WHEN status='needs_review' THEN status ELSE 'awaiting_approval' END, updated_at=? WHERE id=?",
+                   (file_id, now(), reel_id))
+
+
+def _when_text(reel_id: int) -> str:
+    slot = _slot_for_reel(reel_id)
+    if slot:
+        return f"{_nice_day(slot['date'])} · {slot['slot_time']} IST"
+    return f"{settings()['schedule']['post']} IST"
+
+
+def approval_caption(reel_id: int, s: dict, keyword: str, theme: str, check: dict, n_flagged: int,
+                     guide: str | None) -> str:
+    """Video caption (Telegram allows 1024 chars): the essentials up top, the IG caption folded."""
+    top = [f"<b>🎬 Reel #{reel_id}</b>", b(s.get("title") or "Untitled"), "",
+           f"🪝 {fmt.i(s.get('hook') or '')}", f"🔑 Keyword {fmt.code(keyword or '-')}",
+           f"{'🌙' if theme == 'dark' else '☀️'} {esc(theme.title())} theme"]
+    if not check.get("passed", True):
+        n = len(check.get("issues", []))
+        top.append(f"⚠️ Fact-check: {b(n)} claim{'s' if n != 1 else ''} to check")
+    if n_flagged:
+        top.append(f"⚠️ {b(n_flagged)} frame{'s' if n_flagged != 1 else ''} flagged")
+    if guide:
+        top.append(f"📘 {fmt.link('Free guide', guide)}")
+    tail = ["", f"Approve → posts {esc(_when_text(reel_id))}"]
+    head = "\n".join(top)
+    room = 1000 - len(head) - len("\n".join(tail)) - 80
+    cap = (s.get("caption") or "").strip()
+    if cap and room > 60:
+        cap = cap if len(cap) <= room else cap[: room - 1].rsplit(" ", 1)[0] + "…"
+        head += "\n\n" + fold("Caption", cap.splitlines())
+    return Html(head + "\n" + "\n".join(tail))
+
+
+def run_daily(topic: str | None = None) -> dict:
+    """The 06:00 job. With a topic: one reel about it. Without: make everything today's calendar asks for."""
+    if paused():
+        return {"status": "paused"}
+    if not topic and settings().get("planner", {}).get("enabled", True):
+        return run_calendar_day()
+    try:
+        report = daily(topic=topic, skip_research=bool(topic))
+        send_for_approval(report["reel_id"])
+        report["extras"] = make_extras(report["reel_id"])
+        return report
+    except Exception as e:
+        telegram.send(Html(f"⚠️ {b('Couldn’t make today’s reel')}\n{esc(str(e)[:500])}"))
+        raise
+
+
+def _reel_video(r) -> str:
+    """The approved reel's video on this (fresh) server: media store, then Telegram, then re-render."""
+    from pathlib import Path
+
+    from . import media
+
+    vp = r["video_path"]
+    if vp and media.restore(vp):
+        return vp
+    try:
+        return str(telegram.download(r["telegram_file_id"], ROOT / "renders" / f"post-{r['id']:04d}.mp4"))
+    except Exception as e:  # Telegram bots can only download files up to 20 MB
+        log.info("Telegram download for reel %d failed (%s); re-rendering", r["id"], e)
+    from .production.produce import produce
+
+    out = produce(r["id"])  # same script + voice, so it's the reel you approved
+    return out["video"] if Path(out["video"]).exists() else vp
+
+
+def _restore_extras() -> None:
+    """Approved carousels/stories: bring their images back (media store, or re-render from the saved plan)."""
+    from pathlib import Path
+
+    from . import media
+    from .production import carousel
+
+    with connect() as db:
+        try:
+            rows = db.execute("SELECT * FROM extras WHERE status='approved'").fetchall()
+        except Exception:
+            return
+    for x in rows:
+        paths = json.loads(x["paths_json"] or "[]")
+        if all(media.restore(p) for p in paths):
+            continue
+        try:
+            plan = json.loads(x["plan_json"])
+            out = Path(paths[0]).parent if paths else ROOT / "renders" / "extras" / f"reel-{x['reel_id']:04d}-{x['kind']}-{x['id']}"
+            fn = carousel.render_carousel if x["kind"] == "carousel" else carousel.render_stories
+            new = [str(p) for p in fn(plan, plan.get("theme"), out)]
+            with connect() as db:
+                db.execute("UPDATE extras SET paths_json=? WHERE id=?", (json.dumps(new), x["id"]))
+            for p in new:
+                media.put(p)
+        except Exception as e:
+            log.warning("Couldn't restore %s #%s: %s", x["kind"], x["id"], e)
+
+
+def _store_extra(extra_id: int) -> None:
+    from . import media
+
+    with connect() as db:
+        row = db.execute("SELECT paths_json FROM extras WHERE id=?", (extra_id,)).fetchone()
+    for p in json.loads((row and row[0]) or "[]"):
+        media.put(p)
+
+
+def _ensure_calendar() -> None:
+    """Plan this month (and next, from the 25th) if it isn't planned yet."""
+    from .agents import planner
+
+    local = _local_now().date()
+    months = [(local.year, local.month)]
+    if local.day >= 25:
+        months.append((local.year + (local.month == 12), local.month % 12 + 1))
+    for y, m in months:
+        if not planner.month_slots(y, m) and _once(f"planned_{y}-{m:02d}", "yes"):
+            planner.plan_month(y, m, replan_from=local if (y, m) == (local.year, local.month) else None)
+            try:
+                telegram.send_photos([str(planner.month_image(y, m))], caption=f"🗓 Content calendar for {y}-{m:02d}")
+            except Exception as e:
+                log.warning("Calendar image failed: %s", e)
+
+
+def _team_weekly_report() -> None:
+    from . import fmt
+
+    for path, fn in (("diablo.money.senna", "weekly_report"), ("diablo.agents.orchestrator", "scorecard"),
+                     ("diablo.money.monza", "weekly_section"), ("diablo.growth.zonda", "weekly_section")):
+        try:
+            import importlib
+
+            text = getattr(importlib.import_module(path), fn, None)
+            out = text() if callable(text) else None
+            if out:
+                telegram.send(fmt.Html(out) if "<b>" in out else out)
+        except Exception as e:
+            log.warning("Weekly report part %s.%s failed: %s", path, fn, e)
+
+
+def _team_topic() -> str | None:
+    """At most one special reel a day from Testarossa: an Offdefault case study every 2 weeks or the monthly
+    "my AI team" reel. Breaking news (radar) goes through /make; sponsored reels are made by hand (/make) so the
+    owner checks the Ad label."""
+    for fn in ("next_case_study_topic", "diablo_service_topic"):
+        try:
+            from .money import testarossa
+
+            t = getattr(testarossa, fn)()
+            if t:
+                return t
+        except Exception as e:
+            log.info("No %s: %s", fn, e)
+    return None
+
+
+def run_calendar_day() -> dict:
+    """Planner + Goal departments drive the day: pace, self-corrections, then make every due slot."""
+    from .agents import goal, planner
+    from .production import carousel
+
+    lines, made, failed = [], [], []
+    try:
+        goal.snapshot()
+    except Exception as e:
+        log.warning("Follower snapshot failed: %s", e)
+    p = goal.pace()
+    _ensure_calendar()
+    try:
+        lines += planner.corrections()
+    except Exception as e:
+        log.warning("Corrections failed: %s", e)
+    planner.sync_statuses()
+    researched = False
+    special = _team_topic()
+    for slot in planner.due_to_make():
+        try:
+            if slot["format"] == "reel":
+                topic, special = (special or planner.topic_for(slot)), None
+                rep = daily(topic=topic, skip_research=researched)
+                researched = True
+                planner.link_slot(slot["id"], reel_id=rep["reel_id"])
+                send_for_approval(rep["reel_id"])
+            else:
+                src = (planner.get(slot["id"]) or {}).get("reel_id")
+                if not src:
+                    continue  # its reel isn't made yet
+                xid = carousel.make(src, slot["format"])
+                _store_extra(xid)
+                planner.link_slot(slot["id"], extra_id=xid)
+            made.append(f"{slot['format']} {slot.get('slot_time', '')}".strip())
+        except Exception as e:
+            log.warning("Slot %s failed: %s", slot.get("id"), e)
+            planner.link_slot(slot["id"], status="failed")
+            failed.append(f"{slot['format']}: {e}")
+    if goal.escalation(p["level"]).get("hook_trials"):
+        lines.append("🧪 Behind pace: hook tests are on for the best recent reel.")
+    try:
+        slots = planner.today()
+    except Exception as e:
+        log.warning("Today's slots failed: %s", e)
+        slots = []
+    team_lines, checks = [], None
+    try:
+        from . import team
+
+        team_lines = team.morning_lines()
+        vk = team.load("valkyrie") if "valkyrie" in team.enabled() else None
+        checks = vk.last_checks() if vk and hasattr(vk, "last_checks") else None
+    except Exception as e:
+        log.warning("Team morning lines failed: %s", e)
+    text = morning_text(p, slots, failed, lines, team_lines, checks, made)
+    telegram.send(text, buttons=telegram.MENU)
+    if settings().get("telegram", {}).get("voice_morning", False):
+        try:
+            telegram.send_voice(morning_voice(p, slots, team_lines, checks))
+        except Exception as e:
+            log.warning("Morning voice note failed: %s", e)
+    try:
+        from . import team
+
+        team.send_digest(force=True)
+    except Exception as e:
+        log.warning("Team digest failed: %s", e)
+    sync_sheet()
+    return {"made": made, "failed": failed, "pace": p}
+
+
+def _day_label(d) -> str:
+    return f"{d:%a} {d.day} {d:%b}"
+
+
+def _pace_line(p: dict) -> str:
+    from .agents import goal
+
+    if p["remaining"] == 0:
+        return "🎉 Goal reached. Keeping the normal pace."
+    if p["days_left"] == 0:
+        return f"⏰ Deadline reached · {b(fmt.num(p['remaining']))} to go"
+    need = f"{p['needed_per_day']:.0f}" if p["needed_per_day"] >= 10 else f"{p['needed_per_day']:g}"
+    status = goal.STATUS_TEXT.get(p["status"], p["status"]).capitalize()
+    icon = {"ahead": "🚀", "on_track": "📈", "behind": "🐢", "far_behind": "🚨"}.get(p["status"], "📈")
+    if not p.get("measured"):
+        return f"{icon} Need {b(need)}/day · measuring growth"
+    return f"{icon} {esc(status)} · {b(f'{p['actual_per_day']:+g}')}/day (need {b(need)})"
+
+
+def _team_summary(team_lines: list[str], checks: list[dict] | None) -> list[str]:
+    if checks is not None:
+        problems = sum(c.get("status") in ("amber", "red") for c in checks)
+        red = sum(c.get("status") == "red" for c in checks)
+        setup = sum(c.get("status") == "setup" for c in checks)
+    else:
+        problems = red = 0
+        setup = sum("waiting for" in l.lower() for l in team_lines)
+    out = []
+    if problems:
+        out.append(f"{'🔴' if red else '⚠️'} {b(problems)} problem{'s' if problems != 1 else ''} · tap 🩺 Health")
+    else:
+        out.append(f"✅ All fine · {b(len(team_lines))} agents working")
+    if setup:
+        out.append(f"🔧 {b(setup)} account{'s' if setup != 1 else ''} to connect")
+    return out
+
+
+def _agent_line(raw: str) -> Html:
+    """'• Ultima: waiting for GUMROAD_TOKEN' -> '<b>Ultima</b> · waiting for store keys (see checklist)'."""
+    text = fmt.plain(raw.lstrip("•· ").strip())
+    name, sep, rest = text.partition(": ")
+    if sep and len(name) <= 20:
+        return Html(f"{b(name)} · {esc(rest)}")
+    return esc(text)
+
+
+def morning_text(p: dict, slots: list[dict], failed: list[str], notes: list[str], team_lines: list[str],
+                 checks: list[dict] | None = None, made: list[str] | None = None) -> str:
+    """The 06:00 message, phone-first: short lines, bold heads, agent details folded."""
+    out = [f"<b>☀️ Good morning · {_day_label(_local_now().date())}</b>", "",
+           f"🎯 Followers {b(fmt.num(p['current']))} / {fmt.num(p['target'])}", _pace_line(p), "", "<b>📅 Today</b>"]
+    for sl in slots:
+        what = sl["format"].title() + (f" #{sl['reel_id']}" if sl["format"] == "reel" and sl.get("reel_id") else "")
+        mark = {"failed": " ⚠️ failed", "posted": " ✅", "approved": " 👍", "skipped": " · skipped"}.get(sl.get("status"), "")
+        out.append(f"{esc(sl['slot_time'])} · {esc(what)}{mark}")
+    if not slots:
+        out.append("Nothing planned" if not made else f"{b(len(made))} item{'s' if len(made) != 1 else ''} made")
+    if failed:
+        out.append(f"⚠️ {b(len(failed))} failed")
+    out.append("")
+    if made:
+        out.append(f"👉 {b(len(made))} to approve · tap ✅ Approvals")
+    if failed or notes:
+        out.append(fold("Notes", [*map(esc, notes), *(esc(f[:200]) for f in failed)]))
+    out += ["", "<b>👥 Team</b>", *_team_summary(team_lines, checks)]
+    if team_lines:
+        out.append(fold("Each agent", [_agent_line(l) for l in team_lines]))
+    return Html("\n".join(out).replace("\n\n\n", "\n\n").strip())
+
+
+def morning_voice(p: dict, slots: list[dict], team_lines: list[str], checks: list[dict] | None) -> str:
+    """Short spoken version of the morning message."""
+    said = [f"Good morning. You have {p['current']} followers out of {p['target']}."]
+    if slots:
+        said.append("Today: " + ", ".join(f"{s['format']} at {s['slot_time']}" for s in slots) + ".")
+    problems = sum(c.get("status") in ("amber", "red") for c in checks or [])
+    said.append(f"The team has {problems} problem{'s' if problems != 1 else ''} to look at." if problems
+                else "The team is all fine.")
+    return " ".join(said)
+
+
+def _slot_for_reel(reel_id: int) -> dict | None:
+    with connect() as db:
+        try:
+            row = db.execute("SELECT * FROM calendar WHERE reel_id=? AND format='reel' ORDER BY id LIMIT 1", (reel_id,)).fetchone()
+        except Exception:  # calendar table not created yet
+            return None
+    return dict(row) if row else None
+
+
+def _reel_is_due(r, local, force: bool) -> bool:
+    """Calendar slot time if the reel has one; otherwise the old once-a-day schedule.post time."""
+    if force:
+        return True
+    slot = _slot_for_reel(r["id"])
+    if slot:
+        from datetime import timezone
+
+        from .agents import planner
+
+        return planner.slot_due_utc(slot) <= datetime.now(timezone.utc)
+    post_h, post_m = map(int, settings()["schedule"]["post"].split(":"))
+    with connect() as db:
+        if kv_get(db, "last_post_date") == local.date().isoformat():
+            return False
+    return (local.hour, local.minute) >= (post_h, post_m)
+
+
+def _post_due_reel(force: bool = False) -> str | None:
+    from .publish import instagram
+
+    local = _local_now()
+    today = local.date().isoformat()
+    with connect() as db:
+        approved = db.execute("SELECT * FROM reels WHERE status='approved' AND parent_id IS NULL ORDER BY id").fetchall()
+    r = next((x for x in approved if _reel_is_due(x, local, force)), None)
+    if not r:
+        return None
+    if not _guide_url(r["id"]):
+        _publish_guide(r["id"])  # make sure the DM link exists before comments start
+    caption = json.loads(r["script_json"]).get("caption", "")
+    tags = " ".join(json.loads(r["script_json"]).get("hashtags", []))
+    video = _reel_video(r)
+    media_id = instagram.publish_reel(str(video), f"{caption}\n\n{tags}".strip())
+    with connect() as db:
+        db.execute("UPDATE reels SET status='posted', ig_media_id=?, posted_at=?, updated_at=? WHERE id=?",
+                   (media_id, now(), now(), r["id"]))
+        kv_set(db, "last_post_date", today)
+    telegram.send(Html(f"✅ {b('Posted')} · Reel #{r['id']}\nLive on Instagram now"))
+    _post_youtube(r["id"], str(video))
+    try:  # Miura: share it with the Agent Lab community (Chiron cross-posts on its own tick)
+        from .growth import miura
+
+        miura.announce_reel(r["id"])
+    except Exception as e:
+        log.warning("Community announce failed: %s", e)
+    return media_id
+
+
+def approve_and_post(reel_id: int) -> dict:
+    """Owner approved outside Telegram (e.g. via the Actions tab): mark approved and post right away."""
+    with connect() as db:
+        db.execute("UPDATE reels SET status='approved', updated_at=? WHERE id=? AND status!='posted'", (now(), reel_id))
+    media = _post_due_reel(force=True)
+    return {"reel_id": reel_id, "posted_media_id": media}
+
+
+def status_text() -> str:
+    with connect() as db:
+        rows = db.execute("SELECT status, COUNT(*) FROM reels GROUP BY status").fetchall()
+        ideas = db.execute("SELECT COUNT(*) FROM content_map WHERE status='idea'").fetchone()[0]
+        hooks_n = db.execute("SELECT COUNT(*) FROM hooks").fetchone()[0]
+        last = kv_get(db, "last_post_date", "never")
+        queue = json.loads(kv_get(db, "queue", "[]"))
+    names = {"posted": "✅ Posted", "approved": "👍 Approved", "awaiting_approval": "⏳ Waiting for you",
+             "needs_review": "👀 Needs review", "rendered": "🎞 Rendered", "scripted": "✍️ Scripted",
+             "planned": "📝 Planned", "rejected": "❌ Rejected", "trial_posted": "🧪 Hook trials"}
+    out = [f"<b>{'⏸ Diablo is paused' if paused() else '▶️ Diablo is running'}</b>", "", "<b>🎬 Reels</b>"]
+    out += [f"{esc(names.get(st, st.replace('_', ' ').title()))} {b(n)}" for st, n in rows] or ["None yet"]
+    last_txt = _nice_day(last) if last and last != "never" else "never"
+    out += ["", f"💡 Ideas {b(ideas)} · 🪝 Hooks {b(hooks_n)}", f"📤 Last post {b(last_txt)}"]
+    if queue:
+        out.append(fold(f"🛠 Queued ({len(queue)})", list(queue)))
+    return Html("\n".join(out))
+
+
+def handle_action(a: dict, done: list) -> None:
+    """One Telegram tap or command from the owner."""
+    t = a["type"]
+    if t in ("approve", "reject") and a.get("reel_id"):
+        with connect() as db:
+            db.execute("UPDATE reels SET status=?, updated_at=? WHERE id=?",
+                       ("approved" if t == "approve" else "rejected", now(), a["reel_id"]))
+        when = ""
+        if t == "approve":
+            slot = _slot_for_reel(a["reel_id"])
+            when = (f"\n📅 Posts {esc(_nice_day(slot['date']))} · {esc(slot['slot_time'])} IST\nInstagram + YouTube" if slot
+                    else f"\n📅 Posts at {esc(settings()['schedule']['post'])} IST")
+        telegram.send(Html(f"✅ {b('Approved')} · Reel #{a['reel_id']}{when}") if t == "approve"
+                      else Html(f"❌ {b('Rejected')} · Reel #{a['reel_id']}"))
+    elif t in ("xapprove", "xreject") and a.get("reel_id"):
+        from .production import carousel
+
+        text = carousel.on_action(t, a["reel_id"])
+        if t == "xapprove":
+            slot = _schedule_extra(a["reel_id"])
+            if slot:  # say the calendar time, not the module's default
+                kind = (carousel.get(a["reel_id"]) or {}).get("kind", "item")
+                text = f"✅ Approved {kind} #{a['reel_id']}. Posting {_nice_day(slot['date'])} at {slot['slot_time']} IST."
+        telegram.send(text)
+    elif t == "make" and a.get("arg"):
+        with connect() as db:
+            q = json.loads(kv_get(db, "queue", "[]")) + [a["arg"]]
+            kv_set(db, "queue", json.dumps(q))
+        now_ = start_make_now()
+        telegram.send(Html(f"🛠 {b('On it')}\nA reel about {fmt.i(a['arg'])}\n"
+                           + ("Started now; about 10 minutes." if now_ else "I'll send it when it's ready.")))
+    elif t in ("pause", "resume"):
+        with connect() as db:
+            kv_set(db, "paused", "1" if t == "pause" else "0")
+        telegram.send("⏸ Paused. Nothing will be made or posted." if t == "pause" else "▶️ Running again.")
+    elif t == "ping":
+        telegram.send("✅ Tap received. Telegram approvals are working.")
+    elif t == "status":
+        telegram.send(status_text())
+    elif t == "calendar":
+        from .agents import planner
+
+        local = _local_now()
+        telegram.send(planner.week_text())
+        try:
+            telegram.send_photos([str(planner.month_image(local.year, local.month))])
+        except Exception as e:
+            log.warning("Calendar image failed: %s", e)
+    elif t == "goal":
+        from .agents import goal
+
+        telegram.send(goal.daily_line())
+    elif t == "post":
+        if not _post_due_reel(force=True):
+            telegram.send("Nothing approved to post right now.")
+    elif t == "af":  # Carrera's daily affiliate form buttons
+        from .money import affdesk
+
+        telegram.send(affdesk.handle_tap(str(a.get("arg") or "")))
+    elif t in ("dg", "ap", "rj"):
+        from . import team
+
+        reply = team.handle_tap(t, str(a.get("arg") or ""))
+        if reply:
+            telegram.send(reply)
+    elif t == "team":
+        from . import team
+
+        reply = team.handle_command(a.get("cmd", ""), a.get("arg", ""))
+        if reply:
+            telegram.send(reply)
+    elif t == "reel_lab":  # the owner shared a reel (file or link)
+        from . import reel_lab
+
+        reel_lab.start(url=a.get("url"), file_id=a.get("file_id"), caption=str(a.get("arg") or ""))
+    elif t == "fix":
+        from . import engineer
+
+        what = str(a.get("arg") or "").strip()
+        if not what:
+            open_jobs = [j for j in engineer.jobs() if j["status"] in ("queued", "working", "review")]
+            telegram.send("🛠 Engineer: " + ("; ".join(f"#{j['id']} {j['status']}: {j['what'][:60]}" for j in open_jobs)
+                                             or "nothing in progress. Tell me what to fix or build: /fix <what>"))
+        else:
+            job = engineer.queue(what, "owner")
+            telegram.send(f"🛠 Job #{job['id']} is with my engineer"
+                          + (" now" if job["status"] == "working" else f" ({job['status']})")
+                          + ". Safe changes ship on their own (tests must pass); risky ones come to you for a tap.")
+    elif t == "reelbuild":
+        from . import reel_lab
+
+        telegram.send(reel_lab.build(str(a.get("arg") or "")))
+    elif t == "propose":
+        from . import strategist
+
+        n = strategist.propose(focus=str(a.get("arg") or ""), force=True)
+        if not n:
+            telegram.send("No new moves worth your time right now; the ones waiting for you still stand. /approvals")
+    elif t == "approveall":
+        from . import team
+
+        reply = team.handle_tap("dg", "all")
+        if reply:
+            telegram.send(reply)
+    elif t == "setnum":
+        from . import pa
+
+        telegram.send(pa.set_number(str(a.get("arg") or "")))
+    elif t == "hq":
+        from . import relay
+
+        if relay.url():
+            with connect() as db:
+                link = kv_get(db, "hq_link") or f"{relay.url()}/hq"
+            telegram.send(f"🏰 Tempest HQ, live: {link}\n(Also the menu button next to the message box.)")
+        else:
+            telegram.send("The live HQ needs the instant-tap relay switched on (manual job relay-setup).")
+    elif t == "chat":  # free text that reached a GitHub run (e.g. a voice note): the PA brain answers
+        from . import relay
+
+        out = relay.chat(str(a.get("arg") or "")) if relay.url() else None
+        if out is None:
+            telegram.send(telegram.HELP, buttons=telegram.MENU)
+        elif out.get("action"):  # the brain chose a command: run it here, in this run
+            act = telegram.text_action(f"{out['action']['cmd']} {out['action'].get('arg', '')}".strip())
+            if act["type"] not in ("chat", "help"):
+                handle_action(act, done)
+    else:  # help, start, anything unknown: the command list + the phone keyboard
+        telegram.send(telegram.HELP, buttons=telegram.MENU)
+    done.append(t)
+
+
+
+def listen(minutes: float = 8) -> dict:
+    """Stay online for a few minutes and act on taps the moment they arrive (used for live tests)."""
+    import time
+
+    done: list = []
+    telegram.send(f"👂 I'm listening live for {int(minutes)} minutes. Tap Approve on today's items again (or send /status).")
+    end = time.time() + minutes * 60
+    while time.time() < end:
+        for a in telegram.poll(wait=25):
+            handle_action(a, done)
+    return {"handled": done}
+
+
+def make_next() -> bool:
+    """Make the next reel on the /make queue and send it for approval. True when one was made."""
+    with connect() as db:
+        queue = json.loads(kv_get(db, "queue", "[]"))
+        if queue:
+            kv_set(db, "queue", json.dumps(queue[1:]))
+    if not queue:
+        return False
+    try:
+        report = daily(topic=queue[0], skip_research=True)
+        send_for_approval(report["reel_id"])
+        return True
+    except Exception as e:
+        telegram.send(f"⚠️ Couldn't make the reel about \"{queue[0]}\": {e}")
+        return False
+
+
+def start_make_now() -> bool:
+    """Start the make-next job on GitHub at once instead of waiting for the 2-hour check."""
+    import os
+
+    import requests
+
+    tok, repo = os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
+    if not (tok and repo):
+        return False
+    try:
+        r = requests.post(f"https://api.github.com/repos/{repo}/actions/workflows/manual.yml/dispatches", timeout=30,
+                          headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"},
+                          json={"ref": "main", "inputs": {"job": "make-next"}})
+        return r.status_code == 204
+    except Exception as e:  # noqa: BLE001
+        log.warning("Couldn't start make-next: %s", e)
+        return False
+
+
+def hourly() -> dict:
+    """Every hour: handle your taps/commands, post at peak time, check trial reels."""
+    done = []
+    from . import relay
+    if relay.ensure():
+        telegram.send("⚡ Instant taps are on: your buttons now work within about a minute.")
+    for a in telegram.poll():
+        handle_action(a, done)
+
+    if paused():
+        return {"handled": done, "paused": True}
+
+    # One queued /make request per hour (a render takes a few minutes).
+    if make_next():
+        done.append("made")
+
+    try:
+        if _post_due_reel():
+            done.append("posted")
+    except Exception as e:  # tell the owner once a day instead of failing every hour
+        log.warning("Posting failed: %s", e)
+        if _once("post_error_notified", _local_now().date().isoformat()):
+            telegram.send(f"⚠️ Couldn't post the approved reel to Instagram: {e}\nI'll keep retrying every hour.")
+
+    done += run_departments()
+    try:  # Diablo's engineer: daily self-audit -> fix jobs; keep the queue moving
+        from . import engineer
+
+        with connect() as conn:
+            audit_due = kv_get(conn, "engineer_audit_day") != datetime.now(timezone.utc).date().isoformat()
+            if audit_due:
+                kv_set(conn, "engineer_audit_day", datetime.now(timezone.utc).date().isoformat())
+        if audit_due:
+            done += engineer.audit(done)
+        else:
+            engineer.dispatch()
+    except Exception as e:  # noqa: BLE001
+        log.warning("Engineer failed: %s", e)
+    try:  # a shared reel Gemini couldn't watch earlier: second look (silent unless it works)
+        from . import reel_lab
+
+        if reel_lab.retry_pending():
+            done.append("reel_lab_retry")
+    except Exception as e:  # noqa: BLE001
+        log.warning("Reel lab retry failed: %s", e)
+    try:  # Diablo's daily growth moves for Tempest, each waiting for the owner's tap
+        from . import strategist
+
+        if strategist.propose():
+            done.append("proposals")
+    except Exception as e:  # noqa: BLE001
+        log.warning("Proposals failed: %s", e)
+    sync_sheet()
+
+    # Trial-reel tests that are ready to judge.
+    with connect() as db:
+        parents = [r[0] for r in db.execute(
+            "SELECT DISTINCT parent_id FROM reels WHERE parent_id IS NOT NULL AND status='trial_posted'")]
+    for pid in parents:
+        res = hooktest.evaluate(pid)
+        if res.get("status") == "winner":
+            telegram.send(f"🏆 Hook test for reel #{pid}: \"{res['winner']['hook']}\" won.\n{res['lesson']}\n"
+                          + res.get("action_for_you", ""))
+    return {"handled": done}
+
+
+def _nice_day(d: str) -> str:
+    """'2026-11-29' -> 'today' / 'tomorrow' / 'Mon 30 Nov'."""
+    day = datetime.fromisoformat(d).date()
+    today = _local_now().date()
+    return {0: "today", 1: "tomorrow"}.get((day - today).days, day.strftime("%a %d %b"))
+
+
+def _schedule_extra(extra_id: int) -> dict | None:
+    """A carousel/story approved on Telegram goes out at its calendar slot time."""
+    try:
+        from .agents import planner
+
+        with connect() as db:
+            slot = db.execute("SELECT * FROM calendar WHERE extra_id=? LIMIT 1", (extra_id,)).fetchone()
+            if slot:
+                due = planner.slot_due_utc(dict(slot)).isoformat()
+                db.execute("UPDATE extras SET due_at=? WHERE id=?", (due, extra_id))
+                return dict(slot)
+    except Exception as e:
+        log.warning("Scheduling extra %s failed: %s", extra_id, e)
+    return None
+
+
+def make_extras(reel_id: int) -> list[str]:
+    """Carousel & Stories department: story arc for every reel, carousel on the configured days."""
+    from .production import carousel
+
+    made = []
+    for kind in (["story"] if settings().get("extras", {}).get("stories", True) else []) + \
+            (["carousel"] if carousel.wants_carousel() else []):
+        try:
+            _store_extra(carousel.make(reel_id, kind))  # renders, stores and sends the preview
+            made.append(kind)
+        except Exception as e:
+            log.warning("%s for reel %d failed: %s", kind, reel_id, e)
+    return made
+
+
+def sync_sheet() -> None:
+    """Records department: mirror everything into the live Google Sheet (no-op until set up)."""
+    try:
+        from .publish import sheets
+
+        if sheets.enabled():
+            sheets.sync()
+    except Exception as e:
+        log.warning("Sheet sync failed: %s", e)
+
+
+def preflight() -> list[str]:
+    """Before anything is due: every approved item must have its files in the media store.
+    If one is missing, rebuild it now (hours early) instead of failing at post time."""
+    from pathlib import Path
+
+    from . import media
+
+    fixed: list[str] = []
+    if not media.enabled():
+        return fixed
+    with connect() as db:
+        reels = db.execute("SELECT * FROM reels WHERE status='approved' AND parent_id IS NULL").fetchall()
+    for r in reels:
+        if r["video_path"] and media.exists(r["video_path"]):
+            continue
+        try:
+            vp = _reel_video(r)
+            if vp and Path(vp).exists() and media.put(vp):
+                if vp != r["video_path"]:
+                    with connect() as db:
+                        db.execute("UPDATE reels SET video_path=? WHERE id=?", (vp, r["id"]))
+                fixed.append(f"reel #{r['id']}")
+        except Exception as e:
+            telegram.send(f"⚠️ Reel #{r['id']} is approved but its video is missing and couldn't be rebuilt: {e}")
+    with connect() as db:
+        try:
+            extras = db.execute("SELECT * FROM extras WHERE status='approved'").fetchall()
+        except Exception:
+            extras = []
+    if any(not all(media.exists(p) for p in json.loads(x["paths_json"] or "[]")) for x in extras):
+        _restore_extras()
+        fixed.append("carousel/story images")
+    return fixed
+
+
+def overdue_alerts() -> None:
+    """Tell the owner (once per item) when something approved is more than an hour past its slot."""
+    from datetime import timedelta, timezone
+
+    now_utc = datetime.now(timezone.utc)
+    late: list[str] = []
+    with connect() as db:
+        reels = db.execute("SELECT id FROM reels WHERE status='approved' AND parent_id IS NULL").fetchall()
+        try:
+            extras = db.execute("SELECT id, kind, due_at FROM extras WHERE status='approved' AND due_at IS NOT NULL").fetchall()
+        except Exception:
+            extras = []
+    for r in reels:
+        slot = _slot_for_reel(r["id"])
+        if slot:
+            from .agents import planner
+
+            if planner.slot_due_utc(slot) < now_utc - timedelta(hours=1):
+                late.append((f"reel:{r['id']}", f"reel #{r['id']} (slot {slot['slot_time']})"))
+    for x in extras:
+        if datetime.fromisoformat(x["due_at"]) < now_utc - timedelta(hours=1):
+            late.append((f"extra:{x['id']}", f"{x['kind']} #{x['id']}"))
+    for key, label in late:
+        if _once(f"late:{key}", "1"):
+            telegram.send(f"⏰ {label} is over an hour late. I'm retrying on every check; tap /status for details.")
+
+
+def run_departments() -> list[str]:
+    """Diablo's governance of the departments that run on the hourly beat."""
+    done: list[str] = []
+    local = _local_now()
+
+    # Preflight: files for approved items are safe before their slot; alert on anything late.
+    try:
+        if preflight():
+            done.append("preflight")
+        overdue_alerts()
+    except Exception as e:
+        log.warning("Preflight failed: %s", e)
+
+    # Engagement: answer keyword comments and DM the guide (only once something is posted).
+    with connect() as db:
+        any_posted = db.execute("SELECT 1 FROM reels WHERE status='posted' LIMIT 1").fetchone()
+    if any_posted and settings().get("engage", {}).get("enabled", True):
+        try:
+            from .engage import comments as engage
+
+            res = engage.run(guide_url_for=_guide_url)
+            if res.get("comments") or res.get("errors"):
+                telegram.send(engage.summary_text(res))
+            if res.get("needs_permission") and res.get("permission_first_seen"):
+                telegram.send("🔐 To DM guides automatically I need one more Meta permission "
+                              f"({res['needs_permission']}). Steps are in docs/integration/engagement.md.")
+            done.append("engage")
+            # DM inbox: PDF for people who replied, welcome for first-time DMs (24h window)
+            fu = engage.followups(guide_url_for=_guide_url)
+            if fu.get("pdfs") or fu.get("welcomes"):
+                telegram.send(engage.followups_summary(fu))
+            # Ice breakers once (and again whenever the list in settings changes)
+            qs = settings().get("engage", {}).get("ice_breakers") or []
+            if _once("ice_breakers", "|".join(qs) or "default"):
+                ib = engage.set_ice_breakers(qs or None)
+                if not ib.get("ok"):
+                    with connect() as db:
+                        kv_set(db, "ice_breakers", "")  # retry next hour once permissions arrive
+            done.append("followups")
+        except Exception as e:
+            log.warning("Engagement failed: %s", e)
+
+    # Analytics: collect + learn once a day, weekly report on Sunday from 10:00.
+    if any_posted and _once("analytics_date", local.date().isoformat()):
+        try:
+            from .agents import analytics
+
+            analytics.collect()
+            new = analytics.learn()
+            if new:
+                telegram.send("🧠 New lessons:\n" + "\n".join(f"• {l}" for l in new))
+            done.append("analytics")
+        except Exception as e:
+            log.warning("Analytics failed: %s", e)
+    week = local.strftime("%G-W%V")
+    if local.weekday() == 6 and local.hour >= 10 and _once("weekly_report", week):
+        try:
+            from .agents import analytics
+
+            telegram.send(analytics.weekly_report())
+            done.append("weekly_report")
+        except Exception as e:
+            log.warning("Weekly report failed: %s", e)
+
+    # Planner: keep the calendar in step, weekly replan + picture on Sunday.
+    try:
+        from .agents import planner
+
+        planner.sync_statuses()
+        if local.weekday() == 6 and local.hour >= 10 and _once("weekly_replan", week):
+            planner.replan()
+            telegram.send_photos([str(planner.month_image(local.year, local.month))], caption=planner.week_text())
+            done.append("replan")
+        if local.day >= 25:
+            _ensure_calendar()
+    except Exception as e:
+        log.warning("Planner failed: %s", e)
+
+    # Carousels & stories: post approved ones when they're due.
+    try:
+        from .production import carousel
+
+        _restore_extras()
+        if carousel.post_due():
+            done.append("extras")
+    except Exception as e:
+        log.warning("Extras failed: %s", e)
+
+    # Breaking news the owner approved (Miura's radar): make a same-day reel via the /make queue.
+    with connect() as db:
+        if kv_get(db, "radar_make_now") == "1" and kv_get(db, "radar_topic"):
+            q = json.loads(kv_get(db, "queue", "[]")) + [kv_get(db, "radar_topic")]
+            kv_set(db, "queue", json.dumps(q))
+            kv_set(db, "radar_make_now", "0")
+            done.append("radar")
+
+    # Team: business + growth agents (Senna, Testarossa, Ultima, Carrera, Chiron, Miura, Enzo, Valkyrie).
+    try:
+        from . import team
+
+        for line in team.tick_all():
+            log.info("team: %s", line)
+        done.append("team")
+        # Sunday team report: money (Senna), goals scorecard (Diablo), budget and subscriptions (Monza).
+        if local.weekday() == 6 and local.hour >= 10 and _once("team_weekly_report", local.strftime("%G-W%V")):
+            _team_weekly_report()
+        # Evening digest for anything new since the morning one (morning digest is sent with the 06:00 message).
+        if 18 <= local.hour < 22 and _once("digest_evening", local.date().isoformat()):
+            team.send_digest()
+    except Exception as e:
+        log.warning("Team failed: %s", e)
+
+    # Guides: any guide still without a page.
+    try:
+        from .publish import guides
+
+        if guides.publish_pending():
+            done.append("guides")
+    except Exception as e:
+        log.warning("Guides failed: %s", e)
+    return done
+
+
+def setup_via_telegram() -> dict:
+    """One-time: swap the Explorer token for long-lived ones and DM them to you to save as GitHub secrets."""
+    from . import meta
+
+    out = meta.setup_tokens(save=False)
+    t = out["tokens"]
+    telegram.send(
+        "🔐 Meta setup done for " + f"@{out['instagram']} (Page: {out['page']}).\n\n"
+        "Save these as GitHub secrets (repo → Settings → Secrets and variables → Actions), "
+        "then delete this message:\n\n"
+        f"META_PAGE_TOKEN\n{t['META_PAGE_TOKEN']}\n\nMETA_USER_TOKEN\n{t['META_USER_TOKEN']}\n\nIG_USER_ID\n{t['IG_USER_ID']}"
+    )
+    return {"instagram": out["instagram"], "page": out["page"], "ig_user_id": out["ig_user_id"]}
+
+
+def orbit_sheet_via_telegram(seed: int = 4242) -> list[str]:
+    from .production.images import orbit_sheet
+
+    paths = orbit_sheet(seed)
+    telegram.send_photos(paths, caption=f"Orbit reference sheet (seeds {seed}-{seed + 3}). "
+                                        "Tell me which one looks right and I'll lock his look.")
+    return paths
+
+
+def status() -> dict:
+    with connect() as db:
+        q = lambda sql: db.execute(sql).fetchone()[0]  # noqa: E731
+        return {
+            "competitor_reels": q("SELECT COUNT(*) FROM competitor_posts"),
+            "outliers": q("SELECT COUNT(*) FROM competitor_posts WHERE is_outlier=1"),
+            "hooks": q("SELECT COUNT(*) FROM hooks"),
+            "ideas_waiting": q("SELECT COUNT(*) FROM content_map WHERE status='idea'"),
+            "reels_by_status": {r[0]: r[1] for r in db.execute("SELECT status, COUNT(*) FROM reels GROUP BY status")},
+            "lessons": q("SELECT COUNT(*) FROM lessons"),
+        }
+
+
+def show_reel(reel_id: int) -> dict:
+    with connect() as db:
+        r = db.execute("SELECT * FROM reels WHERE id=?", (reel_id,)).fetchone()
+        if not r:
+            raise ValueError(f"Reel {reel_id} not found")
+        out = dict(r)
+        for k in ("plan_json", "script_json", "factcheck_json", "production_json", "insights_json"):
+            if out.get(k):
+                out[k] = json.loads(out[k])
+        return out

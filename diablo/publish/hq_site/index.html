@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta name="robots" content="noindex, nofollow">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diablo HQ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a control room at night, calm but alive.
+   IDEA: an isometric office floor plan seen from above, the company as a building.
+   PICTURE: twelve rooms around a pulsing core, packets flying between them.
+   COLOUR and TYPE: Terminal Mint (ink #0A0A0A, mint, pink), Space Grotesk + JetBrains Mono.
+   LAYOUT: top bar of vitals, the floor plan, an up-next strip; phone: core card + 2-col room cards. */
+:root{--bg:#0A0A0A;--ink:#EDEDED;--mute:#8d938f;--line:#262826;--card:#121413;--card2:#181b19;--mint:#3DFFB3;--pink:#FF3D7F;--amber:#FFC83D;
+  --floor:#1a1d1b;--floor2:#141615;--wallL:#232725;--wallR:#1c1f1d;--cap:#343935;--slabL:#0f110f;--slabR:#0c0d0c;--plaque:#0e100f;--scr:#071510;--shadow:#3DFFB3}
+:root[data-theme=light]{--bg:#F6F4EE;--ink:#0A0A0A;--mute:#6b6a64;--line:#d9d5ca;--card:#fffdf7;--card2:#efece3;
+  --floor:#ebe7dc;--floor2:#e3dfd2;--wallL:#ddd8cb;--wallR:#d2cdbf;--cap:#c4bfb0;--slabL:#bdb7a7;--slabR:#aea897;--plaque:#0A0A0A;--scr:#0c1a14;--shadow:#0A0A0A}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Space Grotesk",system-ui,sans-serif;overflow-x:clip}
+button,input,textarea{font:inherit;color:inherit}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+/* top bar */
+.top{position:sticky;top:0;z-index:30;display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:10px max(2vw,12px);background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:9px;font-weight:700;font-size:19px;letter-spacing:-.01em;margin-right:auto}
+.brand i{width:14px;height:14px;border-radius:50%;background:var(--mint);box-shadow:0 0 12px var(--mint);animation:pulse 2.4s ease-in-out infinite}
+.brand small{font:500 12px "JetBrains Mono",monospace;color:var(--mute)}
+.vit{display:flex;flex-direction:column;gap:2px;padding:6px 11px;border:1.5px solid var(--ink);background:var(--card);box-shadow:3px 3px 0 var(--shadow);min-width:0}
+.vit b{font-size:16px;line-height:1.1;white-space:nowrap}
+.vit span{font:500 11.5px "JetBrains Mono",monospace;color:var(--mute);white-space:nowrap}
+.vit.goal{min-width:220px}
+.bar{height:6px;background:var(--line);position:relative;overflow:hidden}
+.bar>i{position:absolute;inset:0 auto 0 0;background:var(--mint)}
+.pill{display:inline-flex;align-items:center;gap:6px}
+.dot{width:9px;height:9px;border-radius:50%;flex:none;background:var(--mute)}
+.s-working{background:var(--mint);box-shadow:0 0 8px var(--mint)}.s-idle{background:#7d837f}.s-waiting-setup{background:var(--amber)}.s-problem{background:var(--pink);box-shadow:0 0 8px var(--pink)}
+.h-green{background:var(--mint)}.h-amber{background:var(--amber)}.h-red{background:var(--pink)}
+.btn{border:1.5px solid var(--ink);background:var(--card);padding:8px 12px;min-height:40px;box-shadow:3px 3px 0 var(--shadow);font-weight:600}
+.btn:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--shadow)}
+.btn.primary{background:var(--mint);color:#0A0A0A;border-color:#0A0A0A}
+.btn.ghost{box-shadow:none;border-color:var(--line)}
+.icon{width:40px;padding:0;display:grid;place-items:center}
+.banner{font:500 12px "JetBrains Mono",monospace;color:#0A0A0A;background:var(--amber);padding:4px max(2vw,12px)}
+.banner.err{background:var(--pink);color:#fff}
+/* scene */
+.scene{position:relative;height:calc(100vh - 118px);min-height:560px}
+.scene>svg{position:absolute;inset:0;width:100%;height:100%}
+.room{cursor:pointer;outline:none}.room:focus-visible .fl{stroke:var(--ac);stroke-width:3}.core{outline:none}
+.room .fl{transition:stroke .2s}
+.room:hover .fl,.room.sel .fl{stroke:var(--ac);stroke-width:2.5}
+.room.sel>g{transform:translateY(-6px);transition:transform .25s}
+.room>g{transition:transform .25s}
+.room text,.core text{font-family:"JetBrains Mono",ui-monospace,monospace}
+.core text.big{font-family:"Space Grotesk",system-ui,sans-serif}
+.nm{font-family:"Space Grotesk",system-ui,sans-serif!important;font-weight:700;fill:#EDEDED}
+.scr-glow{opacity:.85}
+.working .scr-glow{animation:flick 3.2s steps(1) infinite}
+.working .cl{animation:code 1.6s ease-in-out infinite;transform-box:fill-box;transform-origin:left center}
+.working .wing{animation:type .32s ease-in-out infinite alternate;transform-box:fill-box;transform-origin:50% 15%}
+.working .wing.r{animation-delay:.16s}
+.blink{animation:blink 4.5s infinite;transform-box:fill-box;transform-origin:center}
+.zz{animation:float 3s ease-in-out infinite}
+.problem .scr-glow,.alert{animation:alarm 1s steps(2) infinite}
+.core{cursor:pointer}
+.orb{animation:pulse 2.6s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+.ring{animation:spin 18s linear infinite}
+.ring.b{animation-duration:11s;animation-direction:reverse}
+.arc{fill:none;stroke:var(--mint);stroke-width:1.2;stroke-dasharray:2 6;opacity:.22}
+.arc.hot{opacity:.75;animation:dash 1.2s linear infinite}
+@keyframes pulse{50%{transform:scale(1.06);opacity:.85}}
+@keyframes flick{0%{opacity:.85}47%{opacity:.6}50%{opacity:.95}80%{opacity:.75}}
+@keyframes code{0%{transform:scaleX(.25)}60%{transform:scaleX(1)}100%{transform:scaleX(.25)}}
+@keyframes type{to{transform:rotate(-14deg) translateY(-2px)}}
+@keyframes blink{0%,94%,100%{transform:scaleY(1)}97%{transform:scaleY(.1)}}
+@keyframes float{50%{transform:translateY(-4px);opacity:.6}}
+@keyframes alarm{50%{opacity:.35}}
+@keyframes spin{to{stroke-dashoffset:-220}}
+@keyframes dash{to{stroke-dashoffset:-16}}
+.legend{position:absolute;left:max(2vw,12px);bottom:10px;display:flex;flex-wrap:wrap;gap:6px 14px;font:500 12px "JetBrains Mono",monospace;color:var(--mute)}
+.hint{position:absolute;right:max(2vw,12px);bottom:10px;font:500 12px "JetBrains Mono",monospace;color:var(--mute)}
+/* strip */
+.strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;padding:6px max(2vw,12px) 24px}
+.box{border:1.5px solid var(--ink);background:var(--card);box-shadow:4px 4px 0 var(--shadow);padding:12px 14px}
+.box h3{margin:0 0 8px;font-size:15px;display:flex;justify-content:space-between;gap:8px}
+.box h3 small{font:500 12px "JetBrains Mono",monospace;color:var(--mute)}
+.row{display:flex;gap:10px;align-items:baseline;padding:5px 0;border-top:1px dashed var(--line);font-size:14px}
+.row:first-of-type{border-top:0}
+.row .t{font:600 12.5px "JetBrains Mono",monospace;color:var(--mint);white-space:nowrap;min-width:70px}
+:root[data-theme=light] .row .t{color:#0b8a5c}
+.row .x{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .n{font:500 12.5px "JetBrains Mono",monospace;color:var(--mute);white-space:nowrap}
+.empty{color:var(--mute);font-size:14px}
+/* phone cards */
+.cards{display:none}
+/* side panels */
+.sheet{position:fixed;inset:64px 0 0 0;z-index:40;display:grid;grid-template-columns:minmax(0,380px) 1fr minmax(0,360px);gap:0;pointer-events:none}
+.sheet[hidden]{display:none}
+.pane{pointer-events:auto;background:var(--card);border:1.5px solid var(--ink);box-shadow:5px 5px 0 var(--shadow);margin:12px;display:flex;flex-direction:column;overflow:hidden;animation:slideL .25s ease-out}
+#pr{grid-column:3;animation-name:slideR}
+@keyframes slideL{from{transform:translateX(-30px);opacity:0}}
+@keyframes slideR{from{transform:translateX(30px);opacity:0}}
+.ph{display:flex;gap:10px;align-items:center;padding:12px 14px;border-bottom:1.5px solid var(--ink);background:var(--card2)}
+.ph svg{width:46px;height:46px;flex:none}
+.ph h2{margin:0;font-size:20px;line-height:1.1}
+.ph p{margin:2px 0 0;font-size:12.5px;color:var(--mute);line-height:1.3}
+.ph .grow{flex:1}
+.x-btn{width:36px;height:36px;border:1.5px solid var(--line);background:transparent;font-size:18px;flex:none}
+.tabs{display:none}
+.body{overflow:auto;padding:12px 14px;flex:1}
+.lbl{font:600 11.5px "JetBrains Mono",monospace;color:var(--mute);margin:14px 0 6px}
+.lbl:first-child{margin-top:0}
+.msg{max-width:92%;border:1.5px solid var(--line);padding:8px 10px;margin:0 0 9px;background:var(--bg)}
+.msg.me{border-color:var(--ac,var(--mint));margin-right:auto;box-shadow:3px 3px 0 var(--ac,var(--mint))}
+.msg.them{margin-left:auto}
+.msg .meta{font:500 11.5px "JetBrains Mono",monospace;color:var(--mute);display:flex;justify-content:space-between;gap:8px}
+.msg b{display:block;font-size:14px;margin-top:2px}
+.msg p{margin:3px 0 0;font-size:13.5px;color:var(--ink);opacity:.85}
+.msg q{display:block;margin-top:6px;padding-left:8px;border-left:2px solid var(--mint);font-size:13px;color:var(--mute);quotes:none}
+.tag{font:600 10.5px "JetBrains Mono",monospace;padding:1px 5px;border:1px solid var(--line);color:var(--mute)}
+.compose{border-top:1.5px solid var(--ink);padding:10px 14px;background:var(--card2)}
+.compose textarea{width:100%;min-height:44px;font-size:16px;padding:8px;border:1.5px solid var(--ink);background:var(--bg);resize:vertical}
+.cmd{display:flex;gap:8px;align-items:center;margin-top:8px}
+.cmd code{flex:1;font:500 12.5px "JetBrains Mono",monospace;background:var(--bg);border:1px dashed var(--mint);padding:8px;overflow-wrap:anywhere}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chip{font:600 12px "JetBrains Mono",monospace;border:1px solid var(--line);background:var(--bg);padding:5px 8px;min-height:32px}
+.now{border:1.5px solid var(--ac,var(--mint));padding:10px;background:var(--bg);font-size:15px}
+.goal{padding:8px 0;border-top:1px dashed var(--line)}
+.goal .gt{display:flex;justify-content:space-between;gap:8px;font-size:14px}
+.goal .gt span{font:500 12px "JetBrains Mono",monospace;color:var(--mute);white-space:nowrap}
+.chk{display:flex;gap:8px;padding:6px 0;border-top:1px dashed var(--line);font-size:13.5px}
+.chk .dot{margin-top:6px}
+.chk small{display:block;color:var(--mute);font-size:12.5px}
+.counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.counts div{border:1px solid var(--line);padding:6px;text-align:center;background:var(--bg)}
+.counts b{display:block;font-size:18px}
+.counts span{font:500 11px "JetBrains Mono",monospace;color:var(--mute)}
+/* connect */
+.modal{position:fixed;inset:0;z-index:60;display:grid;place-items:center;background:color-mix(in srgb,var(--bg) 80%,transparent);backdrop-filter:blur(6px);padding:16px}
+.modal[hidden]{display:none}
+.mcard{width:min(560px,100%);max-height:92vh;overflow:auto;border:1.5px solid var(--ink);background:var(--card);box-shadow:6px 6px 0 var(--shadow);padding:20px}
+.mcard h2{margin:0 0 4px;font-size:26px;line-height:1.1}
+.mcard ol{padding-left:20px;margin:10px 0;font-size:14.5px}
+.mcard li{margin:4px 0}
+.mcard input{width:100%;font-size:16px;padding:10px;border:1.5px solid var(--ink);background:var(--bg);margin:6px 0 10px}
+.mcard .acts{display:flex;flex-wrap:wrap;gap:10px}
+.mcard details{margin-top:14px;font-size:14px;color:var(--mute)}
+.note{font-size:13px;color:var(--mute)}
+kbd{font:600 12px "JetBrains Mono",monospace;border:1px solid var(--line);padding:0 4px}
+@media (max-width:699px){
+  .top{gap:8px}
+  .brand{width:100%;margin:0}
+  .vit{flex:1 1 40%;padding:6px 9px}
+  .vit.goal{flex-basis:100%;min-width:0}
+  .scene,.legend,.hint{display:none}
+  .cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px}
+  .card{border:1.5px solid var(--ink);background:var(--card);box-shadow:3px 3px 0 var(--ac);padding:0 0 9px;text-align:left;display:flex;flex-direction:column}
+  .card svg{width:100%;height:auto;display:block;background:var(--floor2)}
+  .card .cn{display:flex;align-items:center;gap:6px;padding:7px 9px 0;font-weight:700;font-size:15px}
+  .card .ct{padding:2px 9px 0;font-size:12.5px;line-height:1.35;color:var(--mute);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .card .cb{padding:4px 9px 0;font:500 11px "JetBrains Mono",monospace;color:var(--mute)}
+  .card.core{grid-column:1/-1;flex-direction:row;align-items:center;gap:6px;padding:8px;box-shadow:3px 3px 0 var(--mint)}
+  .card.core svg{width:110px;flex:none;background:none}
+  .strip{grid-template-columns:minmax(0,1fr);padding-top:0}
+  .sheet{inset:auto 0 0 0;display:flex;flex-direction:column;height:86vh;pointer-events:auto;background:var(--card);border-top:1.5px solid var(--ink);box-shadow:0 -6px 0 var(--shadow);animation:up .25s ease-out}
+  @keyframes up{from{transform:translateY(40px);opacity:0}}
+  .pane{margin:0;border:0;box-shadow:none;animation:none;flex:1}
+  #pr{display:none}
+  #pr .ph{display:none}
+  .sheet.t-tasks #pl .body,.sheet.t-tasks #pl .compose{display:none}
+  .sheet.t-tasks #pl{flex:none}
+  .sheet.t-tasks #pr{display:flex}
+  .tabs{display:grid;grid-template-columns:1fr 1fr;border-bottom:1.5px solid var(--ink)}
+  .tabs button{border:0;background:var(--card);min-height:44px;font-weight:700}
+  .tabs button[aria-selected=true]{background:var(--mint);color:#0A0A0A}
+  .ph::before{content:"";position:absolute;left:50%;top:5px;width:40px;height:4px;margin-left:-20px;background:var(--line);border-radius:2px}
+  .ph{position:relative;padding-top:16px}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><i></i>Diablo HQ <small id="upd">not connected</small></div>
+  <div class="vit goal"><b id="v-f">–</b><div class="bar"><i id="v-fb" style="width:0"></i></div><span id="v-fs">followers vs goal</span></div>
+  <div class="vit"><b id="v-r">–</b><span>revenue this month</span></div>
+  <div class="vit"><b id="v-a">–</b><span>approvals waiting</span></div>
+  <div class="vit"><b class="pill"><i class="dot" id="v-hd"></i><span id="v-h">–</span></b><span id="v-hs">health</span></div>
+  <button class="btn ghost" id="b-src" type="button">Connect</button>
+  <button class="btn ghost icon" id="b-theme" type="button" aria-label="Toggle light or dark"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 2a8 8 0 0 1 0 16Z" fill="currentColor"/></svg></button>
+</header>
+<div id="banner"></div>
+<main>
+  <div class="scene" id="scene"><svg id="svg" viewBox="-360 -62 720 478" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Isometric office of Diablo's agents"></svg>
+    <div class="legend"><span class="pill"><i class="dot s-working"></i>working</span><span class="pill"><i class="dot s-idle"></i>idle</span><span class="pill"><i class="dot s-waiting-setup"></i>waiting for setup</span><span class="pill"><i class="dot s-problem"></i>problem</span></div>
+    <div class="hint">tap a room to talk to its lead</div>
+  </div>
+  <div class="cards" id="cards"></div>
+  <section class="strip">
+    <div class="box"><h3>Up next <small>calendar</small></h3><div id="cal"></div></div>
+    <div class="box"><h3>Recent posts <small>views</small></h3><div id="posts"></div></div>
+    <div class="box"><h3>On the bus <small>latest</small></h3><div id="feed"></div></div>
+  </section>
+</main>
+
+<div class="sheet" id="sheet" hidden>
+  <section class="pane" id="pl" aria-label="Lead chat">
+    <header class="ph"><span id="p-av"></span><div class="grow"><h2 id="p-name"></h2><p id="p-role"></p></div><button class="x-btn" type="button" data-close aria-label="Close">×</button></header>
+    <div class="tabs" role="tablist"><button type="button" role="tab" data-tab="chat" aria-selected="true">Lead chat</button><button type="button" role="tab" data-tab="tasks" aria-selected="false">Tasks</button></div>
+    <div class="body" id="chat"></div>
+    <form class="compose" id="compose">
+      <label class="lbl" for="c-in" style="display:block;margin-top:0">Send a command (copy it into your Diablo Telegram chat)</label>
+      <textarea id="c-in" placeholder="e.g. what's blocking you this week?"></textarea>
+      <div class="cmd"><code id="c-out"></code><button class="btn primary" type="submit" id="c-copy">Copy</button></div>
+      <div class="chips" id="c-chips"></div>
+    </form>
+  </section>
+  <section class="pane" id="pr" aria-label="Tasks">
+    <header class="ph"><div class="grow"><h2>Tasks &amp; goals</h2><p id="p-week"></p></div><button class="x-btn" type="button" data-close aria-label="Close">×</button></header>
+    <div class="body" id="tasks"></div>
+  </section>
+</div>
+
+<div class="modal" id="modal" hidden>
+  <div class="mcard" role="dialog" aria-labelledby="m-t">
+    <h2 id="m-t">Connect Diablo HQ</h2>
+    <p class="note">The office reads <span class="mono">data/office.json</span> from the private repo <span class="mono">letagentswork/diablo</span> every 60 seconds. It needs a read-only GitHub token, made once:</p>
+    <ol>
+      <li>GitHub → your photo → <b>Settings</b> → <b>Developer settings</b> → <b>Personal access tokens</b> → <b>Fine-grained tokens</b> → <b>Generate new token</b>.</li>
+      <li>Name it <span class="mono">diablo-hq</span>, pick an expiry (90 days is fine), Resource owner <b>letagentswork</b>.</li>
+      <li>Repository access: <b>Only select repositories</b> → <b>diablo</b>.</li>
+      <li>Permissions → Repository permissions → <b>Contents: Read-only</b>. Nothing else.</li>
+      <li><b>Generate token</b>, copy it and paste it here.</li>
+    </ol>
+    <label for="m-tok" class="lbl" style="display:block">Token (stays in this browser only)</label>
+    <input id="m-tok" type="password" autocomplete="off" placeholder="github_pat_…">
+    <div class="acts"><button class="btn primary" id="m-go" type="button">Connect</button><button class="btn" id="m-demo" type="button">Try the demo</button><button class="btn ghost" id="m-forget" type="button">Forget token</button></div>
+    <details><summary>Opened inside Claude?</summary><p>Claude pages can't call api.github.com directly. If the GitHub connection fails here, open this HTML file in your phone's browser, or ask Diablo's lead to mirror office.json to Google Drive and paste its file ID:</p>
+      <input id="m-drive" placeholder="Google Drive file ID of office.json" autocomplete="off"><button class="btn" id="m-dgo" type="button">Use Google Drive</button></details>
+    <p class="note" id="m-err"></p>
+  </div>
+</div>
+
+<script>
+{
+const REPO_URL="https://api.github.com/repos/letagentswork/diablo/contents/data/office.json?ref=main";
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}}};
+const ACC={senna:"#3DFFB3",testarossa:"#FF3D7F",ultima:"#FFC83D",carrera:"#3DB8FF",chiron:"#B98CFF",miura:"#FF8A3D",enzo:"#7CFFCB",valkyrie:"#FF5C7A",veyron:"#8CA0FF",zonda:"#C6FF3D",huayra:"#FF7AD9",monza:"#3DFFF0",diablo:"#3DFFB3"};
+const PAL=["#3DFFB3","#FF3D7F","#FFC83D","#3DB8FF","#B98CFF","#FF8A3D","#7CFFCB","#FF5C7A","#8CA0FF","#C6FF3D","#FF7AD9","#3DFFF0"];
+const acc=(k,i)=>ACC[k]||PAL[(i||0)%PAL.length];
+const STATUS={working:"working","idle":"idle","waiting-setup":"waiting for setup",problem:"problem"};
+const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
+let DATA=null,MODE=null,SEL=null,timer=null;
+
+/* ---------- time + format ---------- */
+const ago=ts=>{const t=Date.parse(ts);if(!t)return"";const m=Math.round((Date.now()-t)/6e4);if(m<1)return"just now";if(m<60)return m+"m ago";const h=Math.round(m/60);return h<48?h+"h ago":Math.round(h/24)+"d ago"};
+const inr=v=>v==null?"–":"₹"+Math.round(v).toLocaleString("en-IN");
+const num=v=>v==null?"–":Number(v).toLocaleString("en-IN");
+const dayLbl=d=>{const t=new Date(d+"T00:00:00"),n=new Date();const diff=Math.round((t-new Date(n.getFullYear(),n.getMonth(),n.getDate()))/864e5);return diff===0?"Today":diff===1?"Tmrw":t.toLocaleDateString("en-IN",{day:"numeric",month:"short"})};
+
+/* ---------- isometric drawing ---------- */
+const K=.866,T=100,H=.5;
+const P=(x,y,z=0)=>[(x-y)*K*T,(x+y)*.5*T-z*T];
+const pt=a=>a.map(p=>P(...p).map(n=>n.toFixed(1)).join(",")).join(" ");
+const poly=(a,at)=>`<polygon points="${pt(a)}" ${at}/>`;
+const wallX=(x,y,z)=>{const[e,f]=P(x,y,z);return`matrix(${K*T} ${-.5*T} 0 ${T} ${e.toFixed(1)} ${f.toFixed(1)})`}; // plane x=const, u toward -y
+const wallY=(x,y,z)=>{const[e,f]=P(x,y,z);return`matrix(${K*T} ${.5*T} 0 ${T} ${e.toFixed(1)} ${f.toFixed(1)})`}; // plane y=const, u toward +x
+
+function owl(cx,cy,s,a,st){
+  const tee=st==="problem"?"#2a0d16":"#0A0A0A";
+  return`<g transform="translate(${cx.toFixed(1)} ${cy.toFixed(1)}) scale(${s})">
+  <ellipse cx="0" cy="2" rx="34" ry="7" fill="#000" opacity=".35"/>
+  <ellipse class="wing" cx="-33" cy="-36" rx="9" ry="19" fill="#dcdcdc" stroke="#0A0A0A" stroke-width="3"/>
+  <ellipse class="wing r" cx="33" cy="-36" rx="9" ry="19" fill="#dcdcdc" stroke="#0A0A0A" stroke-width="3"/>
+  <path d="M-22 -80 L-30 -100 L-8 -86Z M22 -80 L30 -100 L8 -86Z" fill="#f4f4f4" stroke="#0A0A0A" stroke-width="3" stroke-linejoin="round"/>
+  <ellipse cx="0" cy="-46" rx="33" ry="44" fill="#fbfbfb" stroke="#0A0A0A" stroke-width="3"/>
+  <path d="M-31 -30 Q0 -20 31 -30 Q33 -12 25 -4 Q0 6 -25 -4 Q-33 -12 -31 -30Z" fill="${tee}" stroke="#0A0A0A" stroke-width="3"/>
+  <rect x="-9" y="-19" width="18" height="5" rx="2" fill="${a}"/>
+  <path d="M-15 -31 Q0 -17 15 -31" fill="none" stroke="#FFC83D" stroke-width="3"/>
+  <g class="blink"><circle cx="-13" cy="-58" r="11" fill="#fff" stroke="#0A0A0A" stroke-width="4.5"/><circle cx="13" cy="-58" r="11" fill="#fff" stroke="#0A0A0A" stroke-width="4.5"/>
+  <circle cx="-12" cy="-57" r="4.2" fill="#0A0A0A"/><circle cx="14" cy="-57" r="4.2" fill="#0A0A0A"/></g>
+  <path d="M-2 -58 H2" stroke="#0A0A0A" stroke-width="4"/>
+  <path d="M-4 -46 L4 -46 L0 -39Z" fill="#FFC83D" stroke="#0A0A0A" stroke-width="1.5"/>
+  ${st==="idle"?`<text class="zz" x="30" y="-92" font-size="20" font-weight="700" fill="${a}">z</text>`:""}
+  ${st==="problem"?`<g class="alert"><circle cx="34" cy="-96" r="13" fill="#FF3D7F" stroke="#0A0A0A" stroke-width="3"/><text x="34" y="-89" font-size="20" font-weight="700" text-anchor="middle" fill="#fff">!</text></g>`:""}
+  ${st==="waiting-setup"?`<g class="zz"><circle cx="34" cy="-96" r="13" fill="#FFC83D" stroke="#0A0A0A" stroke-width="3"/><text x="34" y="-90" font-size="17" font-weight="700" text-anchor="middle" fill="#0A0A0A">…</text></g>`:""}
+  </g>`;
+}
+const box=(x0,x1,y0,y1,z0,z1,top,l,r)=>poly([[x0,y1,z1],[x1,y1,z1],[x1,y1,z0],[x0,y1,z0]],`fill="${l}"`)+poly([[x1,y0,z1],[x1,y1,z1],[x1,y1,z0],[x1,y0,z0]],`fill="${r}"`)+poly([[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]],`fill="${top}"`);
+
+function screenText(a){
+  const st=a.status;
+  if(!a.built)return["COMING SOON","joining the team"];
+  if(st==="problem")return["⚠ PROBLEM",a.task];
+  if(st==="waiting-setup")return["SETUP NEEDED",a.task];
+  if(st==="idle")return["IDLE",a.task];
+  return["▶ "+(a.counts&&a.counts.open?a.counts.open+" OPEN":"WORKING"),a.task];
+}
+function room(a,i,j,idx,uid){
+  const g=.05,x0=i+g,x1=i+1-g,y0=j+g,y1=j+1-g,c=a?acc(a.key,idx):"#555",st=a?a.status:"idle";
+  let s=poly([[x0,y1,0],[x1,y1,0],[x1,y1,-.07],[x0,y1,-.07]],'fill="var(--slabL)"')+poly([[x1,y0,0],[x1,y1,0],[x1,y1,-.07],[x1,y0,-.07]],'fill="var(--slabR)"');
+  s+=poly([[x0,y0],[x1,y0],[x1,y1],[x0,y1]],`class="fl" fill="var(--floor)" stroke="var(--line)" stroke-width="1"`);
+  s+=poly([[x0+.2,y0+.25],[x1-.08,y0+.25],[x1-.08,y1-.06],[x0+.2,y1-.06]],`fill="${c}" opacity=".08"`);
+  if(!a){return`<g>${s}${poly([[x0,y0,0],[x0,y1,0],[x0,y1,H],[x0,y0,H]],'fill="var(--wallL)" opacity=".5"')}</g>`}
+  // walls
+  s+=poly([[x0,y0,0],[x0,y1,0],[x0,y1,H],[x0,y0,H]],'fill="var(--wallL)"')+poly([[x0,y0,0],[x1,y0,0],[x1,y0,H],[x0,y0,H]],'fill="var(--wallR)"');
+  s+=poly([[x0,y0,H],[x0,y1,H],[x0+.035,y1,H],[x0+.035,y0+.035,H],[x1,y0+.035,H],[x1,y0,H]],'fill="var(--cap)"');
+  s+=poly([[x0,y0,0],[x0,y1,0],[x0,y1,.03],[x0,y0,.03]],`fill="${c}" opacity=".7"`)+poly([[x0,y0,0],[x1,y0,0],[x1,y0,.03],[x0,y0,.03]],`fill="${c}" opacity=".5"`);
+  // wall screen (left wall): status + ticker
+  const W=.78,Hs=.27,[l1,l2]=screenText(a),scol=st==="problem"?"#FF3D7F":st==="waiting-setup"?"#FFC83D":st==="idle"?"#7d837f":c;
+  const tick=String(l2||"").slice(0,90),len=tick.length*.052+.2;
+  s+=`<g transform="${wallX(x0+.004,y1-.06,H-.07)}">
+   <rect x="-.015" y="-.015" width="${W+.03}" height="${Hs+.03}" fill="#050605"/>
+   <rect class="scr-glow" width="${W}" height="${Hs}" fill="var(--scr)" stroke="${scol}" stroke-width=".008"/>
+   <rect width="${W}" height="${Hs}" fill="${scol}" opacity=".10"/>
+   <text x=".03" y=".075" font-size=".058" font-weight="700" fill="${scol}">${esc(l1)}</text>
+   ${[0,1,2].map(k=>`<rect class="cl" x=".03" y="${.105+k*.032}" width="${[.5,.34,.42][k]}" height=".014" fill="${scol}" opacity=".45" style="animation-delay:${k*.3}s"/>`).join("")}
+   <clipPath id="cp${uid}"><rect x=".02" y=".19" width="${W-.04}" height=".07"/></clipPath>
+   <g clip-path="url(#cp${uid})"><text y=".243" font-size=".064" fill="#EDEDED" x=".03">${esc(tick)}${reduce||!uid?"":`<animate attributeName="x" values="${W};${(-len).toFixed(2)}" dur="${Math.max(6,len*7).toFixed(1)}s" repeatCount="indefinite"/>`}</text></g>
+  </g>`;
+  // name plaque (right wall)
+  s+=`<g transform="${wallY(x0+.07,y0+.004,H-.07)}"><rect width=".8" height=".15" fill="var(--plaque)" stroke="${c}" stroke-width=".008"/><rect width=".025" height=".15" fill="${c}"/>
+   <text class="nm" x=".06" y=".107" font-size=".095">${esc(a.name)}</text><circle cx=".73" cy=".075" r=".028" fill="${scol}"/></g>`;
+  // plant
+  s+=box(x1-.17,x1-.07,y0+.06,y0+.16,0,.09,"#3a2a1c","#2a1e14","#21180f");
+  const[pxp,pyp]=P(x1-.12,y0+.11,.17);s+=`<circle cx="${pxp}" cy="${pyp}" r="8" fill="#1f7a4f"/><circle cx="${pxp-5}" cy="${pyp+3}" r="6" fill="#2a9a63"/><circle cx="${pxp+5}" cy="${pyp+2}" r="5.5" fill="#33b874"/>`;
+  // owl behind the desk
+  const[ox,oy]=P(x0+.5,y0+.42,0);s+=owl(ox,oy,.4,c,st);
+  // desk
+  s+=box(x0+.26,x1-.14,y0+.56,y0+.76,0,.15,"var(--cap)","var(--wallL)","var(--wallR)");
+  // laptop lid (back faces us)
+  s+=poly([[x0+.4,y0+.6,.15],[x0+.64,y0+.6,.15],[x0+.64,y0+.6,.3],[x0+.4,y0+.6,.3]],`fill="#0b0c0b" stroke="${scol}" stroke-width=".8"`);
+  const[lx,ly]=P(x0+.52,y0+.6,.225);s+=`<circle class="scr-glow" cx="${lx}" cy="${ly}" r="3" fill="${scol}"/>`;
+  if(st==="working"){const[gx,gy]=P(x0+.52,y0+.5,0);s+=`<ellipse cx="${gx}" cy="${gy}" rx="26" ry="12" fill="${c}" opacity=".10"/>`}
+  return`<g>${s}</g>`;
+}
+const RING=[[0,0],[1,0],[2,0],[3,0],[3,1],[3,2],[3,3],[2,3],[1,3],[0,3],[0,2],[0,1]];
+const ORB=P(2,2,.95);
+const roomPt=(i,j)=>P(i+.5,j+.5,.62);
+
+function core(d){
+  const[cx,cy]=P(2,2),rx=1.2247*T,ry=.7071*T;
+  const work=(d.agents||[]).filter(a=>a.key!=="diablo"&&a.status==="working").length;
+  let s=poly([[1.1,1.1],[2.9,1.1],[2.9,2.9],[1.1,2.9]],'fill="var(--floor2)" stroke="var(--line)"')+poly([[1.1,2.9,0],[2.9,2.9,0],[2.9,2.9,-.07],[1.1,2.9,-.07]],'fill="var(--slabL)"')+poly([[2.9,1.1,0],[2.9,2.9,0],[2.9,2.9,-.07],[2.9,1.1,-.07]],'fill="var(--slabR)"');
+  s+=`<ellipse cx="${cx}" cy="${cy}" rx="${rx*.62}" ry="${ry*.62}" fill="none" stroke="var(--mint)" stroke-opacity=".5" stroke-width="2" class="ring" stroke-dasharray="40 14"/>
+  <ellipse cx="${cx}" cy="${cy}" rx="${rx*.46}" ry="${ry*.46}" fill="var(--mint)" fill-opacity=".06" stroke="var(--pink)" stroke-opacity=".55" stroke-width="1.5" class="ring b" stroke-dasharray="8 10"/>
+  <ellipse cx="${cx}" cy="${cy}" rx="${rx*.28}" ry="${ry*.28}" fill="#0A0A0A" stroke="var(--mint)" stroke-width="2"/>
+  <path d="M${cx-14} ${cy} L${cx-4} ${ORB[1]+30} L${cx+4} ${ORB[1]+30} L${cx+14} ${cy}Z" fill="url(#beam)"/>
+  <g class="orb"><circle cx="${ORB[0]}" cy="${ORB[1]}" r="62" fill="url(#halo)"/>
+   <circle cx="${ORB[0]}" cy="${ORB[1]}" r="34" fill="url(#orbg)" stroke="#0A0A0A" stroke-width="2.5"/>
+   <path d="M${ORB[0]-18} ${ORB[1]-4} q6 -14 16 -6 q4 -12 14 -2 q10 2 4 12 q8 8 -2 14 q-4 8 -14 2 q-8 8 -16 -2 q-10 -2 -2 -18Z M${ORB[0]-2} ${ORB[1]-12} v26 M${ORB[0]-12} ${ORB[1]+2} q6 -4 10 2 M${ORB[0]+2} ${ORB[1]} q6 4 12 -2" fill="none" stroke="#0A0A0A" stroke-width="2.4" stroke-linecap="round" opacity=".75"/>
+   <ellipse cx="${ORB[0]-11}" cy="${ORB[1]-14}" rx="9" ry="5" fill="#fff" opacity=".55"/></g>
+  <g transform="translate(${cx} ${cy-4})"><rect x="-59" y="-14" width="124" height="34" fill="var(--mint)"/><rect x="-62" y="-17" width="124" height="34" fill="#0A0A0A" stroke="var(--mint)" stroke-width="1.5"/>
+   <text class="big" x="0" y="-1" text-anchor="middle" font-family="Space Grotesk,system-ui,sans-serif" font-weight="700" font-size="14" fill="#EDEDED">DIABLO · CEO</text>
+   <text x="0" y="12" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="8.5" fill="#3DFFB3">${work} of ${(d.agents||[]).length-1} agents working</text></g>`;
+  return`<g class="core" id="core" tabindex="0" role="button" aria-label="Open Diablo">${s}</g>`;
+}
+const DEFS=`<defs><radialGradient id="orbg" cx=".38" cy=".35"><stop offset="0" stop-color="#d9fff0"/><stop offset=".45" stop-color="#3DFFB3"/><stop offset="1" stop-color="#0d7a52"/></radialGradient>
+<radialGradient id="halo"><stop offset=".4" stop-color="#3DFFB3" stop-opacity=".35"/><stop offset="1" stop-color="#3DFFB3" stop-opacity="0"/></radialGradient>
+<linearGradient id="beam" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#3DFFB3" stop-opacity=".5"/><stop offset="1" stop-color="#3DFFB3" stop-opacity="0"/></linearGradient>
+<filter id="glow" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`;
+
+/* ---------- scene ---------- */
+let SPOTS={};
+function drawScene(d){
+  const ags=(d.agents||[]).filter(a=>a.key!=="diablo").slice(0,12);
+  SPOTS={diablo:ORB};
+  const items=RING.map(([i,j],n)=>({i,j,n,a:ags[n]||null,depth:i+j}));
+  items.forEach(o=>{if(o.a)SPOTS[o.a.key]=roomPt(o.i,o.j)});
+  const hot=recentLinks(d).reduce((m,l)=>(m[l.from]=1,m[l.to]=1,m),{});
+  let back="",front="";
+  items.sort((p,q)=>p.depth-q.depth||p.i-q.i).forEach(o=>{
+    const g=o.a?`<g class="room ${esc(o.a.status)}${SEL===o.a.key?" sel":""}" data-k="${esc(o.a.key)}" style="--ac:${acc(o.a.key,o.n)}" tabindex="0" role="button" aria-label="${esc(o.a.name)}: ${esc(STATUS[o.a.status]||o.a.status)}">${room(o.a,o.i,o.j,o.n,"r"+o.n)}</g>`:room(null,o.i,o.j,o.n,"");
+    if(o.depth<=3||(o.depth===4&&false))back+=g;else front+=g;
+  });
+  const arcs=Object.entries(SPOTS).filter(([k])=>k!=="diablo").map(([k,[x,y]])=>`<path class="arc${hot[k]?" hot":""}" d="M${x.toFixed(1)} ${y.toFixed(1)} Q${((x+ORB[0])/2).toFixed(1)} ${(Math.min(y,ORB[1])-70).toFixed(1)} ${ORB[0]} ${ORB[1]}"/>`).join("");
+  $("svg").innerHTML=DEFS+back+core(d)+front+`<g>${arcs}</g><g id="pk" filter="url(#glow)"></g>`;
+}
+function recentLinks(d){const now=Date.now();return(d.links||[]).filter(l=>now-Date.parse(l.at)<12*36e5)}
+
+/* packets: sender room -> core -> recipient room */
+let packets=[],spawnAt=0,li=0;
+const bez=(a,b,t)=>{const c=[(a[0]+b[0])/2,Math.min(a[1],b[1])-70];const u=1-t;return[u*u*a[0]+2*u*t*c[0]+t*t*b[0],u*u*a[1]+2*u*t*c[1]+t*t*b[1]]};
+function spawn(){
+  const ls=recentLinks(DATA);if(!ls.length)return;
+  const l=ls[li++%ls.length];const from=SPOTS[l.from]||ORB;
+  const tos=l.to==="*"?Object.keys(SPOTS).filter(k=>k!=="diablo"&&k!==l.from):[l.to];
+  tos.forEach(t=>{const to=SPOTS[t]||ORB;packets.push({from,to,t0:performance.now(),c:acc(l.from,0)})});
+}
+function frame(now){
+  if(DATA&&!reduce&&$("scene").offsetParent){
+    if(now>spawnAt){spawn();spawnAt=now+1100}
+    const pk=$("pk");let s="";
+    packets=packets.filter(p=>now-p.t0<2400);
+    for(const p of packets){const t=(now-p.t0)/2400;const leg=t<.5;const q=leg?t*2:(t-.5)*2;
+      const a=leg?p.from:ORB,b=leg?ORB:p.to;if(a===b)continue;
+      for(let k=0;k<3;k++){const[x,y]=bez(a,b,Math.max(0,q-k*.05));s+=`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${4-k*1.1}" fill="${p.c}" opacity="${1-k*.3}"/>`}}
+    if(pk)pk.innerHTML=s;
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ---------- phone cards ---------- */
+function miniRoom(a,n){return`<svg viewBox="-92 -56 184 162" aria-hidden="true">${room(a,0,0,n,"")}</svg>`}
+function miniCore(){return`<svg viewBox="-60 -60 120 120" aria-hidden="true"><defs><radialGradient id="mo" cx=".38" cy=".35"><stop offset="0" stop-color="#d9fff0"/><stop offset=".45" stop-color="#3DFFB3"/><stop offset="1" stop-color="#0d7a52"/></radialGradient></defs><circle r="54" fill="#3DFFB3" fill-opacity=".12" class="orb"/><circle r="30" fill="url(#mo)" stroke="#0A0A0A" stroke-width="2.5" class="orb"/><ellipse cx="-9" cy="-12" rx="8" ry="4" fill="#fff" opacity=".55"/></svg>`}
+function drawCards(d){
+  const ags=(d.agents||[]).filter(a=>a.key!=="diablo"),c=d.company||{},dia=(d.agents||[]).find(a=>a.key==="diablo");
+  const work=ags.filter(a=>a.status==="working").length;
+  $("cards").innerHTML=`<button class="card core" type="button" data-k="diablo">${miniCore()}<div><div class="cn">Diablo · CEO</div><div class="ct" style="color:var(--ink)">${esc(dia?dia.task:"Watching the company")}</div><div class="cb">${work}/${ags.length} working · ${recentLinks(d).length} msgs in 12h</div></div></button>`+
+  ags.map((a,n)=>`<button class="card ${esc(a.status)}" type="button" data-k="${esc(a.key)}" style="--ac:${acc(a.key,n)}">${miniRoom(a,n)}<div class="cn"><i class="dot s-${esc(a.status)}"></i>${esc(a.name)}</div><div class="ct">${esc(a.task)}</div><div class="cb">${esc(STATUS[a.status]||a.status)}${a.counts&&a.counts.approvals?" · "+a.counts.approvals+" to approve":""}</div></button>`).join("");
+}
+
+/* ---------- top bar + strip ---------- */
+function drawTop(d){
+  const c=d.company||{},g=c.goal||{},h=c.health||{};
+  const f=c.followers,tg=g.target||1000;
+  $("v-f").textContent=`${num(f)} / ${num(tg)} followers`;
+  $("v-fb").style.width=Math.min(100,(f||0)/tg*100).toFixed(1)+"%";
+  $("v-fs").textContent=g.needed_per_day!=null?`need ${Math.round(g.needed_per_day)}/day · ${g.days_left}d left · ${String(g.status||"").replace("_"," ")}`:"goal pace unknown";
+  $("v-r").textContent=inr(c.revenue_month_inr);
+  $("v-a").textContent=num(c.approvals_pending);
+  $("v-hd").className="dot h-"+(h.state||"none");
+  $("v-h").textContent={green:"All green",amber:"Amber",red:"Red",unknown:"Unknown"}[h.state]||"–";
+  $("v-hs").textContent=[h.red?h.red+" red":"",h.amber?h.amber+" amber":"",h.setup?h.setup+" to connect":""].filter(Boolean).join(" · ")||"health";
+  $("upd").textContent=(MODE==="demo"?"demo · ":"live · ")+"updated "+ago(d.generated_at);
+  const cal=d.calendar||[];
+  $("cal").innerHTML=cal.length?cal.map(x=>`<div class="row"><span class="t">${esc(dayLbl(x.date))} ${esc(x.time)}</span><span class="x">${esc(x.format)} · ${esc(x.topic||"topic picked on the day")}</span><span class="n">${esc(x.status)}</span></div>`).join(""):`<p class="empty">Nothing scheduled.</p>`;
+  const ps=d.posts||[];
+  $("posts").innerHTML=ps.length?ps.slice(0,3).map(p=>`<div class="row"><span class="t">${esc(p.keyword||"#"+p.id)}</span><span class="x">${esc(p.title)}</span><span class="n">${p.views==null?"–":num(p.views)}</span></div>`).join(""):`<p class="empty">No posts yet.</p>`;
+  const names=Object.fromEntries((d.agents||[]).map(a=>[a.key,a.name]));
+  const msgs=[];(d.agents||[]).forEach(a=>(a.messages||[]).forEach(m=>msgs.push(m)));
+  const uniq=[...new Map(msgs.map(m=>[m.id,m])).values()].sort((p,q)=>q.id-p.id).slice(0,3);
+  $("feed").innerHTML=uniq.length?uniq.map(m=>`<div class="row"><span class="t">${esc(names[m.from]||m.from)}→${esc(m.to==="*"?"all":names[m.to]||m.to)}</span><span class="x">${esc(m.subject)}</span><span class="n">${esc(ago(m.at))}</span></div>`).join(""):`<p class="empty">No messages between agents yet.</p>`;
+}
+
+/* ---------- panels ---------- */
+function agentBy(k){return(DATA.agents||[]).find(a=>a.key===k)}
+function openAgent(k){
+  const a=agentBy(k);if(!a)return;SEL=k;
+  const idx=(DATA.agents||[]).filter(x=>x.key!=="diablo").findIndex(x=>x.key===k),c=acc(k,idx);
+  const sh=$("sheet");sh.hidden=false;sh.style.setProperty("--ac",c);setTab("chat");
+  $("p-av").innerHTML=k==="diablo"?miniCore():`<svg viewBox="-50 -110 100 120">${owl(0,0,1,c,a.status)}</svg>`;
+  $("p-name").innerHTML=`${esc(a.name)} <span class="pill" style="font:600 12px 'JetBrains Mono',monospace;color:var(--mute)"><i class="dot s-${esc(a.status)}"></i>${esc(STATUS[a.status]||a.status)}</span>`;
+  $("p-role").textContent=a.role||"";
+  $("p-week").textContent="Week "+(DATA.week||"");
+  const names=Object.fromEntries((DATA.agents||[]).map(x=>[x.key,x.name]));
+  const ms=(a.messages||[]).slice().reverse();
+  $("chat").innerHTML=`<div class="lbl">Talk to ${esc(a.name)} · last ${ms.length} messages on the bus</div>`+(ms.length?ms.map(m=>{const me=m.from===k;
+    return`<div class="msg ${me?"me":"them"}"><div class="meta"><span>${esc(names[m.from]||m.from)} → ${esc(m.to==="*"?"everyone":names[m.to]||m.to)}</span><span>${esc(ago(m.at))}</span></div>
+    <b>${esc(m.subject)}</b>${m.body?`<p>${esc(m.body)}</p>`:""}${m.reply?`<q>${esc(m.reply)}</q>`:""}<div style="margin-top:5px"><span class="tag">${esc(m.kind)}</span> <span class="tag">${esc(m.status)}</span></div></div>`}).join(""):`<p class="empty">${esc(a.name)} hasn't talked on the bus yet. Messages appear here after the next 2-hour check.</p>`);
+  const cmds=a.commands||[];
+  $("c-chips").innerHTML=cmds.map(x=>`<button class="chip" type="button" data-cmd="/${esc(x)}">/${esc(x)}</button>`).join("")+`<button class="chip" type="button" data-cmd="/team">/team</button><button class="chip" type="button" data-cmd="/approvals">/approvals</button>`;
+  $("c-in").value="";updCmd();
+  const gs=a.goals||[],ap=a.approvals||[],ch=(a.checks||[]).filter(x=>x.status!=="green"),ok=(a.checks||[]).length-ch.length,cn=a.counts||{};
+  let t=`<div class="lbl">Now</div><div class="now">${esc(a.task)}</div>`;
+  t+=`<div class="lbl">Weekly goals</div>`+(gs.length?gs.map(g=>{const p=g.target?Math.min(100,(g.current||0)/g.target*100):0;
+    return`<div class="goal"><div class="gt"><b>${esc(g.goal)}</b><span>${g.target!=null?esc(num(g.current||0))+" / "+esc(num(g.target))+" "+esc(g.metric||""):esc(g.status)}</span></div><div class="bar" style="margin-top:5px"><i style="width:${p.toFixed(0)}%;background:${g.status==="hit"?"var(--mint)":g.status==="missed"?"var(--pink)":"var(--ac)"}"></i></div></div>`}).join(""):`<p class="empty">No goals set this week yet. Diablo's orchestrator sets them on Mondays.</p>`);
+  t+=`<div class="lbl">Waiting for your OK (${ap.length})</div>`+(ap.length?ap.map(x=>`<div class="row"><span class="t">#${esc(x.id)}</span><span class="x" style="white-space:normal">${esc(x.title)}</span></div>`).join("")+`<p class="note">Approve in Telegram with <kbd>/approvals</kbd>.</p>`:`<p class="empty">Nothing to approve.</p>`);
+  if(k==="diablo"){const cal=DATA.calendar||[],c2=DATA.company||{};
+    t+=`<div class="lbl">Company</div><div class="counts"><div><b>${esc(num(c2.followers))}</b><span>followers</span></div><div><b>${esc(inr(c2.revenue_month_inr))}</b><span>this month</span></div><div><b>${esc(num(c2.approvals_pending))}</b><span>approvals</span></div></div>
+    <div class="lbl">Up next</div>${cal.map(x=>`<div class="row"><span class="t">${esc(dayLbl(x.date))} ${esc(x.time)}</span><span class="x" style="white-space:normal">${esc(x.format)} · ${esc(x.topic||"topic picked on the day")}</span></div>`).join("")||`<p class="empty">Nothing scheduled.</p>`}`}
+  t+=`<div class="lbl">Health ${ok?`· ${ok} check${ok>1?"s":""} green`:""}</div>`+(ch.length?ch.map(x=>`<div class="chk"><i class="dot ${x.status==="red"?"h-red":"h-amber"}"></i><div><b>${esc(x.check)}</b> — ${esc(x.detail)}${x.fix?`<small>Fix: ${esc(x.fix)}</small>`:""}</div></div>`).join(""):`<p class="empty">${(a.checks||[]).length?"All checks green.":"No health checks reported."}</p>`);
+  t+=`<div class="lbl">Counts</div><div class="counts"><div><b>${esc(cn.sent||0)}</b><span>sent</span></div><div><b>${esc(cn.received||0)}</b><span>received</span></div><div><b>${esc(cn.open||0)}</b><span>open</span></div></div>`;
+  if(cn.leads)t+=`<div class="lbl">Leads (counts only)</div><div class="counts">${Object.entries(cn.leads).map(([s,v])=>`<div><b>${esc(v)}</b><span>${esc(s)}</span></div>`).join("")}</div>`;
+  $("tasks").innerHTML=t;
+  document.querySelectorAll(".room").forEach(r=>r.classList.toggle("sel",r.dataset.k===k));
+}
+function closeSheet(){$("sheet").hidden=true;SEL=null;document.querySelectorAll(".room.sel").forEach(r=>r.classList.remove("sel"))}
+function setTab(t){$("sheet").classList.toggle("t-tasks",t==="tasks");document.querySelectorAll(".tabs button").forEach(b=>b.setAttribute("aria-selected",b.dataset.tab===t))}
+function updCmd(){const v=$("c-in").value.trim().replace(/\s+/g," ");$("c-out").textContent=v.startsWith("/")?v:`/ask ${SEL||"diablo"} ${v||"<your message>"}`}
+
+/* ---------- data ---------- */
+function render(){if(!DATA)return;drawTop(DATA);drawScene(DATA);drawCards(DATA);if(SEL&&!$("sheet").hidden)openAgent(SEL)}
+function banner(t,err){$("banner").innerHTML=t?`<div class="banner${err?" err":""}">${esc(t)}</div>`:""}
+async function fromGitHub(tok){
+  let r;
+  try{r=await fetch(REPO_URL,{headers:{Authorization:"Bearer "+tok,Accept:"application/vnd.github.raw","X-GitHub-Api-Version":"2022-11-28"},cache:"no-store"})}
+  catch(e){throw new Error("Can't reach api.github.com from here. Inside Claude, outside requests are blocked: open this file in your browser, or use the Google Drive option.")}
+  if(r.status===401)throw new Error("GitHub says the token is wrong or expired. Make a new one (Connect).");
+  if(r.status===403||r.status===404)throw new Error("GitHub refused: check the token has access to letagentswork/diablo with Contents: Read-only, and that data/office.json is committed.");
+  if(!r.ok)throw new Error("GitHub error "+r.status);
+  return r.json();
+}
+async function fromDrive(id){
+  const mcp=await(window.claude&&window.claude.use?window.claude.use("mcp"):null);
+  if(!mcp)throw new Error("The Google Drive connector isn't available on this page.");
+  const res=await mcp.callTool("Google Drive","download_file_content",{fileId:id});
+  let p=res&&res.payload!==undefined?res.payload:res;
+  const find=o=>{if(typeof o==="string"){const s=o.trim();if(s.startsWith("{"))return JSON.parse(s);try{const dec=atob(s);if(dec.trim().startsWith("{"))return JSON.parse(dec)}catch(e){}return null}
+    if(o&&typeof o==="object"){if(o.agents&&o.company)return o;for(const v of Object.values(o)){const f=find(v);if(f)return f}}return null};
+  const d=find(p);if(!d)throw new Error("That Drive file didn't contain office.json.");return d;
+}
+async function load(){
+  try{
+    let d;
+    if(MODE==="demo")d=demo();
+    else if(MODE==="drive")d=await fromDrive(store.get("hq_drive"));
+    else d=await fromGitHub(store.get("hq_token"));
+    if(!d||!Array.isArray(d.agents))throw new Error("office.json looks wrong (no agents).");
+    DATA=d;banner(MODE==="demo"?"Demo: sample data, not your live company. Tap Connect to see the real office.":"");render();
+  }catch(e){banner(e.message,true);if(!DATA){$("m-err").textContent=e.message;$("modal").hidden=false}}
+}
+function start(mode){MODE=mode;store.set("hq_mode",mode);$("modal").hidden=true;$("b-src").textContent=mode==="demo"?"Connect":"Source";clearInterval(timer);load();timer=setInterval(load,60000)}
+
+/* sample data for the demo */
+function demo(){
+  const now=Date.now(),at=m=>new Date(now-m*6e4).toISOString();
+  const A=(key,name,role,status,task,extra={})=>({key,name,role,status,built:extra.built!==false,task,goals:extra.goals||[],approvals:extra.approvals||[],messages:[],checks:extra.checks||[],commands:extra.commands||[],counts:{sent:0,received:0,open:0,approvals:(extra.approvals||[]).length,goals_open:(extra.goals||[]).filter(g=>g.status==="open").length,goals_hit:0,...(extra.leads?{leads:extra.leads}:{})}});
+  const G=(goal,metric,target,current,status="open")=>({goal,metric,target,current,status});
+  const agents=[
+    A("diablo","Diablo","CEO: plans the reels, sets weekly goals, routes work between agents and asks you for approvals.","working","Routing 6 requests · tonight's reel at 19:00",{goals:[G("Post 7 reels","reels",7,3)]}),
+    A("senna","Senna","CFO: revenue dashboard, pipeline value, money-per-reel lessons and where to spend approvals.","working","Weekly money report: 3 sources tracked",{commands:["money"],goals:[G("Weekly report sent","reports",1,0)]}),
+    A("testarossa","Testarossa","Grows Offdefault: audit leads, replies, follow-ups, service page and 'Built by Offdefault' reels.","waiting-setup","Setup: booking_url — not set",{commands:["lead"],goals:[G("Book audit calls","calls",2,0)],approvals:[{id:1,title:"Publish /audit/ page on the guides site"},{id:2,title:"Publish /ai-content-team/ page on the guides site"}],checks:[{check:"booking_url",status:"setup",detail:"not set",fix:"Add a free Cal.com link"}],leads:{new:3,contacted:1}}),
+    A("ultima","Ultima","Digital products: bundles top guides into paid kits, lists them on every store, tracks sales.","working","Bundling the top 3 guides into a starter kit",{goals:[G("Launch first kit","kits",1,0)]}),
+    A("carrera","Carrera","Grows income from affiliate links, paid collabs with AI tools, a media kit and weekly income experiments.","working","Drafting pitches to 3 AI video tools",{commands:["aff","deal","earn"],approvals:[{id:4,title:"Pitch email to an AI video tool (draft)"}],goals:[G("Join affiliate programs","programs",3,1)]}),
+    A("chiron","Chiron","Distribution: cross-posts each reel to Facebook, Threads, Bluesky (LinkedIn/X/Reddit drafts later)","problem","Threads token expired: cross-posts paused",{checks:[{check:"Threads token",status:"red",detail:"expired",fix:"Make a new long-lived Threads token and update THREADS_TOKEN"}],goals:[G("Cross-post every reel","posts",7,3)]}),
+    A("miura","Miura","Audience: email list (Kit), SEO blog, AI news radar and the Agent Lab community","working","Radar: 4 AI news items scored",{goals:[G("Blog posts","posts",2,1)]}),
+    A("enzo","Enzo","Skills scout: finds free open-source skills/tools that improve Diablo and proposes them for a trial.","idle","Next scout run on Monday",{approvals:[{id:7,title:"Trial a free caption-styling skill"}]}),
+    A("valkyrie","Valkyrie","Project doctor: watches quotas, tokens and posting, and alerts the owner early.","working","Checked 21 things: 1 red, 12 to connect",{commands:["health","dms"]}),
+    A("veyron","Veyron","Joining the team soon","waiting-setup","Joining the team soon",{built:false}),
+    A("zonda","Zonda","Joining the team soon","waiting-setup","Joining the team soon",{built:false}),
+    A("huayra","Huayra","Joining the team soon","waiting-setup","Joining the team soon",{built:false}),
+    A("monza","Monza","Joining the team soon","waiting-setup","Joining the team soon",{built:false}),
+  ];
+  const M=[[1,"diablo","chiron","Cross-post reel #6","Facebook, Threads, Bluesky","request","failed",95,"Threads token expired; Facebook + Bluesky done"],
+    [2,"testarossa","senna","Value of 3 new audit leads","","request","done",80,"Pipeline ₹0 → ₹45,000 at 3 open leads"],
+    [3,"carrera","diablo","make reel","Sponsor angle: AI video tool demo","request","open",52,""],
+    [4,"miura","*","Radar: new free Gemini model","Worth a same-day reel?","fyi","open",40,""],
+    [5,"ultima","miura","Email list size for kit launch","","request","done",31,"412 subscribers, 38% open rate"],
+    [6,"valkyrie","diablo","Health: 1 red","Chiron Threads token expired","fyi","open",22,""],
+    [7,"diablo","ultima","Use reel #5 guide in the kit","Top saves this week","handoff","open",12,""],
+    [8,"senna","diablo","Weekly money report ready","","reply","done",6,""],
+    [9,"enzo","valkyrie","Trial result: caption skill","3 renders, no errors","reply","done",3,""]];
+  const msgs=M.map(([id,from,to,subject,body,kind,status,m,reply])=>({id,from,to,subject,body,kind,status,reply,at:at(m)}));
+  agents.forEach(a=>{a.messages=msgs.filter(m=>m.from===a.key||m.to===a.key||(m.to==="*"&&m.from!==a.key)).sort((p,q)=>q.id-p.id);
+    a.counts.sent=a.messages.filter(m=>m.from===a.key).length;a.counts.received=a.messages.length-a.counts.sent;a.counts.open=a.messages.filter(m=>m.status==="open"&&m.from!==a.key).length});
+  const day=o=>{const d=new Date(now+o*864e5);return d.toISOString().slice(0,10)};
+  return{version:1,generated_at:at(4),week:"2026-W49",
+    company:{followers:37,goal:{target:1000,deadline:"2027-01-01",days_left:32,remaining:963,needed_per_day:30.1,actual_per_day:4.2,projected:171,status:"far_behind",level:3},
+      revenue_month_inr:1240,revenue_month_usd:14.7,approvals_pending:4,health:{state:"red",checked_at:at(20),red:1,amber:0,setup:12}},
+    agents,links:msgs.map(({id,from,to,kind,at})=>({id,from,to,kind,at})).reverse(),
+    calendar:[{date:day(0),time:"19:00",format:"reel",topic:"Claude agents that run your inbox",status:"approved"},{date:day(0),time:"19:30",format:"story",topic:"Poll: which agent next?",status:"planned"},{date:day(1),time:"10:00",format:"carousel",topic:"5 free AI tools for creators",status:"planned"}],
+    posts:[{id:6,keyword:"AGENT",title:"Automate Your Instagram Content with AI",views:2140},{id:5,keyword:"CERT",title:"4 Free AI Certifications for Your Resume",views:1190},{id:4,keyword:"GRADE",title:"Grade Videos Faster Using Claude AI",views:840}]};
+}
+
+/* ---------- events ---------- */
+const pick=e=>{const el=e.target.closest("[data-k]");if(el&&!el.closest(".sheet")){openAgent(el.dataset.k);return true}if(e.target.closest("#core")){openAgent("diablo");return true}};
+document.addEventListener("click",e=>{
+  if(e.target.closest("[data-close]"))return closeSheet();
+  const tb=e.target.closest("[data-tab]");if(tb)return setTab(tb.dataset.tab);
+  const ch=e.target.closest("[data-cmd]");if(ch){$("c-in").value=ch.dataset.cmd;updCmd();return}
+  pick(e);
+});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"){closeSheet();if(DATA)$("modal").hidden=true}
+  if((e.key==="Enter"||e.key===" ")&&(e.target.matches(".room")||e.target.id==="core")){e.preventDefault();pick(e)}});
+$("c-in").addEventListener("input",updCmd);
+$("compose").addEventListener("submit",async e=>{e.preventDefault();const b=$("c-copy");
+  try{await navigator.clipboard.writeText($("c-out").textContent);b.textContent="Copied"}catch(err){const r=document.createRange();r.selectNodeContents($("c-out"));const s=getSelection();s.removeAllRanges();s.addRange(r);b.textContent="Selected"}
+  setTimeout(()=>b.textContent="Copy",1600)});
+$("b-src").addEventListener("click",()=>{$("m-err").textContent="";$("modal").hidden=false});
+$("m-go").addEventListener("click",()=>{const v=$("m-tok").value.trim();if(!v&&!store.get("hq_token")){$("m-err").textContent="Paste the token first.";return}if(v)store.set("hq_token",v);$("m-tok").value="";DATA=null;start("github")});
+$("m-dgo").addEventListener("click",()=>{const v=$("m-drive").value.trim();if(!v){$("m-err").textContent="Paste the Drive file ID first.";return}store.set("hq_drive",v);DATA=null;start("drive")});
+$("m-demo").addEventListener("click",()=>start("demo"));
+$("m-forget").addEventListener("click",()=>{store.set("hq_token",null);store.set("hq_mode",null);$("m-err").textContent="Token removed from this browser."});
+$("modal").addEventListener("click",e=>{if(e.target.id==="modal"&&DATA)$("modal").hidden=true});
+const theme=t=>{document.documentElement.dataset.theme=t;store.set("hq_theme",t)};
+theme(store.get("hq_theme")||"dark");
+$("b-theme").addEventListener("click",()=>theme(document.documentElement.dataset.theme==="light"?"dark":"light"));
+setInterval(()=>{if(DATA)$("upd").textContent=(MODE==="demo"?"demo · ":"live · ")+"updated "+ago(DATA.generated_at)},15000);
+
+const m=store.get("hq_mode"),q=location.hash;
+if(q==="#demo")start("demo");
+else if(m==="github"&&store.get("hq_token"))start("github");
+else if(m==="drive"&&store.get("hq_drive"))start("drive");
+else if(m==="demo")start("demo");
+else $("modal").hidden=false;
+}
+</script>
+</body>
+</html>

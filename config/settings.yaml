@@ -1,0 +1,382 @@
+# Diablo: CEO agent for Let Agents Work
+# Edit this file to change how the pipeline behaves. Secrets go in .env, never here.
+
+brand:
+  name: Let Agents Work
+  instagram: letagentswork
+  youtube: "@letagentswork"
+  niche: AI agents, automation workflows and AI tools that do real work
+  audience: >
+    Solo founders, creators, freelancers and small-business owners who want
+    AI to save them hours, mostly non-coders.
+  voice: >
+    Clear, confident, practical. Short sentences. No hype, no "I made $10k
+    overnight". Show the build, the tools and what it costs. Friendly, a little
+    playful, never salesy.
+  tagline: "You rest. Your AI agents work."
+  palette:            # Terminal Mint
+    background: "#0A0A0A"
+    primary: "#3DFFB3"     # mint: hook words, glows
+    accent: "#FF3D7F"      # pink: comment keyword only
+    text: "#EDEDED"
+  mascot:
+    name: Orbit
+    # Locked 2026-11-28: you picked sheet image #2 (seed 4243, three-quarter view, arms crossed, slight smirk).
+    seed: 4243
+    anchor: >
+      Orbit, an original anthropomorphic snowy owl character: white and light grey
+      feathers, huge amber eyes behind round black glasses, small orange beak,
+      oversized black t-shirt, thin gold chain, grey baggy joggers, white sneakers
+
+timezone: Asia/Kolkata
+
+schedule:
+  research: "06:00"        # research -> hooks -> strategy -> script
+  post: "19:00"            # default; replaced by your audience's peak hour once insights exist
+  analytics_delay_days: 3
+
+research:
+  competitors_file: config/competitors.csv
+  reels_per_account: 30
+  outlier_multiplier: 10   # a reel is an outlier at >= 10x that account's median views
+  min_outlier_views: 20000 # ignore "outliers" on tiny accounts
+  # Accounts with fewer than this many reels with view counts are skipped for outlier math
+  min_reels_for_median: 6
+
+content:
+  style: motion            # motion = flat vector motion graphics (Remotion) | anime | blocky3d | linocut | stickfigure
+  target_seconds: 45
+  min_words: 125
+  max_words: 150
+  max_rewrites: 3          # fact-check -> rewrite loop
+  comment_keyword_max_len: 10
+  # The DM tool (ReplyKaro, all-posts rule) listens for exactly these words; each reel uses one of them.
+  # Add a word here AND in ReplyKaro. Remove the list after App Review for free per-reel keywords.
+  keyword_pool: [GUIDE, LINK, PROMPT, SETUP, AGENT, STEPS, TEMPLATE, WORKFLOW]
+
+production:
+  image_model: "@cf/black-forest-labs/flux-1-schnell"   # Cloudflare Workers AI free tier
+  image_steps: 6            # 4-8; more = sharper, uses more of the free daily allowance
+  max_redraws: 2            # frame check retries per scene
+  voice: am_michael         # Kokoro voice (am_adam, am_onyx, bm_george, ...)
+  voice_speed: 1.08
+  kokoro_model: kokoro-v1.0.int8.onnx
+  kokoro_voices: voices-v1.0.bin
+  fps: 30
+  caption_words: 3          # words on screen at once
+  caption_uppercase: true
+  font: Anton
+  end_pad_seconds: 0.4
+
+hook_testing:
+  # Remakes a reel with new hooks and posts them as Instagram trial reels (non-followers only).
+  variants: 3
+  # MANUAL: nothing reaches your followers until you tap "Share to followers" on the winner
+  #         (Diablo tells you which one). SS_PERFORMANCE: Instagram auto-shares any trial that
+  #         performs well, which can put more than one variant in front of followers.
+  graduation: MANUAL
+  evaluate_after_hours: 48
+  min_views_to_judge: 300
+
+models:
+  # $0 setup: Google's Gemini API free tier (key from aistudio.google.com).
+  # Switch provider to "claude" (and set ANTHROPIC_API_KEY) if you ever want to pay for better scripts.
+  provider: gemini
+  smart: gemini-flash-latest        # writes plans, scripts, guides, fact-checks
+  fast: gemini-flash-lite-latest    # cheap extraction (hooks)
+  claude_smart: claude-sonnet-5-5
+  claude_fast: claude-haiku-5-5
+  team_uses_backup_first: true   # team agents use the free pool below first, keeping Gemini Flash for reels
+  pool: ["fallback", "gemini:gemma-4-31b-it"]   # free brains in order: Workers AI/FreeLLMAPI, then Gemma 4 (own allowance; slow). Check: manual job pa-test
+  # Fact-checker looks claims up with a free DuckDuckGo search before judging them.
+  factcheck_web_search: true
+
+meta:
+  graph_version: v27.0
+
+# ---- Departments governed by Diablo ----
+youtube:
+  enabled: true            # uploads only once YT_REFRESH_TOKEN exists
+  privacy: public          # public | unlisted | private
+  category_id: "28"        # Science & Technology
+  set_thumbnail: false     # true once the channel is phone-verified
+
+engage:
+  enabled: false            # paused: a partner DM tool answers comments until Meta App Review approves Diablo
+  lookback_days: 7
+  max_actions_per_run: 25
+  reply_to_questions: false
+  sleep_seconds: 3
+  max_pages: 10
+  follow_gate: true         # guide link only after they follow (checked with Instagram)
+  followup_max_actions: 20  # DM writes (links, nudges, welcomes) per run
+  conversation_pages: 4
+  templates:                # your picks; Diablo rotates them, never the same twice in a row
+    public_reply:
+      - "Orbit's on it 🦉 check your DMs"
+      - "Your agent just clocked in. DM incoming 📩"
+      - "Sent. Go lie down, the agents have it from here."
+      - "Delivered faster than your boss's 'quick question' 📬"
+      - "Check your DMs before my owl eats it 🦉"
+      - "Request received. Robots dispatched 🤖"
+    dm_with_link:           # first DM (private reply): follow first, then reply LINK
+      - "Hey {name}! Orbit here 🦉 Your {keyword} guide is ready. Follow @letagentswork, then reply LINK and it's yours."
+      - "Agents keep promises (unlike group chats) 🤝 Follow @letagentswork and reply LINK for your {keyword} guide."
+      - "Plot twist: you're one follow away from being one guide smarter 🧠 Follow @letagentswork, then reply LINK."
+      - "Follow @letagentswork so the next guide finds you first 👀 Then reply LINK for your {keyword} guide."
+      - "Hit follow so Orbit can keep the free guides coming 🦉 Then reply LINK and I'll send it over."
+    link_after_follow:      # they replied and follow: the guide link
+      - "You're in 🎉 Here's your {keyword} guide: {url}"
+      - "Follow spotted, Orbit approves 🦉 Your {keyword} guide: {url}"
+      - "Welcome to the lazy-genius club 😎 Your {keyword} guide: {url}"
+    follow_nudge:           # they replied but don't follow yet (sent once)
+      - "Almost! I can't see your follow yet 👀 Hit follow on @letagentswork and reply LINK again."
+    welcome_dm:
+      - "Welcome to the lazy-genius club 😎 I post AI agents that do the work for you. Comment any keyword on a reel and I'll send the guide."
+  ice_breakers:
+    - "Send me today's free guide"
+    - "What do you post about?"
+    - "How do I start with AI agents?"
+
+analytics:
+  min_age_hours: 3
+  collect_after_hours: 48
+  refresh_days: 7
+  median_window: 20
+  min_reels_to_learn: 3
+
+guides:
+  provider: auto           # auto = branded GitHub Pages site if GH_GUIDES_TOKEN + pages_repo, else Telegraph
+  pages_repo: "letagentswork/guides"
+  pages_branch: main
+  pages_url: "https://letagentswork.github.io/guides/"
+
+extras:
+  carousel_days: [tue, thu, sat]   # make a carousel from the day's reel on these days
+  carousel_time: "13:00"           # IST, the day after the reel
+  stories: true                    # story arc for every reel
+  story_delay_min: 30              # minutes after the reel posts
+
+goal:
+  followers: 1000
+  deadline: "2027-01-01"     # "by Jan 2027" read as Jan 1; use "2027-01-31" for end of January
+  start_date: "2026-11-28"
+  start_followers: 2
+  count: instagram           # instagram | combined (IG followers + YT subscribers)
+  max_level: 3               # 3 = up to 2 reels/day + daily carousel when behind pace
+
+planner:
+  enabled: true              # the calendar drives the 06:00 run
+  second_reel_time: "13:00"
+  max_items_per_day: 5       # most you'll be asked to approve in a day
+
+# ---- Diablo's team (business + growth agents). Owner fills the empty values later (see docs/owner-checklist.md).
+team:
+  disabled: []
+  tick_budget_s: 75    # per 2-hour check (was 150: ~1800 Actions min/month); agents that don't fit go first next time
+  standing_budget_s: 90  # idle agents get one standing job a day (diablo/standing.py, free brain pool)
+senna:
+  usd_inr: 84
+valkyrie:
+  actions_free_minutes: 2000
+  replykaro_free_dms: 1000
+  gemini_429_amber: 5
+  ig_publish_amber_pct: 80
+  yt_daily_units: 10000
+  yt_upload_units: 1600
+  late_post_hours: 2
+  meta_token_amber_days: 10
+  outside_every_days: 7
+  agents: [diablo.money.senna, diablo.money.testarossa, diablo.money.ultima, diablo.money.carrera,
+           diablo.growth.chiron, diablo.growth.miura, diablo.agents.enzo]
+enzo:
+  every_days: 7
+  min_stars: 20
+  max_age_months: 12
+  score_top: 15
+  queue_max: 3
+  min_score: 7
+  queries: ["remotion skill", "remotion 3d", "remotion transitions", "remotion captions", "remotion sound design",
+            "open source text to speech voice", "kokoro tts alternative", "cc0 sound effects", "free sound effects library",
+            "open source ai model video", "motion graphics react", "instagram growth automation"]
+  code_queries: ["filename:SKILL.md remotion", "filename:SKILL.md video", "filename:SKILL.md instagram"]
+testarossa:
+  pricing_url: "https://www.offdefault.in"   # no public price list: pricing depends on the project
+  website: "https://www.offdefault.in"
+  contact_email: hello@offdefault.in
+  booking_url: "https://calendly.com/hello-offdefault/ai-audit"
+  offer_lines:             # bullets on /audit/ and in the LLM prompt (from the Offdefault company profile)
+    - Custom AI agents and workflow automation that cut manual work
+    - Custom software, web apps and mobile apps (iOS and Android)
+    - CRM and business systems, and SaaS products from idea to launch
+    - Integrations with the tools you already use, plus ongoing support
+    - Monthly retainers and 6 months of post-launch support
+  price_range: "$100 - $15,000, depending on the project scope"
+  ideal_client: Startups, growing businesses, service companies and established teams with manual, repetitive work
+  process: Discover, Define, Design, Build, Validate, Launch and improve
+  tagline: "Don't build by default."
+  case_studies: []         # real past projects later: [{title, problem, agent, result}]
+  scenario_every_days: 4   # "what we'd build for your business" reel, one industry at a time
+  industries:
+    - Dentists
+    - Chiropractors
+    - Med spas
+    - Dermatologists
+    - Veterinary clinics
+    - Physical therapists
+    - Optometrists
+    - HVAC companies
+    - Plumbers
+    - Electricians
+    - Roofers
+    - Landscapers
+    - Pest control
+    - Cleaning companies
+    - Law firms
+    - Accountants
+    - Insurance brokers
+    - Mortgage brokers
+    - Financial advisors
+    - Tax preparers
+    - Gyms
+    - Yoga studios
+    - Personal trainers
+    - Spas
+    - Pilates studios
+    - Martial arts schools
+    - Tutoring companies
+    - Auto repair shops
+    - Car dealerships
+    - Detailing services
+    - Towing companies
+    - Driving schools
+    - Restaurants
+    - Catering companies
+    - Bakeries
+    - Coffee shops
+    - Food trucks
+    - Event venues
+    - Wedding planners
+    - Hair salons
+    - Barbershops
+    - Nail salons
+    - Tattoo studios
+    - Lash and brow studios
+    - Dog groomers
+    - Real estate agents
+    - Property managers
+    - Home inspectors
+    - Interior designers
+    - Photographers
+  utm: {source: instagram, campaign_prefix: "reel_"}
+  audit_form_url: "https://forms.gle/s2RXv6cQ9XjPy8FR6"
+  audit_sheet_id: "1vljbuQU2hlwzxgH4Ono2k9BdgMFY00KUIO9cx3uXMyk"
+  audit_sheet_range: "A1:Z"  # first tab; use "'Form Responses 1'!A1:Z" if the sheet has other tabs first
+  reply_to: ""             # optional Reply-To address
+  sender_name: Offdefault  # email signature
+ultima:
+  stores: [gumroad]   # owner chose Gumroad only (30 Nov)
+  fx_inr: 83              # $12 -> ₹999 (rounded to x49/x99)
+  starter_usd: 12
+  flop_days: 45
+  pick_every_days: 7
+  retire_every_days: 30
+  min_reel_age_days: 3
+  payhip: {store_url: ""}
+carrera:
+  min_followers_to_pitch: 3000
+  pitches_per_week: 5
+  followup_days: 6
+  experiment_days: 7
+  cpm_low: 10            # media kit rates: avg views / 1000 * CPM * format factor, floor min_rate, shown "from $X"
+  cpm_high: 25
+  min_rate: 50
+  affiliate_links: {}    # {tool: url}, same effect as /aff
+  affiliate_status:      # what the owner reported (only ever moves a program forward)
+    Make: joined
+    ElevenLabs: joined
+    beehiiv: joined
+    n8n: applied
+    Descript: applied
+    Lovable: applied
+  daily_form: true       # one affiliate form a day on Telegram after 09:00 IST
+  subid_param: {}        # {tool: param}, only where that program documents a sub-id param, e.g. {make: "subid"} → ?subid=reel_12
+  prospect_query: "AI tools sponsoring Instagram creators 2026"
+chiron:
+  enabled: true
+  platforms: [facebook, threads, bluesky]   # phase 2: add linkedin, reddit (drafts); x is PAID
+  auto_after_approval: false   # true = no extra digest item; cross-posts ride on the reel's approval
+  max_attempts: 3
+  lookback_days: 3
+  metrics_days: 30
+  reddit_subreddits: [AI_Agents, automation, nocode]
+  linkedin_version: "202610"   # LinkedIn-Version header (YYYYMM, keep it within the last 12 months)
+miura:
+  newsletter_provider: kit
+  kit_form_id: "10262190"           # number from the Kit form's embed URL
+  kit_email_template_id: ""    # optional
+  newsletter_day: fri
+  newsletter_send: schedule    # schedule (sends 10 min after approval) | draft (owner presses Send in Kit)
+  newsletter_public: false     # true also posts the issue to Kit's public web archive
+  community_url: "https://t.me/agentlab_letagentswork"          # Agent Lab invite link: lead adds it to DMs, bio and guides
+  community_post_reels: true
+  community_post_newsletter: true
+  blog_auto_after_first: true
+  blog_per_day: 1
+  shop_url: ""
+  audit_url: "https://forms.gle/s2RXv6cQ9XjPy8FR6"
+  gsc_meta_tag: ""             # Search Console HTML-tag token (full <meta> tag or just the content value)
+  gsc_html_file: "googlee91c3685ec2cd03a.html"          # or the HTML-file method, e.g. google1a2b3c4d.html (recommended, see below)
+  radar:
+    enabled: true
+    min_score: 8
+    max_age_hours: 36
+    max_alerts_per_day: 2
+    # feeds: {name: url}  (optional override)
+veyron:
+  enabled: true
+  max_render_minutes_per_run: 50   # the nightly "Diablo long video" job renders; the 2-hour check never does
+  produce_every_hours: 9999
+  monthly_render_minutes: 400
+  chapters_min: 6
+  chapters_max: 10
+  target_minutes: 8
+  theme: light
+  intro_seconds: 1.6
+  huayra_wait_hours: 20
+  clips: 3
+  crf: 23
+  concurrency: null
+  entry: src/longform/entry.ts
+  speed_guess: 9.0
+  privacy: null
+  instagram: false
+
+security:                 # weekly Strix check (diablo/security.py)
+  model: gemini-2.5-flash # only used when the backup brain is off; a model the reels don't use
+  timeout_min: 70
+  sites:                  # your own sites; only these can be tested live, and only when you start it by hand
+    - https://www.offdefault.in
+    - https://letagentswork.github.io/guides/
+
+reach:                    # Agent Reach (diablo/reach.py): no-login channels only
+  login_channels: []      # e.g. [reddit] only with a separate account; never the main Instagram
+
+telegram:
+  relay_url: "https://diablo-tg.letagentswork.workers.dev"   # instant taps (Cloudflare Worker); relay-off turns it off
+
+# ---- Diablo as the owner's Telegram PA (chat runs in the Cloudflare Worker; see diablo/pa.py) ----
+pa:
+  owner_title: "Sanjay-san"         # how Diablo addresses the owner (he can also just tell Diablo in chat)
+  models: [gemini-flash-lite-latest, gemini-flash-latest]   # chat brain; Workers AI below is the backup
+  cf_model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+  proposals_per_day: 3              # growth moves Diablo asks approval for each day
+  proposal_hour: 10                 # IST
+
+# ---- Tempest: the owner's companies (HQ page, proposals). Numbers: /setnum <company> <n> in Telegram ----
+tempest:
+  companies:
+    - {id: content, name: Let Agents Work, ceo: Benimaru, goal: "1,000 followers", unit: followers, target: 1000, metric: followers, what: "faceless AI-agent reels on Instagram/YouTube; run by Diablo's team"}
+    - {id: sol, name: Sol Ventures, ceo: Veldora, goal: "10 clients", unit: clients, current: 3, target: 10, what: "client services; Offdefault (AI agents/app development, offdefault.in) is part of it"}
+    - {id: snout, name: SnoutSync, ceo: Milim, goal: "1,000 users", unit: users, current: 120, target: 1000, what: "SnoutSync app"}
+    - {id: stay, name: StayEdge, ceo: Shuna, goal: "first 10 customers", unit: customers, current: 0, target: 10, what: "StayEdge (www.stayedge.co.in), setting up"}

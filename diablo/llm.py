@@ -1,0 +1,402 @@
+"""One interface over the model provider; returns text or parsed JSON.
+
+Default is Google's Gemini API free tier ($0). Claude is kept as an optional paid upgrade:
+set models.provider: claude in settings.yaml and ANTHROPIC_API_KEY in .env.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import time
+
+import requests
+
+from .config import env, settings
+
+log = logging.getLogger("diablo.llm")
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+_claude = None
+_slow_models: set[str] = set()  # models that timed out or ran out of free quota this run; use the lighter one
+
+
+def _quota_reason(r) -> tuple[str, float]:
+    """Which free-tier limit a Gemini 429 hit (per minute or per day) and how long Google says to wait."""
+    try:
+        details = r.json().get("error", {}).get("details", [])
+    except ValueError:
+        return "unknown", 0.0
+    quota, wait = "unknown", 0.0
+    for d in details:
+        for v in d.get("violations", []) or []:
+            quota = v.get("quotaId") or v.get("quotaMetric") or quota
+        delay = d.get("retryDelay")
+        if isinstance(delay, str) and delay.endswith("s"):
+            try:
+                wait = float(delay[:-1])
+            except ValueError:
+                pass
+    return quota, wait
+
+
+def extract_json(text: str):
+    """Pull the first JSON object or array out of a model reply."""
+    fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
+    if fence:
+        text = fence.group(1)
+    start = min((i for i in (text.find("{"), text.find("[")) if i != -1), default=-1)
+    if start == -1:
+        raise ValueError(f"No JSON found in model reply: {text[:200]!r}")
+    obj, _ = json.JSONDecoder().raw_decode(text[start:])
+    return obj
+
+
+def _note(model: str, status: int) -> None:
+    """Tell Valkyrie (the doctor) about every Gemini call, so free-quota trouble shows early."""
+    try:
+        from .agents import valkyrie
+
+        valkyrie.note_llm_call(model, ok=status < 400, rate_limited=status == 429)
+    except Exception:  # noqa: BLE001 - never let bookkeeping break a call
+        pass
+
+
+_cooldown_until = 0.0  # set after Gemini keeps rate-limiting; calls fail fast until then
+
+
+TEAM_MODE = False  # True while the business/growth agents run (team.tick_all); reels never count
+
+
+def _check_cooldown() -> None:
+    if time.time() < _cooldown_until:
+        raise RuntimeError("Gemini free tier is rate-limiting; try again in a few minutes.")
+    if TEAM_MODE:
+        _team_budget()
+
+
+def _team_budget() -> None:
+    """The team shares a small daily allowance of the free Gemini quota so reels always come first."""
+    from datetime import datetime, timezone
+
+    from . import db
+    from .config import settings
+
+    cap = int(settings().get("team", {}).get("llm_calls_per_day", 20))
+    key = "team_llm_calls:" + datetime.now(timezone.utc).date().isoformat()
+    with db.connect() as conn:
+        used = int(db.kv_get(conn, key, "0") or 0)
+        if used >= cap:
+            raise RuntimeError(f"Team AI allowance used for today ({cap} calls); trying again tomorrow.")
+        db.kv_set(conn, key, str(used + 1))
+
+
+def _gemini(prompt: str, system: str, model: str, max_tokens: int, want_json: bool, image: dict | None = None,
+            tools: list | None = None, chain: list[str] | None = None) -> str:
+    """Ask Gemini. `chain` lists models to move on to (each has its own free allowance and its own load);
+    default: the "fast" model. Busy (5xx), timed-out, missing or rate-limited models hand over to the next one."""
+    parts = [{"text": prompt}]
+    if image:
+        parts.insert(0, {"inline_data": image})
+    body = {
+        "contents": [{"role": "user", "parts": parts}],
+        "systemInstruction": {"parts": [{"text": system}]},
+        # Gemini's thinking counts against this limit, so keep plenty of room or long JSON gets cut off.
+        "generationConfig": {"maxOutputTokens": max(max_tokens, 8192), "temperature": 0.7},
+    }
+    if want_json:
+        body["generationConfig"]["responseMimeType"] = "application/json"
+    if tools:
+        body["tools"] = tools
+    # Cap thinking so the stronger model answers in seconds instead of timing out.
+    body["generationConfig"]["thinkingConfig"] = {"thinkingBudget": 2048}
+    fallback = settings()["models"].get("fast")
+    if not model.startswith("gemma"):  # Gemma has its own, much larger free allowance
+        _check_cooldown()
+    wanted = [m for m in dict.fromkeys([model, *(chain if chain is not None else [fallback])]) if m]
+    live = [m for m in wanted if m not in _slow_models] or wanted[-1:]
+    i, fails, last = 0, 0, ""
+
+    def next_model() -> bool:
+        nonlocal i, fails
+        if i + 1 < len(live):
+            i, fails = i + 1, 0
+            return True
+        return False
+
+    for _ in range(4 + 2 * len(live)):
+        model = live[i]
+        try:
+            r = requests.post(
+                GEMINI_URL.format(model=model),
+                headers={"x-goog-api-key": env("GEMINI_API_KEY") or ""},  # never in the URL: errors print URLs
+                json=_gemma_body(body) if model.startswith("gemma") else body,
+                timeout=60 if TEAM_MODE else 150,  # an agent's turn is cut at 120 s: leave time for the next brain
+            )
+        except requests.RequestException as e:  # slow or dropped: hand over to the next model
+            log.warning("Gemini %s timed out (%s)", model, e)
+            last = "timed out"
+            if next_model():
+                _slow_models.add(model)
+            else:
+                time.sleep(5)
+            continue
+        _note(model, r.status_code)
+        if r.status_code == 400 and "thinking" in r.text.lower() and "thinkingConfig" in body["generationConfig"]:
+            body["generationConfig"].pop("thinkingConfig")  # this model doesn't take a thinking budget
+            continue
+        if r.status_code == 404 and next_model():  # model retired or renamed
+            log.warning("Gemini %s not found; trying %s", model, live[i])
+            continue
+        if r.status_code == 429:
+            # Every model has its own free allowance: switch instead of waiting on a spent one.
+            quota, wait = _quota_reason(r)
+            log.warning("Gemini %s rate-limited (%s, retry in %.0fs)", model, quota, wait)
+            last = "429"
+            if "PerDay" in quota:
+                _slow_models.add(model)  # spent for today: skip it for the rest of this run
+            if next_model():
+                continue
+            if "PerDay" in quota:
+                break  # today's allowance is gone: retrying only burns Actions minutes
+            time.sleep(min(60, max(wait, 10 * 2**fails)))
+            fails += 1
+            continue
+        if r.status_code in (500, 502, 503, 504):  # Google is overloaded: one quick retry, then the next model
+            log.warning("Gemini %s busy (%s)", model, r.status_code)
+            last = str(r.status_code)
+            fails += 1
+            if fails >= 2 and next_model():
+                continue
+            if fails >= 4:
+                break
+            time.sleep(min(30, 5 * 2**fails))
+            continue
+        r.raise_for_status()
+        cands = r.json().get("candidates", [])
+        if not cands:
+            raise RuntimeError(f"Gemini returned no answer: {r.text[:300]}")
+        return "".join(p.get("text", "") for p in cands[0].get("content", {}).get("parts", []))
+    if last == "429" and not model.startswith("gemma"):
+        global _cooldown_until
+        _cooldown_until = time.time() + 15 * 60  # stop hammering: the rest of this run skips LLM work
+        raise RuntimeError("Gemini free tier is rate-limiting; try again in a few minutes.")
+    raise RuntimeError(f"Gemini is overloaded right now ({last or 'no answer'}); try again in a few minutes.")
+
+
+def _gemma_body(body: dict) -> dict:
+    """Gemma on the Gemini API takes no system instruction, JSON mode or thinking budget."""
+    b = json.loads(json.dumps(body))
+    sys_text = "".join(p.get("text", "") for p in (b.pop("systemInstruction", {}) or {}).get("parts", []))
+    if sys_text:
+        b["contents"][0]["parts"][-1]["text"] = sys_text + "\n\n" + b["contents"][0]["parts"][-1]["text"]
+    gc = b["generationConfig"]
+    gc.pop("responseMimeType", None)
+    gc.pop("thinkingConfig", None)
+    gc["maxOutputTokens"] = min(gc.get("maxOutputTokens", 8192), 8192)
+    b.pop("tools", None)
+    return b
+
+
+def _claude_ask(prompt: str, system: str, model: str, max_tokens: int) -> str:
+    global _claude
+    if _claude is None:
+        import anthropic
+
+        _claude = anthropic.Anthropic(api_key=env("ANTHROPIC_API_KEY"))
+    resp = _claude.messages.create(
+        model=model, max_tokens=max_tokens, system=system,
+        messages=[{"role": "user", "content": prompt}],
+    )
+    return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
+
+
+# ---------------------------------------------------------------- backup brain (FreeLLMAPI or any OpenAI-style endpoint)
+# Set by the workflow when FreeLLMAPI runs beside the job (diablo/backup_brain.py), or by hand as secrets.
+# The team's agents use it first so the Gemini quota stays free for reels; everything falls back to it when
+# Gemini is rate-limited. Grounded search and image checks stay on Gemini.
+
+_backup_down_until = 0.0
+
+
+def backup_ready() -> bool:
+    return bool(os.environ.get("LLM_FALLBACK_URL") and os.environ.get("LLM_FALLBACK_KEY")) and \
+        time.time() >= _backup_down_until
+
+
+GITHUB_MODELS_URL = "https://models.github.ai/inference/chat/completions"
+_pool_down: dict[str, float] = {}  # brain -> unix time it may be tried again
+
+
+def pool() -> list[str]:
+    """Free text brains, in order. "gemini:<model>" (own allowance on the Gemini key, e.g. Gemma),
+    "github:<model>" (GitHub Models, free with the Actions token), "fallback" (FreeLLMAPI / Workers AI relay)."""
+    return list(settings()["models"].get("pool") or ["fallback", "github:openai/gpt-4.1-mini"])
+
+
+def _pool_ready(name: str) -> bool:
+    if time.time() < _pool_down.get(name, 0):
+        return False
+    if name == "fallback":
+        return backup_ready()
+    if name.startswith("github:"):
+        return bool(os.environ.get("GITHUB_TOKEN") and os.environ.get("GITHUB_ACTIONS"))
+    if name.startswith("gemini:"):
+        return bool(env("GEMINI_API_KEY"))
+    return False
+
+
+def _ask_pool(prompt: str, system: str, max_tokens: int, want_json: bool) -> str:
+    """Try every free brain in the pool. Raises RuntimeError when none answers."""
+    errors = []
+    for name in pool():
+        if not _pool_ready(name):
+            continue
+        try:
+            if name == "fallback":
+                return _backup(prompt, system, max_tokens, want_json)
+            if name.startswith("github:"):
+                return _openai(GITHUB_MODELS_URL, os.environ["GITHUB_TOKEN"], name.split(":", 1)[1], prompt, system,
+                               max_tokens, want_json, label=name)
+            return _gemini(prompt, system, name.split(":", 1)[1], max_tokens, want_json, chain=[])
+        except (RuntimeError, requests.RequestException, KeyError) as e:
+            _pool_down[name] = time.time() + 10 * 60
+            errors.append(f"{name}: {str(e)[:80]}")
+    raise RuntimeError("No free brain answered: " + "; ".join(errors or ["none configured"]))
+
+
+def probe() -> dict:
+    """Ask every pool brain (and the Gemini text models) one tiny question. Saved in kv brain_status."""
+    out = {}
+    names = pool() + ["gemini:gemma-4-31b-it", "gemini:gemma-3-12b-it", "github:openai/gpt-4o-mini",
+                      "github:meta/Llama-3.3-70B-Instruct"] + [f"gemini:{m}" for m in (settings()["models"].get("smart"), settings()["models"].get("fast")) if m]
+    for name in dict.fromkeys(names):
+        t0 = time.time()
+        try:
+            if not _pool_ready(name) and not name.startswith("gemini:"):
+                out[name] = "not available here"
+                continue
+            if name == "fallback":
+                text = _backup('Reply with {"ok": true}', "JSON only.", 50, True)
+            elif name.startswith("github:"):
+                text = _openai(GITHUB_MODELS_URL, os.environ["GITHUB_TOKEN"], name.split(":", 1)[1],
+                               'Reply with {"ok": true}', "JSON only.", 50, True, label=name)
+            else:
+                text = _gemini('Reply with {"ok": true}', "JSON only.", name.split(":", 1)[1], 50, True, chain=[])
+            out[name] = f"ok in {time.time() - t0:.1f}s: {text.strip()[:40]}"
+        except Exception as e:  # noqa: BLE001
+            out[name] = f"FAILED: {str(e)[:160]}"
+    try:
+        from . import db
+
+        with db.connect() as conn:
+            db.kv_set(conn, "brain_status", json.dumps({"at": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), **out}))
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def pool_ready() -> bool:
+    return any(_pool_ready(n) for n in pool())
+
+
+def _openai(url: str, key: str, model: str, prompt: str, system: str, max_tokens: int, want_json: bool,
+            label: str) -> str:
+    body = {"model": model, "max_tokens": max(max_tokens, 1024), "temperature": 0.7,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
+    if want_json:
+        body["response_format"] = {"type": "json_object"}
+    for _ in range(2):
+        r = requests.post(url, json=body, timeout=90, headers={"Authorization": f"Bearer {key}"})
+        _note(label, r.status_code)
+        if r.status_code == 400 and "response_format" in body:
+            body.pop("response_format")
+            continue
+        if r.status_code >= 400:
+            raise RuntimeError(f"{label} {r.status_code}: {r.text[:150]}")
+        choices = r.json().get("choices") or []
+        text = ((choices[0].get("message") or {}).get("content") or "") if choices else ""
+        if text.strip():
+            return text
+        raise RuntimeError(f"{label} returned an empty answer")
+    raise RuntimeError(f"{label} could not answer")
+
+
+def _backup(prompt: str, system: str, max_tokens: int, want_json: bool) -> str:
+    global _backup_down_until
+    url = os.environ["LLM_FALLBACK_URL"].rstrip("/") + "/chat/completions"
+    model = os.environ.get("LLM_FALLBACK_MODEL") or "auto"
+    body = {"model": model, "max_tokens": max(max_tokens, 1024), "temperature": 0.7,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
+    if want_json:
+        body["response_format"] = {"type": "json_object"}
+    for attempt in range(2):
+        try:
+            r = requests.post(url, json=body, timeout=180,
+                              headers={"Authorization": f"Bearer {os.environ['LLM_FALLBACK_KEY']}"})
+        except requests.RequestException as e:
+            _backup_down_until = time.time() + 10 * 60
+            raise RuntimeError(f"Backup brain unreachable: {e}") from e
+        _note("backup:" + (r.headers.get("x-routed-via") or model), r.status_code)
+        if r.status_code == 400 and want_json and "response_format" in body:
+            body.pop("response_format")  # the model it picked doesn't take JSON mode; the prompt still asks
+            continue
+        if r.status_code >= 400:
+            if r.status_code in (429, 502, 503):
+                _backup_down_until = time.time() + 10 * 60
+            raise RuntimeError(f"Backup brain {r.status_code}: {r.text[:200]}")
+        choices = r.json().get("choices") or []
+        text = ((choices[0].get("message") or {}).get("content") or "") if choices else ""
+        if not text.strip():
+            raise RuntimeError("Backup brain returned an empty answer")
+        return text
+    raise RuntimeError("Backup brain could not answer")
+
+
+def ask(prompt: str, *, system: str = "", tier: str = "smart", max_tokens: int = 2000, _json: bool = False) -> str:
+    m = settings()["models"]
+    system = system or "You are a precise assistant. Reply with what is asked, nothing else."
+    if m.get("provider", "gemini") == "claude":
+        return _claude_ask(prompt, system, m[f"claude_{tier}"], max_tokens)
+    if TEAM_MODE and pool_ready() and m.get("team_uses_backup_first", True):
+        try:  # the team runs on the free pool, so Gemini Flash stays free for reels
+            return _ask_pool(prompt, system, max_tokens, _json)
+        except RuntimeError as e:
+            log.warning("%s; using Gemini", e)
+    try:
+        return _gemini(prompt, system, m[tier], max_tokens, _json)
+    except (RuntimeError, requests.RequestException) as e:
+        if not pool_ready():
+            raise
+        log.warning("Gemini unavailable (%s); asking the free brain pool", str(e)[:120])
+        return _ask_pool(prompt, system, max_tokens, _json)
+
+
+def ask_image_json(prompt: str, image_path, tier: str = "fast", max_tokens: int = 800):
+    """Ask about an image (Gemini vision, free tier). Returns parsed JSON."""
+    import base64
+    from pathlib import Path
+
+    data = base64.b64encode(Path(image_path).read_bytes()).decode()
+    m = settings()["models"]
+    text = _gemini(prompt + "\n\nReply with valid JSON only.", "You check images carefully and honestly.",
+                   m[tier], max_tokens, True, image={"mime_type": "image/jpeg", "data": data})
+    return extract_json(text)
+
+
+def grounded(prompt: str, tier: str = "fast", max_tokens: int = 3000) -> str:
+    """Answer using Gemini's built-in Google Search (free tier). Used to give the fact-checker real sources."""
+    m = settings()["models"]
+    return _gemini(prompt, "You research facts carefully and cite sources.", m[tier], max_tokens, False,
+                   tools=[{"google_search": {}}])
+
+
+def ask_json(prompt: str, **kwargs):
+    for attempt in range(3):
+        text = ask(prompt + "\n\nReply with valid JSON only.", _json=True, **kwargs)
+        try:
+            return extract_json(text)
+        except ValueError as e:  # cut off or malformed: ask again
+            log.warning("Model reply was not valid JSON (%s); asking again", e)
+            if attempt == 2:
+                raise

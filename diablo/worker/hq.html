@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Tempest HQ</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root { --bg:#0e0f14; --card:#171922; --line:#262938; --ink:#eceaf2; --dim:#9a98a8; --gold:#e8c46a;
+          --good:#5fd39a; --warn:#f0b35a; --bad:#ff6b6b; --idle:#7d8bb3; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+         padding:16px 14px 40px; max-width:760px; margin-inline:auto; }
+  h1 { font-size:22px; margin:0; letter-spacing:.3px; }
+  h1 span { color:var(--gold); }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:1.2px; color:var(--dim); margin:22px 0 8px; }
+  .sub { color:var(--dim); font-size:13px; margin-top:2px; }
+  .grid { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; }
+  @media (min-width:560px){ .grid { grid-template-columns:repeat(3,1fr); } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:11px 12px; }
+  .num { font-size:22px; font-weight:650; font-variant-numeric:tabular-nums; }
+  .lbl { color:var(--dim); font-size:12px; }
+  .bar { height:6px; background:#242636; border-radius:4px; margin-top:7px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--gold); }
+  .agent { display:flex; gap:10px; align-items:flex-start; }
+  .dot { width:10px; height:10px; border-radius:50%; margin-top:6px; flex:none; }
+  .agent b { font-weight:600; } .agent .t { color:var(--dim); font-size:13px; }
+  .list .card { margin-bottom:8px; }
+  .pill { display:inline-block; font-size:11px; padding:1px 8px; border-radius:20px; border:1px solid var(--line); color:var(--dim); margin-left:6px; }
+  .row { display:flex; justify-content:space-between; gap:10px; padding:7px 0; border-bottom:1px solid var(--line); font-size:14px; }
+  .row:last-child { border-bottom:0; }
+  .row .r { color:var(--dim); white-space:nowrap; }
+  a.btn { display:block; text-align:center; background:var(--gold); color:#1b1606; font-weight:650; text-decoration:none;
+          padding:12px; border-radius:12px; margin-top:22px; }
+  #err { color:var(--bad); }
+</style>
+</head>
+<body>
+<h1>Tempest <span>HQ</span></h1>
+<div class="sub" id="when">Loading…</div>
+<div id="err"></div>
+<div id="app"></div>
+<a class="btn" id="world" href="/hq/world">Enter the 3D world</a>
+<script>
+const $ = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt != null) e.textContent = txt; return e; };
+const tg = window.Telegram && Telegram.WebApp; if (tg) { tg.ready(); tg.expand(); }
+const key = new URLSearchParams(location.search).get("k") || "";
+if (key) document.getElementById("world").href = "/hq/world?k=" + encodeURIComponent(key);
+const VITAL = { thriving:["var(--good)","thriving"], working:["var(--good)","working"], idle:["var(--idle)","idle"],
+  "waiting-setup":["var(--idle)","waiting on setup"], at_risk:["var(--warn)","at risk"], dying:["var(--bad)","about to die"],
+  problem:["var(--bad)","problem"] };
+const money = (v, cur) => (cur === "INR" ? "₹" : "$") + Math.round(v || 0).toLocaleString("en-IN");
+const ago = (ms) => { const m = Math.round(ms / 60000); return m < 60 ? m + " min ago" : Math.round(m / 60) + " h ago"; };
+
+async function load() {
+  const r = await fetch("/hq/data", { headers: { "x-tg-init": tg ? tg.initData : "", "x-hq-key": key } });
+  if (!r.ok) { document.getElementById("err").textContent = "This page only opens for the owner (Telegram button or private link)."; document.getElementById("when").textContent = ""; return; }
+  render(await r.json());
+}
+
+function stat(num, lbl, pct) {
+  const c = $("div", "card"); c.append($("div", "num", num), $("div", "lbl", lbl));
+  if (pct != null) { const b = $("div", "bar"), i = $("i"); i.style.width = Math.max(2, Math.min(100, pct)) + "%"; b.append(i); c.append(b); }
+  return c;
+}
+
+function render(d) {
+  const o = d.office || {}, c = o.company || {}, g = c.goal || {}, app = document.getElementById("app");
+  app.textContent = "";
+  const stale = d.now - d.last_run > 2 * 3600 * 1000;
+  document.getElementById("when").textContent = d.last_run ? `Updated ${ago(d.now - d.last_run)}` + (stale ? " · ⚠️ no run lately" : "") : "No data yet";
+
+  app.append($("h2", null, "Numbers"));
+  const grid = $("div", "grid");
+  grid.append(
+    stat((c.followers ?? 0).toLocaleString(), `Followers · goal ${(g.target || 1000).toLocaleString()} by ${g.deadline || "?"}`, g.target ? 100 * (c.followers || 0) / g.target : null),
+    stat(money(c.revenue_month_inr, "INR"), "Revenue this month"),
+    stat(money(c.pipeline_inr, "INR"), "Pipeline"),
+    stat(String(c.leads_new_month ?? 0), "New leads this month"),
+    stat(String(c.approvals_pending ?? 0), "Waiting for your OK"),
+    stat(((c.health || {}).state || "?").toUpperCase(), `Health · ${(c.health || {}).red || 0} red, ${(c.health || {}).amber || 0} amber`));
+  app.append(grid);
+  if (g.needed_per_day != null) app.append($("div", "sub", `Need ${g.needed_per_day}/day · doing ${g.actual_per_day}/day · ${g.days_left} days left · ${String(g.status || "").replace("_", " ")}`));
+
+  const comps = o.tempest || [];
+  if (comps.length) {
+    app.append($("h2", null, "Companies"));
+    const cg = $("div", "grid");
+    for (const co of comps) {
+      const pct = co.target ? 100 * (co.current || 0) / co.target : null;
+      cg.append(stat(co.name, `${co.ceo ? co.ceo + " · " : ""}${co.goal || ""}${co.current != null ? ` (${co.current}/${co.target})` : ""}`, pct));
+    }
+    app.append(cg);
+  }
+
+  const agents = (o.agents || []).filter((a, i, all) => all.findIndex((b) => b.key === a.key) === i);
+  const rank = { dying:0, problem:1, at_risk:2, "waiting-setup":4, idle:5, working:6, thriving:7 };
+  const bad = agents.filter((a) => ["dying", "problem", "at_risk"].includes(a.vital || a.status));
+  const good = agents.filter((a) => (a.score || 0) > 0).sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 3);
+  app.append($("h2", null, "Who needs you"));
+  if (!bad.length) app.append($("div", "sub", "Nobody is in danger. Every agent is alive."));
+  for (const a of bad) app.append($("div", "sub", `⚠️ ${a.name}: ${(VITAL[a.vital || a.status] || VITAL.problem)[1]}` + (a.last_error ? ` (${a.last_error})` : "")));
+  if (good.length) { app.append($("h2", null, "Doing great")); app.append($("div", "sub", good.map((a) => `${a.name} (${a.score_why || a.task || ""})`).join(" · "))); }
+
+  app.append($("h2", null, "The team"));
+  const list = $("div", "list");
+  for (const a of agents.sort((x, y) => (rank[x.vital || x.status] ?? 5) - (rank[y.vital || y.status] ?? 5))) {
+    const v = VITAL[a.vital || a.status] || VITAL.idle;
+    const card = $("div", "card agent"), dot = $("div", "dot"); dot.style.background = v[0];
+    const body = $("div"); const name = $("b", null, a.name); const pill = $("span", "pill", v[1]);
+    body.append(name, pill, $("div", "t", a.task || a.role || ""));
+    if (a.last_error) body.append($("div", "t", "Last error: " + a.last_error));
+    card.append(dot, body); list.append(card);
+  }
+  app.append(list);
+
+  const posts = o.posts || [];
+  if (posts.length) {
+    app.append($("h2", null, "Latest posts"));
+    const box = $("div", "card");
+    for (const p of posts.slice(0, 6)) { const r = $("div", "row"); r.append($("span", null, p.title), $("span", "r", `${p.views ?? 0} views`)); box.append(r); }
+    app.append(box);
+  }
+  const cal = (o.calendar || []).slice(0, 6);
+  if (cal.length) {
+    app.append($("h2", null, "Coming up"));
+    const box = $("div", "card");
+    for (const e of cal) { const r = $("div", "row"); r.append($("span", null, `${e.format} · ${e.topic}`), $("span", "r", `${e.date.slice(5)} ${e.time} · ${e.status}`)); box.append(r); }
+    app.append(box);
+  }
+  const feed = o.activity || [];
+  if (feed.length) {
+    app.append($("h2", null, "What's happening"));
+    const box = $("div", "card");
+    for (const f of feed.slice(0, 12)) { const r = $("div", "row"); r.append($("span", null, f.text), $("span", "r", f.at ? ago(d.now - Date.parse(f.at)) : "")); box.append(r); }
+    app.append(box);
+  }
+}
+load().catch((e) => { document.getElementById("err").textContent = "Couldn't load: " + e; });
+setInterval(() => load().catch(() => {}), 60000);
+</script>
+</body>
+</html>

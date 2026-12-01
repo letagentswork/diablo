@@ -1,0 +1,15 @@
+requests>=2.31
+PyYAML>=6.0
+python-dotenv>=1.0
+# Video production (also needs ffmpeg installed)
+kokoro-onnx>=0.4
+soundfile>=0.12
+numpy>=1.26
+Pillow>=10.0
+# Free web search for the fact-checker
+ddgs>=9.0
+# Optional: transcribes competitors' opening lines locally for free (needs ffmpeg installed)
+faster-whisper>=1.0
+# Optional paid upgrade only: anthropic>=0.40
+cryptography      # Google Sheets service-account sign-in
+yt-dlp>=2025.1.1   # reel lab: fetch reels the owner shares

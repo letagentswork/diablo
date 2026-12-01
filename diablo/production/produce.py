@@ -1,0 +1,104 @@
+"""Production agent: script -> frames (checked) -> voice -> captions -> reel.mp4 + cover.jpg."""
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+
+from ..config import ROOT, settings
+from ..db import connect, kv_get, kv_set, now, to_json
+from . import captions, images, render, voice
+
+log = logging.getLogger("diablo.produce")
+RENDERS = ROOT / "renders"
+
+
+def produce(reel_id: int, make_frame=None, voice_fn=None) -> dict:
+    """Render one reel. make_frame / voice_fn can be swapped out in tests."""
+    render.require_ffmpeg()
+    if settings()["content"].get("style") == "motion" and make_frame is None:
+        return produce_motion(reel_id, voice_fn)
+    make_frame = make_frame or images.make_frame
+    voice_fn = voice_fn or voice.voice_scenes
+
+    with connect() as db:
+        reel = db.execute("SELECT * FROM reels WHERE id=?", (reel_id,)).fetchone()
+        if not reel or not reel["script_json"]:
+            raise ValueError(f"Reel {reel_id} has no script")
+        script = json.loads(reel["script_json"])
+        scenes = script["scenes"]
+        work = RENDERS / f"reel-{reel_id:04d}"
+        work.mkdir(parents=True, exist_ok=True)
+
+        # Hook variants reuse the parent's frames for every scene after the first.
+        parent_dir = RENDERS / f"reel-{reel['parent_id']:04d}" if reel["parent_id"] else None
+        base_seed = int(settings()["brand"].get("mascot", {}).get("seed", 4242)) + reel_id * 97
+        frames, report = [], []
+        for i, scene in enumerate(scenes):
+            path = work / f"frame-{i:02d}.jpg"
+            reused = parent_dir / f"frame-{i:02d}.jpg" if parent_dir else None
+            if i > 0 and reused and reused.exists():
+                shutil.copy(reused, path)
+                report.append({"scene": i, "reused": True})
+            else:
+                info = make_frame(scene["visual"], base_seed + i, path)
+                report.append({"scene": i, **info})
+            frames.append(path)
+
+        v = voice_fn(scenes, work)
+        ass = captions.build_ass(v["words"], scenes, v["durations"], keyword=reel["keyword"] or "")
+        video = render.assemble(frames, v["durations"], v["path"], ass, work)
+        cover = render.cover(frames[0], scenes[0].get("on_screen_text") or script.get("hook", ""), work / "cover.jpg")
+
+        flagged = [r for r in report if r.get("flagged")]
+        status = "rendered" if not flagged else "needs_review"
+        db.execute(
+            "UPDATE reels SET video_path=?, production_json=?, status=CASE WHEN status='variant_planned' THEN 'variant_rendered' ELSE ? END, updated_at=? WHERE id=?",
+            (str(video), to_json({"frames": report, "duration": v["total"], "cover": str(cover)}), status, now(), reel_id),
+        )
+    log.info("Rendered reel %d: %s (%.1fs)", reel_id, video, v["total"])
+    return {"reel_id": reel_id, "video": str(video), "cover": str(cover), "seconds": v["total"],
+            "flagged_frames": flagged, "status": status}
+
+
+def pick_theme(db, reel) -> str:
+    """Reels alternate light / dark. A hook-test variant keeps its parent's theme so only the hook differs."""
+    if reel["parent_id"]:
+        row = db.execute("SELECT production_json FROM reels WHERE id=?", (reel["parent_id"],)).fetchone()
+        if row and row[0]:
+            return json.loads(row[0]).get("theme", "light")
+    if reel["production_json"]:  # re-rendering the same reel keeps its theme
+        old = json.loads(reel["production_json"]).get("theme")
+        if old:
+            return old
+    theme = "dark" if kv_get(db, "last_theme", "light") == "light" else "light"  # so far all reels were light
+    kv_set(db, "last_theme", theme)
+    return theme
+
+
+def produce_motion(reel_id: int, voice_fn=None) -> dict:
+    """Motion-graphics path: voice -> word timings -> Remotion render. No AI images needed."""
+    from . import motion
+
+    voice_fn = voice_fn or voice.voice_scenes
+    with connect() as db:
+        reel = db.execute("SELECT * FROM reels WHERE id=?", (reel_id,)).fetchone()
+        if not reel or not reel["script_json"]:
+            raise ValueError(f"Reel {reel_id} has no script")
+        script = json.loads(reel["script_json"])
+        theme = pick_theme(db, reel)
+    work = RENDERS / f"reel-{reel_id:04d}"
+    work.mkdir(parents=True, exist_ok=True)
+    v = voice_fn(script["scenes"], work)
+    video, cover, props = motion.render(script, v, reel["keyword"] or "", work, f"{reel_id:04d}", theme)
+    visuals = [b["visual"]["type"] for b in props["beats"]]
+    with connect() as db:
+        db.execute(
+            "UPDATE reels SET video_path=?, production_json=?, status=CASE WHEN status='variant_planned' THEN 'variant_rendered' WHEN status IN ('needs_review','awaiting_approval','approved','posted') THEN status ELSE 'rendered' END, updated_at=? WHERE id=?",
+            (str(video), to_json({"engine": "motion", "theme": theme, "visuals": visuals, "duration": v["total"], "cover": str(cover), "frames": []}), now(), reel_id),
+        )
+    log.info("Rendered reel %d (motion, %s): %s (%.1fs) visuals=%s", reel_id, theme, video, v["total"], visuals)
+    from .. import media
+
+    media.put(video)  # so a later run (fresh server) can post it
+    return {"reel_id": reel_id, "video": str(video), "cover": str(cover), "seconds": v["total"], "flagged_frames": [], "status": "rendered"}

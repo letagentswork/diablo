@@ -1,0 +1,250 @@
+"""Diablo's engineer: finds what's broken or could work better, fixes the code himself, and ships it.
+
+Where jobs come from (queue()):
+- audit() once a day: agent code bugs, agents failing or too slow, failed GitHub runs, free brains down;
+- the owner in chat ("fix X", "make Diablo do Y") -> /fix;
+- approved "build" proposals and agent code bugs from the watchdog.
+
+How a job is done (one at a time): dispatch() starts the fix.yml workflow. That run asks a coding agent
+(Claude Code when the CLAUDE_CODE_OAUTH_TOKEN secret exists, else Gemini CLI on the free key) to make the
+change, runs the whole test suite, pushes a fix/<id> branch and calls finish():
+- tests fail or nothing changed -> job failed (retried once); the owner only hears if it fails twice;
+- safe change (plain agent/code/test files, small) -> merged at once, owner told afterwards;
+- risky change (posting, money, approvals, Telegram/relay security, workflows, new packages, big diffs)
+  -> Approve/Reject buttons on Telegram; merged only on Approve.
+Workflow files can't be changed by the Actions token, so those (and secrets, accounts, payments) are the only
+things that still need the owner at Claude Code.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+from datetime import datetime, timedelta, timezone
+
+import requests
+
+from . import db, fmt, telegram
+from .money import ledger
+
+log = logging.getLogger("diablo.engineer")
+KV = "eng_jobs"
+ACTION = "engineer.merge"
+API = "https://api.github.com/repos/{repo}"
+
+RISKY_PATHS = (".github/", "diablo/money/", "diablo/publish/", "diablo/growth/platforms/", "diablo/telegram.py",
+               "diablo/relay.py", "diablo/worker/", "diablo/security.py", "diablo/engineer.py", "requirements",
+               "config/settings.yaml", "data/", ".gitattributes")
+MAX_SAFE_LINES = 250
+
+CODER_PROMPT = """You are the engineer of Diablo, an AI-agent company system (Python, runs on GitHub Actions, $0 budget).
+Read CLAUDE.md first: it explains the system and the house rules. Then do this job:
+
+JOB #{id}: {what}
+{detail}
+
+Rules:
+- Make the smallest change that really fixes it; keep the code style. Add or update a test in tests/.
+- Run `python -m pytest -q` and make sure everything passes (test_sfx_kit / test_stuck_agent_is_stopped may need
+  Linux packages; they pass on this runner).
+- Never edit .github/workflows, data/, secrets or anything that spends money or posts publicly without the owner's
+  approval flow (ledger.queue_approval). Never add paid services. Never print secrets.
+- Don't add new pip packages unless there is no other way (say so in your summary).
+- When done, write a 2-4 line plain-English summary of what you changed and why to fix_summary.txt
+  (in the repo root; it is not committed)."""
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def jobs() -> list[dict]:
+    with db.connect() as conn:
+        return json.loads(db.kv_get(conn, KV) or "[]")
+
+
+def _save(items: list[dict]) -> None:
+    with db.connect() as conn:
+        db.kv_set(conn, KV, json.dumps(items[-80:]))
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()[:120]
+
+
+def get(job_id: int) -> dict | None:
+    return next((j for j in jobs() if j["id"] == job_id), None)
+
+
+def _update(job_id: int, **kw) -> dict | None:
+    items = jobs()
+    for j in items:
+        if j["id"] == job_id:
+            j.update(kw)
+            _save(items)
+            return j
+    return None
+
+
+def queue(what: str, source: str = "diablo", detail: str = "", start: bool = True) -> dict:
+    """Add a job (deduplicated against open and recently finished ones). Starts it at once when nothing runs."""
+    items = jobs()
+    key = _norm(what)
+    recent = _now() - timedelta(days=3)
+    for j in items:
+        if _norm(j["what"]) == key and (j["status"] in ("queued", "working", "review")
+                                        or datetime.fromisoformat(j["at"]) > recent):
+            return j
+    job = {"id": max([j["id"] for j in items] or [0]) + 1, "what": what[:500], "detail": detail[:2000],
+           "source": source, "status": "queued", "tries": 0, "at": _now().isoformat(timespec="seconds")}
+    _save(items + [job])
+    if start:
+        dispatch()
+    return job
+
+
+def _gh(method: str, path: str, **kw):
+    tok, repo = os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
+    if not (tok and repo):
+        raise RuntimeError("not running on GitHub")
+    return requests.request(method, API.format(repo=repo) + path, timeout=30,
+                            headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"}, **kw)
+
+
+def dispatch() -> bool:
+    """Start fix.yml for the next queued job, if none is being worked on. True when one was started."""
+    items = jobs()
+    stale = _now() - timedelta(hours=1)
+    for j in items:  # a fix run that died never reported back: try that job again
+        if j["status"] == "working" and datetime.fromisoformat(j.get("started", j["at"])) <= stale:
+            j["status"] = "queued" if j["tries"] < 2 else "failed"
+    _save(items)
+    if any(j["status"] == "working" for j in items):
+        return False
+    nxt = next((j for j in items if j["status"] == "queued"), None)
+    if not nxt:
+        return False
+    try:
+        r = _gh("POST", "/actions/workflows/fix.yml/dispatches", json={"ref": "main", "inputs": {"job": str(nxt["id"])}})
+    except Exception as e:  # noqa: BLE001
+        log.info("Engineer can't start a fix here: %s", e)
+        return False
+    if r.status_code != 204:
+        log.warning("Engineer dispatch failed: %s %s", r.status_code, r.text[:200])
+        return False
+    _update(nxt["id"], status="working", started=_now().isoformat(timespec="seconds"), tries=nxt["tries"] + 1)
+    return True
+
+
+def prompt(job_id: int) -> str:
+    j = get(job_id)
+    if not j:
+        raise SystemExit(f"no engineer job {job_id}")
+    return CODER_PROMPT.format(id=j["id"], what=j["what"], detail=("Details: " + j["detail"]) if j.get("detail") else "")
+
+
+def risk(files: list[str], lines_changed: int) -> list[str]:
+    """Why a change needs the owner's tap ([] = safe to merge on its own)."""
+    why = sorted({p.rstrip("/") for f in files for p in RISKY_PATHS if f.startswith(p)})
+    if lines_changed > MAX_SAFE_LINES:
+        why.append(f"big change ({lines_changed} lines)")
+    return why
+
+
+def finish(job_id: int, branch: str, files: list[str], lines_changed: int, tests_ok: bool, summary: str) -> str:
+    """Called by fix.yml after the coding agent. Returns what happened."""
+    j = get(job_id)
+    if not j:
+        return "missing"
+    summary = (summary or "").strip()[:900]
+    if not files or not tests_ok:
+        reason = "no change was made" if not files else "the tests failed"
+        if j["tries"] < 2:
+            _update(job_id, status="queued", last_error=reason)
+            return "retry"
+        _update(job_id, status="failed", last_error=reason)
+        telegram.send(fmt.Html(f"🛠 <b>I couldn't fix this on my own</b> ({fmt.esc(reason)}, twice):\n{fmt.esc(j['what'][:300])}\n"
+                               "It's on my list for Claude Code; say \"check Diablo's backlog\" there next time."))
+        return "failed"
+    r = _gh("POST", "/pulls", json={"title": f"Diablo fix #{job_id}: {j['what'][:80]}", "head": branch, "base": "main",
+                                     "body": f"{summary}\n\nJob: {j['what']}\nFiles: {', '.join(files)}\nTests: passed"})
+    if r.status_code >= 300:
+        _update(job_id, status="failed", last_error=f"PR {r.status_code}")
+        return "failed"
+    pr = r.json()["number"]
+    why = risk(files, lines_changed)
+    _update(job_id, pr=pr, files=files, summary=summary, risk=why)
+    if not why:
+        return "merged" if merge(job_id, auto=True) else "review"
+    aid = ledger.queue_approval("diablo", ACTION, f"Code fix #{job_id}: {j['what'][:90]}", summary,
+                                {"job": job_id, "pr": pr})
+    _update(job_id, status="review", approval=aid)
+    telegram.send(fmt.Html(f"🛠 <b>Fix ready, needs your OK</b> ({fmt.esc(', '.join(why))})\n{fmt.esc(j['what'][:200])}\n\n"
+                           f"{fmt.esc(summary)}\n<i>Tests pass. Files: {fmt.esc(', '.join(files)[:300])}</i>"),
+                  buttons=[[("✅ Ship it", f"ap:{aid}"), ("❌ Drop it", f"rj:{aid}")]])
+    return "review"
+
+
+def merge(job_id: int, auto: bool = False) -> bool:
+    j = get(job_id)
+    if not j or not j.get("pr"):
+        return False
+    r = _gh("PUT", f"/pulls/{j['pr']}/merge", json={"merge_method": "squash"})
+    if r.status_code != 200:
+        _update(job_id, status="review", last_error=f"merge {r.status_code}: {r.text[:120]}")
+        telegram.send(f"🛠 Fix #{job_id} is ready but GitHub wouldn't merge it ({r.status_code}). I'll retry.")
+        return False
+    _update(job_id, status="merged", merged=_now().isoformat(timespec="seconds"))
+    if any(f.startswith("diablo/worker/") for f in j.get("files", [])):
+        _gh("POST", "/actions/workflows/manual.yml/dispatches", json={"ref": "main", "inputs": {"job": "relay-setup"}})
+    telegram.send(fmt.Html(f"🛠 <b>{'Fixed on my own' if auto else 'Shipped'}</b>: {fmt.esc(j['what'][:200])}\n"
+                           f"{fmt.esc(j.get('summary', ''))}"))
+    dispatch()
+    return True
+
+
+@ledger.register_action(ACTION)
+def _approved(payload: dict) -> None:
+    merge(int(payload["job"]))
+
+
+def audit(lines: list[str] | None = None) -> list[str]:
+    """Daily self-check: turn what went wrong into engineer jobs. Rule-based (no AI quota)."""
+    found: list[tuple[str, str]] = []
+    with db.connect() as conn:
+        vitals = json.loads(db.kv_get(conn, "agent_vitals") or "{}")
+        brains = json.loads(db.kv_get(conn, "brain_status") or "{}")
+    for name, v in vitals.items():
+        if v.get("fails", 0) >= 3 and v.get("last_error"):
+            found.append((f"Agent {name} keeps failing: {v['last_error'][:200]}", "watchdog"))
+    for line in lines or []:
+        m = re.match(r"(\w+): .*took longer than (\d+)s", line) or re.match(r"Team: (\w+) tick took (\d+)s", line)
+        if m and int(m.group(2)) >= 100:
+            found.append((f"Agent {m.group(1)} is too slow (tick ~{m.group(2)}s, cut at 120s); make its work resumable "
+                          "or faster so it finishes", "audit"))
+    dead = [k for k, v in brains.items() if k != "at" and str(v).startswith("FAILED") and "overloaded" not in str(v)]
+    if dead:
+        found.append(("These free AI brains fail in pa-test: " + ", ".join(dead) +
+                      ". Fix the call or drop/replace them in settings models.pool", "audit"))
+    try:
+        since = (_now() - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        r = _gh("GET", "/actions/runs", params={"status": "failure", "created": f">{since}", "per_page": 20})
+        for run in (r.json().get("workflow_runs", []) if r.ok else []):
+            if run.get("name") not in ("Diablo fix",):
+                found.append((f"GitHub workflow '{run.get('name')}' failed (run {run.get('id')}); find the cause in its "
+                              "log and fix it", "audit"))
+    except Exception as e:  # noqa: BLE001
+        log.info("Audit couldn't read workflow runs: %s", e)
+    out = []
+    for what, src in found[:5]:
+        j = queue(what, src, start=False)
+        if j["status"] == "queued" and j["at"] >= (_now() - timedelta(minutes=5)).isoformat(timespec="seconds"):
+            out.append(f"Diablo: found a problem to fix: {what[:90]}")
+    dispatch()
+    return out
+
+
+def backlog() -> list[dict]:
+    """Jobs that need the owner at Claude Code (failed twice)."""
+    return [j for j in jobs() if j["status"] == "failed"]
