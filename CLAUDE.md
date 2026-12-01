@@ -115,6 +115,20 @@ Shared tools every agent can use: `diablo/reach.py` (Agent Reach, no-login chann
 - The chat brain sends work that needs code to `/fix`, and only sends the owner to Claude Code for his own
   manual steps (accounts, keys, payments) or after the engineer failed twice.
 
+## Fixed late on 1 Dec 2026 (messages handled twice, repeats)
+- A queued workflow run checks out the commit from when it was *queued*: every workflow now
+  `git pull --ff-only` before opening the memory, and `dbmerge` keeps the highest `telegram_offset`.
+  (Before this, the owner's "Build all three" was handled by two tap runs → duplicate jobs and replies.)
+- `tests/conftest.py` strips live keys: the engineer's CI test run had dispatched a real fix run.
+- Sent messages are kept in kv `tg_out:<ts>` (last 150, encrypted); `telegram.send` skips an automatic
+  word-for-word repeat (numbers aside) within 6 h (tap replies and messages with buttons always go).
+  `telegram.vary(key, options)` rotates stock lines; `fmt.gist()` folds long detail on the phone.
+- The Worker returns its chat log in `/brief` → kv `owner_chat` (read it to see what the owner said).
+- Reel lab keeps every open reel (kv `reel_lab:<ts>`); `/reelbuild` picks the one he means, never re-queues.
+  Engineer `same_work()` dedupes rephrased jobs; `tidy()` cancels duplicates and retired-brain jobs.
+- `/voices` (manual job `voices`): Kokoro samples with a Use-this-voice button → kv `reel_voice`.
+- Owner's Claude token for the engineer: `scripts/claude-token.ps1` (setup-token → gh secret, hidden).
+
 ## Google logins (two, because Google won't mix YouTube with Drive/Gmail)
 - `YT_REFRESH_TOKEN`: YouTube (working).
 - `GOOGLE_REFRESH_TOKEN`: Drive + Gmail send/read (saved 1 Dec 2026). To redo it, from this folder:
