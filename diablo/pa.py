@@ -77,12 +77,19 @@ def notes_text() -> str:
     return ("THE OWNER'S STANDING INSTRUCTIONS (always follow these):\n" + "\n".join(f"- {x}" for x in n)) if n else ""
 
 
-SYSTEMS = ("reel factory (research -> hooks -> script -> fact-check -> render -> owner approval -> post), "
-           "cross-posting to YouTube Shorts/Threads/Bluesky/Facebook, comment & DM keyword replies, trial reels "
-           "(A/B hooks), guides site + SEO blog, newsletter (Kit), Telegram PA chat, reel lab, daily growth "
-           "proposals, Tempest HQ dashboard, affiliate desk, digital products (Gumroad), lead capture & audits for "
-           "Offdefault, long-form YouTube, security scans, self-fix engineer, standing work for idle agents, "
-           "free AI pool (Gemini, Gemma, Workers AI)")
+SYSTEMS = "\n".join([
+    "- Reel factory: research -> hooks -> script -> fact-check -> render -> owner approval -> post (faceless reels).",
+    "- Voice: Kokoro open-source TTS (free, local on CPU) for every voiceover; Whisper speech-to-text (free, local).",
+    "- Comment keyword -> DM link replies on Instagram (BUILT; sending DMs waits on Meta App Review).",
+    "- Hook A/B trial reels; competitor and trend research; news radar (Miura); skills/tools scout (Enzo).",
+    "- Cross-posting to YouTube Shorts, Threads, Bluesky, Facebook (Chiron); long-form YouTube (Veyron).",
+    "- Guides site + SEO blog (Huayra/Miura), newsletter (Kit), Telegram/Discord community posts.",
+    "- Money: affiliate desk (Carrera), Gumroad products (Ultima), Offdefault leads + audits (Testarossa).",
+    "- Diablo: Telegram PA chat, reel lab, daily growth proposals, Tempest HQ dashboard, self-fix engineer "
+    "(writes and ships code), standing work for idle agents.",
+    "- Runs on GitHub Actions (CPU only, no GPU, unlimited free minutes) + a Cloudflare Worker; no servers.",
+    "- Free AI: Gemini free tier (incl. video understanding), Gemma 4, Cloudflare Workers AI.",
+])
 
 
 def capabilities() -> str:
@@ -93,7 +100,7 @@ def capabilities() -> str:
     for name in team.enabled():
         mod = team.load(name)
         agents.append(f"- {name.title()}: {getattr(mod, 'ROLE', '') if mod else ''}")
-    return "AGENTS:\n" + "\n".join(agents) + "\nSYSTEMS: " + SYSTEMS
+    return "AGENTS:\n" + "\n".join(agents) + "\nSYSTEMS:\n" + SYSTEMS
 
 
 def tempest() -> list[dict]:

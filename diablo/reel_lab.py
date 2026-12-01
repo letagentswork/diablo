@@ -64,6 +64,7 @@ Return JSON only:
   "content_lesson": "one line: what our own reels can learn from how THIS reel is made (hook, format), or ''",
   "recommendation": "which build first and why, one sentence",
   "questions": ["2 or 3 short questions you need answered before building"]}}
+Check WHAT TEMPEST ALREADY HAS carefully before answering have_it (say what we have and what's missing).
 Give 2 to 4 builds, best first. Only $0 options (free tiers, open source). Never copy their footage, words or brand."""
 
 WATCH_SOURCE = "Watch the video carefully (picture, on-screen text, voice). {caption}"
