@@ -159,7 +159,14 @@ repos via engineer PRs (needs COMPANY_GH_TOKEN from the StayEdge-06 account) · 
   `board-report`. Company repos: engineer jobs with `repo` run fix.yml in that repo (clone/push with
   COMPANY_GH_TOKEN as an http header, never stored), the repo's own tests, always a PR + Ship/Drop tap; CEO
   "code" moves only appear once the secret exists. Owner creates the token with `scripts/company-token.ps1`.
-- Manual job `ceo-run` (topic = company) runs that company's officers, specialists and CEO now. CEO names: Veldora (SOL), Guy Crimson (Social House),
+- Manual job `ceo-run` (topic = company) runs that company's officers, specialists and CEO now.
+- **Saving the owner's Claude subscription (2 Dec)**: fix.yml's first try is always free: Claude Code pointed at
+  FreeLLMAPI (started in the runner when secret `FREELLMAPI_KEYS` exists; `/v1/messages` speaks Anthropic's
+  format) else Gemini CLI. Only a retry uses `CLAUDE_CODE_OAUTH_TOKEN`, at most `engineer.claude_runs_per_day`
+  (3) a day (`engineer.coder_for`, kv `claude_runs:<day>`). The owner also runs FreeLLMAPI locally (Docker,
+  `D:\Claude code\Projectsreellmapi`, dashboard http://localhost:3001; folder holds its .env key, never
+  commit it). Docker Desktop on this PC can crash on stale socket files: move `%LOCALAPPDATA%\Dockerun` and
+  `%LOCALAPPDATA%\docker-secrets-engine` aside, `wsl --shutdown`, start Docker once. CEO names: Veldora (SOL), Guy Crimson (Social House),
   Luminous (Offdefault), Milim (SnoutSync), Shuna (StayEdge), Benimaru (Let Agents Work); new companies take
   the next free name from `companies.RESERVE`.
 

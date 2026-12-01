@@ -209,6 +209,25 @@ def dispatch() -> bool:
     return True
 
 
+def claude_cap() -> int:
+    from .config import settings
+
+    return int((settings().get("engineer", {}) or {}).get("claude_runs_per_day", 3))
+
+
+def coder_for(job_id: int) -> str:
+    """'free' (FreeLLMAPI's free models, else Gemini CLI) or 'claude' (the owner's subscription).
+    First try is always free; a retry may use Claude while today's Claude runs are under the cap."""
+    j = get(job_id) or {}
+    day = _now().date().isoformat()
+    with db.connect() as conn:
+        used = int(db.kv_get(conn, f"claude_runs:{day}") or 0)
+        if j.get("tries", 0) >= 2 and used < claude_cap():
+            db.kv_set(conn, f"claude_runs:{day}", str(used + 1))
+            return "claude"
+    return "free"
+
+
 def prompt(job_id: int) -> str:
     j = get(job_id)
     if not j:

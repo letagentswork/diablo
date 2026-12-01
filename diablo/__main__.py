@@ -254,6 +254,7 @@ def main(argv: list[str] | None = None) -> int:
         out_repo = os.environ.get("FIX_REPO_FILE")  # a company repo: written to a file, never to the public log
         if out_repo:
             Path(out_repo).write_text((engineer.get(int(args.topic)) or {}).get("repo", ""), encoding="utf-8")
+            Path(out_repo).with_name("coder.txt").write_text(engineer.coder_for(int(args.topic)), encoding="utf-8")
         return
     elif args.cmd == "fix-finish":
         import os

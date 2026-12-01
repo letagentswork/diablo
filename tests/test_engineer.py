@@ -106,3 +106,18 @@ def test_same_job_in_other_words_is_not_queued_twice():
     b = "Add a GitHub trending scraper workflow to Enzo to automatically fetch trending open-source AI repos via cron."
     assert engineer.same_work(a, b)
     assert not engineer.same_work(a, "Fix Veyron's long-video outline timeout in the team tick")
+
+
+def test_free_coder_first_then_claude_on_retry_capped_per_day(eng, monkeypatch):
+    from diablo import engineer
+
+    monkeypatch.setattr(engineer, "dispatch", lambda: False)
+    monkeypatch.setattr(engineer, "claude_cap", lambda: 1)
+    a = engineer.queue("Speed up the leads sheet sync", "owner")
+    b = engineer.queue("Add alt text to every guide image", "owner")
+    engineer._update(a["id"], tries=1)
+    assert engineer.coder_for(a["id"]) == "free"          # first try: free models
+    engineer._update(a["id"], tries=2)
+    assert engineer.coder_for(a["id"]) == "claude"        # retry: the owner's Claude
+    engineer._update(b["id"], tries=2)
+    assert engineer.coder_for(b["id"]) == "free"          # today's Claude runs are used up
