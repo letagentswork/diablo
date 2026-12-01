@@ -98,14 +98,26 @@ def propose(focus: str = "", force: bool = False) -> int:
             continue
         if kind == "agent" and (m.get("payload") or {}).get("agent") not in AGENTS:
             continue
-        title = str(m["title"])[:120]
-        detail = str(m.get("why") or "")
-        aid = ledger.queue_approval("diablo", ACTION, title, detail, {"kind": kind, "title": title, **(m.get("payload") or {})})
-        icon = {"reel": "🎬", "agent": "🤖", "owner": "👤", "build": "🛠"}[kind]
-        telegram.send(fmt.Html(f"{icon} <b>{fmt.esc(title)}</b>\n{fmt.gist(detail)}"),
-                      buttons=[[("✅ Approve", f"ap:{aid}"), ("❌ Skip", f"rj:{aid}")]])
+        offer(m)
         sent += 1
     return sent
+
+
+ICONS = {"reel": "🎬", "agent": "🤖", "owner": "👤", "build": "🛠", "code": "💻", "draft": "✍️"}
+
+
+def offer(m: dict, company: str | None = None) -> int:
+    """Send one move with Approve/Skip buttons (ledger approval). Returns the approval id."""
+    kind = m["kind"]
+    title = str(m["title"])[:120]
+    detail = str(m.get("why") or "")
+    payload = {"kind": kind, "title": title, **(m.get("payload") or {}), **({"company": company} if company else {})}
+    if kind == "code":
+        detail += f"\nRepo: {payload.get('repo')} · I open a pull request; nothing goes live until you tap Ship."
+    aid = ledger.queue_approval("diablo", ACTION, title, detail, payload)
+    telegram.send(fmt.Html(f"{ICONS[kind]} <b>{fmt.esc(title)}</b>\n{fmt.gist(detail)}"),
+                  buttons=[[("✅ Approve", f"ap:{aid}"), ("❌ Skip", f"rj:{aid}")]])
+    return aid
 
 
 ENG_ACK = ["with my engineer now. Safe changes ship alone; risky ones come back to you.",
@@ -144,6 +156,20 @@ def execute(payload: dict) -> None:
 
         job = engineer.queue(str(payload.get("what") or payload.get("title")), "proposal")
         telegram.send("🛠 Job #" + str(job["id"]) + ": " + telegram.vary("eng_ack", ENG_ACK))
+    elif kind == "draft":  # a company CEO writes it now and hands it to him (nothing is sent anywhere)
+        from . import companies
+
+        text = companies.draft(str(payload.get("company") or ""), str(payload.get("title") or ""),
+                               str(payload.get("request") or payload.get("title") or ""))
+        telegram.send(fmt.Html(f"\u270d\ufe0f <b>{fmt.esc(payload.get('title', 'Draft'))}</b>\n\n{fmt.esc(text)}\n\n"
+                               "<i>Ready to use. Tell the company's CEO what to change: /ceo &lt;company&gt;: ...</i>"))
+    elif kind == "code":  # a company's own repo: always a pull request that waits for his Ship tap
+        from . import engineer
+
+        job = engineer.queue(str(payload.get("what") or payload.get("title")), "company",
+                             detail=str(payload.get("title") or ""), repo=str(payload.get("repo") or ""))
+        telegram.send("💻 Job #" + str(job["id"]) + f" in {payload.get('repo')}: I'll open a pull request "
+                      "and send it to you to Ship or Drop.")
     else:
         raise ValueError(f"unknown move kind {kind}")
 

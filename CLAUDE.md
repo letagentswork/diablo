@@ -129,6 +129,25 @@ Shared tools every agent can use: `diablo/reach.py` (Agent Reach, no-login chann
 - `/voices` (manual job `voices`): Kokoro samples with a Use-this-voice button → kv `reel_voice`.
 - Owner's Claude token for the engineer: `scripts/claude-token.ps1` (setup-token → gh secret, hidden).
 
+## Tempest companies: AI CEO per company (Phase 1, built 2 Dec 2026)
+The owner approved the "Tempest AI Company Operating System" doc (https://claude.ai/artifact/9hXJVjYzeUqJQHGgWfmrzY):
+CEO agent per company -> officers (COO, CMO, CCO, CRO, CFO, CTO, ...) -> specialists; Diablo = group chairman +
+shared services. Phases: 1 core (done) · 2 officers (StayEdge + Social House first) · 3 specialists + company
+repos via engineer PRs (needs COMPANY_GH_TOKEN from the StayEdge-06 account) · 4 scale.
+- `diablo/companies.py`: registry = settings `tempest.companies` (public: id, name, CEO, short goal) merged with
+  the private record kv `company:<id>` (kb = knowledge, website, repos, projects, CEO log). Company facts from
+  the owner's ChatGPT export were loaded into kb (business facts only). Never put private details in settings.
+- `tick()` from the 30-min check: one CEO per run, each once a day after 09:00 IST, order stay, socialhouse,
+  snout, offdefault, sol. One Telegram message per company (status, today's priorities, up to 2 moves with
+  ✅/❌ n buttons = ledger approvals under strategist.ACTION). Move kinds: draft (CEO writes it on approve),
+  agent (shared team), owner (steps), code (only when COMPANY_GH_TOKEN exists: PR on the company repo, always
+  the owner's Ship tap).
+- Telegram: `/company [name|add …]`, `/ceo <company>: <question>` (CEO answers, may add a project or remember a
+  fact), `/project <company>: <work>` / `/project <company> done <n>`. Chat brain knows these actions.
+- Manual job `ceo-run` (topic = company) runs one CEO now. CEO names: Veldora (SOL), Guy Crimson (Social House),
+  Luminous (Offdefault), Milim (SnoutSync), Shuna (StayEdge), Benimaru (Let Agents Work); new companies take
+  the next free name from `companies.RESERVE`.
+
 ## Google logins (two, because Google won't mix YouTube with Drive/Gmail)
 - `YT_REFRESH_TOKEN`: YouTube (working).
 - `GOOGLE_REFRESH_TOKEN`: Drive + Gmail send/read (saved 1 Dec 2026). To redo it, from this folder:

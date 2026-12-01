@@ -6,7 +6,7 @@ on:
       job:
         description: What to run
         type: choice
-        options: [setup-telegram, orbit-sheet-telegram, run-daily, hourly, status, refs, telegram-check, approve, youtube, research, meta-check, calendar, telegram-test, sheet-sync, listen, comments-check, legal-pages, drive-pdfs, team, health, site-files, longform, approve-later, relay-setup, relay-off, crosspost-retry, gmail-check, make-next, backlog, pa-test, reel-lab, engineer-audit, fix, voices]
+        options: [setup-telegram, orbit-sheet-telegram, run-daily, hourly, status, refs, telegram-check, approve, youtube, research, meta-check, calendar, telegram-test, sheet-sync, listen, comments-check, legal-pages, drive-pdfs, team, health, site-files, longform, approve-later, relay-setup, relay-off, crosspost-retry, gmail-check, make-next, backlog, pa-test, reel-lab, engineer-audit, fix, voices, ceo-run]
         default: setup-telegram
       topic:
         description: Topic (run-daily), reel link (reel-lab), reel ids (approve)
@@ -123,7 +123,7 @@ jobs:
           JOB: ${{ inputs.job }}
           TOPIC: ${{ inputs.topic }}
         run: |
-          if [ "$JOB" = "approve" ] || [ "$JOB" = "approve-later" ] || [ "$JOB" = "youtube" ] || [ "$JOB" = "comments-check" ] || [ "$JOB" = "reel-lab" ] || [ "$JOB" = "fix" ]; then
+          if [ "$JOB" = "approve" ] || [ "$JOB" = "approve-later" ] || [ "$JOB" = "youtube" ] || [ "$JOB" = "comments-check" ] || [ "$JOB" = "reel-lab" ] || [ "$JOB" = "fix" ] || [ "$JOB" = "ceo-run" ]; then
             python -m diablo "$JOB" --topic "$TOPIC"
           elif [ "$JOB" = "research" ]; then
             python -m diablo research $TOPIC

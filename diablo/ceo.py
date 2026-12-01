@@ -614,6 +614,11 @@ def handle_action(a: dict, done: list) -> None:
             telegram.send("🛠 Job #" + str(job["id"])
                           + ("" if job["status"] in ("working", "queued") else f" ({job['status']})")
                           + ": " + telegram.vary("eng_ack", ENG_ACK))
+    elif t in ("company", "project", "ceo"):  # Tempest companies and their CEO agents
+        from . import companies
+
+        arg = str(a.get("arg") or "")
+        telegram.send({"company": companies.command, "project": companies.add_project, "ceo": companies.ask}[t](arg))
     elif t == "voices":  # hear the reel voices, tap one to use it
         from . import voices
 
@@ -761,6 +766,12 @@ def hourly() -> dict:
             done.append("reel_lab_retry")
     except Exception as e:  # noqa: BLE001
         log.warning("Reel lab retry failed: %s", e)
+    try:  # Tempest companies: each CEO agent reports once a day (one company per run, StayEdge first)
+        from . import companies
+
+        done += companies.tick()
+    except Exception as e:  # noqa: BLE001
+        log.warning("Company CEOs failed: %s", e)
     try:  # Diablo's daily growth moves for Tempest, each waiting for the owner's tap
         from . import strategist
 

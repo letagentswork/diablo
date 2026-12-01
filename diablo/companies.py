@@ -1,0 +1,434 @@
+"""Tempest companies: each company the owner hands to Diablo gets a CEO agent that runs it every day.
+
+A company = settings `tempest.companies` (public defaults: name, goal) + its private record in the encrypted
+memory (kv `company:<id>`): website, GitHub repos, projects, notes. Nothing private goes in settings or logs.
+
+- /company                      list the companies, their CEO, goal and what the CEO did last
+- /company add <words>          "add Acme, a dog-walking app, site acme.in, repo me/acme, goal 100 users"
+- /company <name>               one company in detail (projects, last moves)
+- /project <company>: <words>   add a project to a company ("StayEdge: launch the booking page")
+- /project <company> done <n>   mark project n done
+
+tick() (from the 30-minute check, one company per run, once a day each): the company's CEO reads what the
+company has (website check, repo README, recent commits, open issues, projects, the owner's notes), writes a
+one-line status and proposes up to 2 moves. Moves go through the owner's Approve/Skip taps (strategist):
+- code:  a change in the company's own GitHub repo; the engineer opens a pull request there and it is only
+         merged when the owner taps Ship (owner's rule, 2 Dec 2026). Needs secret COMPANY_GH_TOKEN.
+- agent / owner / build: as in strategist.py.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import requests
+
+from . import db, fmt, llm, telegram
+from .config import settings
+
+log = logging.getLogger("diablo.companies")
+
+# CEO names for new companies (the owner's list), in order
+RESERVE = ["Guy Crimson", "Luminous", "Leon", "Shion", "Souei", "Zegion", "Geld", "Kaijin", "Gabiru", "Hakurou",
+           "Ramiris", "Treyni", "Ranga", "Rigurd"]
+NOT_RUN = ("content",)  # Let Agents Work is run by Diablo's own reel team
+
+PARSE = """The owner is handing a company or project to his AI team. From his words, return JSON only:
+{{"name": "company name", "what": "what it is/does in one line", "website": "https://... or ''",
+  "repos": ["owner/name" GitHub repos he named, else []], "goal": "the goal in his words, e.g. '100 paying users'",
+  "unit": "users|customers|clients|followers|₹ revenue|...", "target": number or null, "current": number or null,
+  "notes": "anything else he said that matters (audience, deadline, what not to do), else ''"}}
+His words: {text}"""
+
+CEO = """You are {ceo}, the AI CEO of {name}, one company in Tempest (the owner's group of AI-run companies,
+led by Diablo). Budget: $0 (free tiers only). Today is {today}.
+
+WHAT YOU KNOW ABOUT {name}:
+{kb}
+
+GOAL: {goal} (now {current} of {target} {unit})
+WEBSITE: {site}
+CODE: {code}
+OPEN PROJECTS: {projects}
+YOUR LAST NOTES: {log}
+THE OWNER'S STANDING INSTRUCTIONS: {notes}
+ALREADY WAITING FOR HIS TAP (don't repeat): {pending}
+HE SKIPPED BEFORE (don't propose again): {skipped}
+DIABLO'S SHARED TEAM: {agents}
+
+Think like an owner-operator: what moves {name} toward its goal THIS WEEK? Return JSON only:
+{{"status": "one plain line: where the company stands and the biggest blocker",
+  "priorities": ["today's 1-3 priorities, short"],
+  "moves": [{{"title": "short, punchy, max 80 chars", "why": "expected win, in numbers if you can, max 160 chars",
+             "kind": "{kinds}",
+             "payload": {{"request": "for draft: exactly what you will write (an outreach message, post, proposal,
+                                     plan, email, checklist); for agent: what that agent should do",
+                          "agent": "for agent: one of the shared team",
+                          "steps": ["for owner: things only he can do, under 30 minutes"]{code_fields}}}}}]}}
+At most 2 moves, each different. "draft" = you write it the moment he taps Approve and send it to him; nothing
+goes out to anyone without his tap. Never spend money, spam, or contact people without his tap. Never invent
+clients, numbers or results: if you don't know, say so. If nothing is worth his time today, return no moves."""
+
+ASK = """You are {ceo}, the AI CEO of {name} (Tempest, the owner's group of AI-run companies; budget $0).
+WHAT YOU KNOW:
+{kb}
+GOAL: {goal}. OPEN PROJECTS: {projects}. YOUR LAST NOTES: {log}
+THE OWNER'S STANDING INSTRUCTIONS: {notes}
+
+The owner says: {text}
+
+Answer him as his CEO: plain words, at most 5 short lines, specific, no invented facts (say what you don't know).
+Return JSON only: {{"reply": "...", "project": "a new project to add if he gave you work, else ''",
+"remember": "a lasting fact or rule about {name} he just told you, else ''"}}"""
+
+DRAFT = """You are {ceo}, the AI CEO of {name}. WHAT YOU KNOW:
+{kb}
+THE OWNER'S STANDING INSTRUCTIONS: {notes}
+
+The owner approved this: {title}
+Write it now, ready to use: {request}
+Plain text, no markdown headings, in the company's voice. Use [placeholders] for anything you don't know
+(names, prices, links). Never invent clients, numbers or results. Max 2500 characters."""
+
+
+def _local_now() -> datetime:
+    return datetime.now(ZoneInfo(settings().get("timezone", "Asia/Kolkata")))
+
+
+def _slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", name.lower())[:20] or "co"
+
+
+def _defaults() -> list[dict]:
+    return [dict(c) for c in (settings().get("tempest", {}) or {}).get("companies", [])]
+
+
+def all() -> list[dict]:  # noqa: A001 - companies.all() reads well
+    """Every company: public defaults merged with the private record; private-only companies too."""
+    with db.connect() as conn:
+        rows = {k.split(":", 1)[1]: json.loads(v) for k, v in
+                conn.execute("SELECT key, value FROM kv WHERE key LIKE 'company:%'").fetchall()}
+    out = []
+    for c in _defaults():
+        out.append({**c, **rows.pop(c["id"], {})})
+    out += list(rows.values())
+    return out
+
+
+def find(name: str) -> dict | None:
+    key = _slug(name)
+    for c in all():
+        if key and key in (c["id"], _slug(c["name"])) or (len(key) >= 4 and _slug(c["name"]).startswith(key)):
+            return c
+    return None
+
+
+def save(c: dict) -> dict:
+    with db.connect() as conn:
+        db.kv_set(conn, f"company:{c['id']}", json.dumps(c, ensure_ascii=False))
+    return c
+
+
+def _next_ceo() -> str:
+    used = {c.get("ceo") for c in all()}
+    return next((n for n in RESERVE if n not in used), f"CEO-{len(used) + 1}")
+
+
+def add(text: str) -> str:
+    """The owner hands over a company in his own words."""
+    if not text.strip():
+        return "Tell me about it: /company add <name>, what it does, its website, GitHub repo, and the goal."
+    info = llm.ask_json(PARSE.format(text=text[:1500]), max_tokens=800)
+    name = str(info.get("name") or "").strip()
+    if not name:
+        return "I couldn't tell the company's name from that. Try: /company add Acme, a dog-walking app, goal 100 users"
+    old = find(name)
+    c = dict(old or {"id": _slug(name), "name": name, "ceo": _next_ceo(), "projects": [], "log": [],
+                     "added": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+    for k in ("what", "website", "goal", "unit", "notes"):
+        if info.get(k):
+            c[k] = str(info[k])[:400]
+    for k in ("target", "current"):
+        if isinstance(info.get(k), (int, float)):
+            c[k] = info[k]
+    repos = [r for r in (info.get("repos") or []) if isinstance(r, str) and re.fullmatch(r"[\w.-]+/[\w.-]+", r)]
+    c["repos"] = sorted(set(c.get("repos") or []) | set(repos))
+    save(c)
+    with db.connect() as conn:  # fresh look at the website and repos on its first day
+        db.kv_set(conn, f"company_ctx:{c['id']}", "")
+        db.kv_set(conn, f"company_day:{c['id']}", "")
+    verb = "Updated" if old else "Welcome to Tempest"
+    lines = [f"🏢 {verb}: {c['name']}", f"CEO: {c['ceo']}", f"Goal: {c.get('goal', '?')}"]
+    if c.get("website"):
+        lines.append(f"Site: {c['website']}")
+    if c["repos"]:
+        lines.append("Code: " + ", ".join(c["repos"]) + ("" if code_access() else " (needs COMPANY_GH_TOKEN for PRs)"))
+    lines.append(f"{c['ceo']} reports and proposes moves once a day. Add work with /project {c['name']}: <what>")
+    return "\n".join(lines)
+
+
+def add_project(text: str) -> str:
+    """'StayEdge: launch the booking page' or 'StayEdge done 2'."""
+    name, sep, rest = text.partition(":")
+    m = re.match(r"(.+?)\s+done\s+(\d+)$", text.strip(), re.I)
+    if m:
+        c = find(m.group(1))
+        n = int(m.group(2))
+        if not c or not 0 < n <= len(c.get("projects") or []):
+            return "I couldn't find that project. Send /company <name> to see the numbers."
+        c["projects"][n - 1]["status"] = "done"
+        save(c)
+        return f"✅ {c['name']}: \"{c['projects'][n - 1]['what'][:80]}\" marked done."
+    if not sep:
+        name, _, rest = text.strip().partition(" ")
+    c = find(name.strip())
+    if not c or not rest.strip():
+        names = ", ".join(x["name"] for x in all() if x["id"] not in NOT_RUN)
+        return f"Tell me like this: /project StayEdge: launch the booking page\nCompanies: {names}"
+    c.setdefault("projects", []).append({"what": rest.strip()[:300], "status": "open",
+                                         "at": datetime.now(timezone.utc).date().isoformat()})
+    save(c)
+    with db.connect() as conn:  # the CEO looks at it today
+        db.kv_set(conn, f"company_day:{c['id']}", "")
+    return f"📌 {c['name']} project #{len(c['projects'])}: {rest.strip()[:120]}\n{c.get('ceo', 'Its CEO')} plans it at the next check."
+
+
+def summary_line(c: dict) -> str:
+    last = (c.get("log") or [{}])[-1].get("text", "no report yet")
+    open_p = sum(p.get("status") == "open" for p in c.get("projects") or [])
+    return (f"<b>{fmt.esc(c['name'])}</b> · CEO {fmt.esc(c.get('ceo', '?'))}\n"
+            f"   🎯 {fmt.esc(c.get('goal', '?'))} · now {fmt.esc(c.get('current', '?'))}"
+            + (f" · {open_p} open project{'s' if open_p != 1 else ''}" if open_p else "")
+            + f"\n   {fmt.esc(last[:140])}")
+
+
+def command(arg: str) -> str:
+    arg = arg.strip()
+    if arg.lower().startswith("add "):
+        return add(arg[4:])
+    if arg:
+        c = find(arg)
+        if not c:
+            return f"I don't know \"{arg}\" yet. Hand it over with /company add {arg}, what it does, site, repo, goal"
+        proj = "\n".join(f"{n}. {'✅' if p.get('status') == 'done' else '•'} {fmt.esc(p['what'][:100])}"
+                         for n, p in enumerate(c.get("projects") or [], 1)) or "none yet"
+        log_lines = [fmt.esc(f"{x['at']}: {x['text']}") for x in (c.get("log") or [])[-5:]]
+        return fmt.Html(summary_line(c) + f"\n\n<b>Projects</b>\n{proj}"
+                        + ("\n\n" + fmt.fold("Recent reports", log_lines) if log_lines else ""))
+    rows = [summary_line(c) for c in all() if c["id"] not in NOT_RUN]
+    return fmt.Html("<b>🏢 Tempest companies</b>\n\n" + "\n\n".join(rows)
+                    + "\n\n<i>/company add … to hand me a new one · /project … to give one work</i>")
+
+
+# ---------------------------------------------------------------- what the CEO can see
+
+def code_access() -> bool:
+    return bool(os.environ.get("COMPANY_GH_TOKEN"))
+
+
+def _gh(path: str) -> requests.Response:
+    tok = os.environ.get("COMPANY_GH_TOKEN") or ""
+    headers = {"Accept": "application/vnd.github+json", **({"Authorization": f"Bearer {tok}"} if tok else {})}
+    return requests.get("https://api.github.com" + path, headers=headers, timeout=20)
+
+
+def _site(url: str) -> str:
+    if not url:
+        return "none"
+    try:
+        r = requests.get(url, timeout=20, headers={"User-Agent": "Mozilla/5.0 (Tempest site check)"})
+        t = re.search(r"<title[^>]*>(.*?)</title>", r.text, re.S | re.I)
+        d = re.search(r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']*)', r.text, re.I)
+        return (f"{url} is up ({r.status_code}, {int(r.elapsed.total_seconds() * 1000)} ms); title: "
+                f"{(t.group(1).strip() if t else 'none')[:90]}; description: {(d.group(1) if d else 'MISSING')[:140]}")
+    except Exception as e:  # noqa: BLE001
+        return f"{url} is DOWN or unreachable ({type(e).__name__})"
+
+
+def _repo(repo: str) -> str:
+    try:
+        info = _gh(f"/repos/{repo}")
+        if info.status_code != 200:
+            return f"{repo}: can't read it ({info.status_code}; private repos need COMPANY_GH_TOKEN)"
+        j = info.json()
+        commits = _gh(f"/repos/{repo}/commits?per_page=5")
+        msgs = [c["commit"]["message"].splitlines()[0][:70] for c in commits.json()] if commits.ok else []
+        readme = _gh(f"/repos/{repo}/readme")
+        text = ""
+        if readme.ok:
+            import base64
+
+            text = base64.b64decode(readme.json().get("content", "")).decode("utf-8", "ignore")
+            text = re.sub(r"\s+", " ", re.sub(r"[#>*`|\-]+", " ", text))[:600]
+        return (f"{repo} ({j.get('language') or '?'}; {j.get('open_issues_count', 0)} open issues/PRs; last push "
+                f"{(j.get('pushed_at') or '')[:10]}). Recent work: {'; '.join(msgs) or 'none'}. README: {text or 'none'}")
+    except Exception as e:  # noqa: BLE001
+        return f"{repo}: couldn't read ({type(e).__name__})"
+
+
+def context(c: dict) -> dict:
+    """Website + repos, refreshed at most once every 3 days (kv company_ctx:<id>)."""
+    with db.connect() as conn:
+        raw = db.kv_get(conn, f"company_ctx:{c['id']}") or ""
+    ctx = json.loads(raw) if raw else {}
+    fresh = ctx.get("at") and datetime.now(timezone.utc) - datetime.fromisoformat(ctx["at"]) < timedelta(days=3)
+    if not fresh:
+        ctx = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "site": _site(c.get("website", "")),
+               "code": [_repo(r) for r in (c.get("repos") or [])[:3]]}
+        with db.connect() as conn:
+            db.kv_set(conn, f"company_ctx:{c['id']}", json.dumps(ctx, ensure_ascii=False))
+    return ctx
+
+
+# ---------------------------------------------------------------- the CEO's day
+
+def _history(company: str) -> tuple[list[str], list[str]]:
+    from .money import ledger
+    from .strategist import ACTION
+
+    with db.connect() as conn:
+        ledger.ensure_tables(conn)
+        rows = [dict(r) for r in conn.execute(
+            "SELECT title, status FROM approvals WHERE action=? AND title LIKE ? ORDER BY id DESC LIMIT 30",
+            (ACTION, f"[{company}]%"))]
+    return ([r["title"] for r in rows if r["status"] == "pending"], [r["title"] for r in rows if r["status"] == "rejected"][:8])
+
+
+def due(c: dict, today: str) -> bool:
+    with db.connect() as conn:
+        return db.kv_get(conn, f"company_day:{c['id']}") != today
+
+
+ORDER = ("stay", "socialhouse", "snout", "offdefault", "sol")
+
+
+def tick(max_companies: int = 1) -> list[str]:
+    """One company's CEO per run (the 30-minute check), each once a day after 09:00 IST."""
+    now = _local_now()
+    if now.hour < 9:
+        return []
+    today = now.date().isoformat()
+    done = []
+    todo = sorted((c for c in all() if c["id"] not in NOT_RUN and due(c, today)),
+                  key=lambda c: ORDER.index(c["id"]) if c["id"] in ORDER else len(ORDER))
+    for c in todo[:max_companies]:
+        with db.connect() as conn:
+            db.kv_set(conn, f"company_day:{c['id']}", today)
+        try:
+            done.append(run_ceo(c, today))
+        except Exception as e:  # noqa: BLE001
+            log.warning("CEO of %s failed: %s", c["name"], e)
+    return done
+
+
+def _kb(c: dict) -> str:
+    return (c.get("kb") or c.get("what") or "(nothing saved yet)")[:4000]
+
+
+def kinds() -> list[str]:
+    return ["draft", "agent", "owner"] + (["code"] if code_access() else [])
+
+
+def run_ceo(c: dict, today: str) -> str:
+    from . import pa, strategist
+    from .money import ledger
+
+    ctx = context(c)
+    pending, skipped = _history(c["name"])
+    projects = "; ".join(f"#{n} {p['what'][:120]}" for n, p in enumerate(c.get("projects") or [], 1)
+                         if p.get("status") == "open") or "none yet"
+    code = " | ".join(ctx.get("code") or []) or "no repo linked"
+    code_fields = (',\n                          "what": "for code: the exact change (page, file, feature), max 500 chars",'
+                   '\n                          "repo": "for code: one of the repos above"') if code_access() else ""
+    plan = llm.ask_json(CEO.format(
+        ceo=c.get("ceo", "the CEO"), name=c["name"], today=today, kb=_kb(c), goal=c.get("goal", "?"),
+        current=c.get("current", "?"), target=c.get("target", "?"), unit=c.get("unit", ""), site=ctx.get("site"),
+        code=code, projects=projects, log="; ".join(x["text"] for x in (c.get("log") or [])[-3:]) or "first day",
+        notes=pa.notes_text() or "none", pending="; ".join(pending) or "none", skipped="; ".join(skipped) or "none",
+        agents=", ".join(strategist.AGENTS), kinds="|".join(kinds()), code_fields=code_fields), max_tokens=1800)
+    status = str(plan.get("status") or "").strip()[:300]
+    prios = [str(x).strip()[:120] for x in (plan.get("priorities") or []) if str(x).strip()][:3]
+    if status:
+        c["log"] = ((c.get("log") or []) + [{"at": today, "text": status, "priorities": prios}])[-14:]
+        save(c)
+    moves = []
+    for m in (plan.get("moves") or [])[:2]:
+        pl = m.get("payload") or {}
+        kind = m.get("kind")
+        if kind not in kinds() or not m.get("title"):
+            continue
+        if kind == "code" and (pl.get("repo") not in (c.get("repos") or []) or not pl.get("what")):
+            continue
+        if kind == "agent" and pl.get("agent") not in strategist.AGENTS:
+            continue
+        if kind == "draft" and not pl.get("request"):
+            continue
+        title = f"[{c['name']}] {str(m['title'])[:90]}"
+        detail = str(m.get("why") or "")[:300]
+        aid = ledger.queue_approval("diablo", strategist.ACTION, title, detail,
+                                    {"kind": kind, "title": title, **pl, "company": c["id"]})
+        moves.append((aid, kind, str(m["title"])[:90], detail))
+    if not status and not moves:
+        return f"{c['name']}: no report"
+    telegram.send(daily_message(c, status, prios, moves),
+                  buttons=[[(f"\u2705 {n}", f"ap:{aid}"), (f"\u274c {n}", f"rj:{aid}")]
+                           for n, (aid, *_rest) in enumerate(moves, 1)] or None)
+    return f"{c['name']}: {status[:80]} ({len(moves)} moves)"
+
+
+ICON = {"draft": "\u270d\ufe0f", "agent": "\U0001f916", "owner": "\U0001f464", "code": "\U0001f4bb"}
+
+
+def daily_message(c: dict, status: str, prios: list[str], moves: list) -> fmt.Html:
+    e = fmt.esc
+    out = [f"<b>\U0001f3e2 {e(c['name'])}</b> \u00b7 <i>{e(c.get('ceo', 'CEO'))}</i>", e(status)]
+    if prios:
+        out += ["", "<b>Today</b>", *(f"\u2022 {e(x)}" for x in prios)]
+    if moves:
+        out += ["", "<b>Needs your tap</b>"]
+        for n, (_aid, kind, title, why) in enumerate(moves, 1):
+            out.append(f"{n}. {ICON.get(kind, '')} {e(title)}")
+            if why:
+                out.append(str(fmt.fold("", [why])))
+    return fmt.Html("\n".join(out))
+
+
+def ask(name_and_text: str) -> str:
+    """'/ceo StayEdge: what's blocking the first client?' -> that company's CEO answers."""
+    from . import pa
+
+    name, sep, text = name_and_text.partition(":")
+    c = find(name.strip()) if sep else None
+    if not c:  # "/ceo stayedge what's up" without a colon
+        first, _, rest = name_and_text.strip().partition(" ")
+        c, text = find(first), rest
+    if not c or not text.strip():
+        names = ", ".join(x["name"] for x in all() if x["id"] not in NOT_RUN)
+        return f"Tell me like this: /ceo StayEdge: what's blocking the first client?\nCompanies: {names}"
+    projects = "; ".join(p["what"][:100] for p in c.get("projects") or [] if p.get("status") == "open") or "none"
+    out = llm.ask_json(ASK.format(ceo=c.get("ceo", "the CEO"), name=c["name"], kb=_kb(c), goal=c.get("goal", "?"),
+                                  projects=projects, log="; ".join(x["text"] for x in (c.get("log") or [])[-3:]) or "none",
+                                  notes=pa.notes_text() or "none", text=text.strip()[:1500]), max_tokens=900)
+    reply = str(out.get("reply") or "I couldn't think that through just now; ask me again in a minute.").strip()
+    if str(out.get("project") or "").strip():
+        c.setdefault("projects", []).append({"what": str(out["project"])[:300], "status": "open",
+                                             "at": datetime.now(timezone.utc).date().isoformat()})
+        reply += f"\n\U0001f4cc Added project #{len(c['projects'])}: {str(out['project'])[:100]}"
+    if str(out.get("remember") or "").strip():
+        c["kb"] = (_kb(c) + "\n- " + str(out["remember"])[:300]).strip()
+    save(c)
+    return f"\U0001f3e2 {c['name']} \u00b7 {c.get('ceo', 'CEO')}\n{reply}"
+
+
+def draft(company_id: str, title: str, request: str) -> str:
+    """An approved 'draft' move: the CEO writes it now."""
+    from . import pa
+
+    c = find(company_id) or {"name": company_id, "ceo": "the CEO"}
+    text = llm.ask(DRAFT.format(ceo=c.get("ceo", "the CEO"), name=c["name"], kb=_kb(c), notes=pa.notes_text() or "none",
+                                title=title, request=request[:1500]), max_tokens=1500)
+    return str(text or "").strip()[:3000]

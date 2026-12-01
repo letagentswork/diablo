@@ -55,6 +55,22 @@ Rules:
   (in the repo root; it is not committed)."""
 
 
+COMPANY_PROMPT = """You are the engineer for {company}, one of the owner's companies run by his AI team (budget $0).
+You are working in that company's own repository. Read its README / CLAUDE.md / AGENTS.md first if they exist.
+
+JOB #{id}: {what}
+{detail}
+
+Rules:
+- Make the smallest change that really does the job; follow the repo's existing style and stack.
+- If the repo has tests or a build (package.json scripts "test"/"build", pytest), run them and keep them passing.
+- Never touch secrets, .env files, payment or billing code, CI workflows, or anything that deletes user data.
+  Never add paid services. Never print secrets.
+- The owner reviews a pull request before anything goes live, so keep the change focused and easy to read.
+- When done, write a 2-4 line plain-English summary of what you changed and why to fix_summary.txt
+  (in the repo root; it is not committed)."""
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -111,18 +127,19 @@ def _update(job_id: int, **kw) -> dict | None:
     return j
 
 
-def queue(what: str, source: str = "diablo", detail: str = "", start: bool = True) -> dict:
+def queue(what: str, source: str = "diablo", detail: str = "", start: bool = True, repo: str = "") -> dict:
     """Add a job (deduplicated against open and recently finished ones). Starts it at once when nothing runs."""
     items = jobs()
     key = _norm(what)
     recent = _now() - timedelta(days=3)
     for j in items:
-        if (_norm(j["what"]) == key or same_work(j["what"], what)) and (
+        if (j.get("repo") or "") == repo and (_norm(j["what"]) == key or same_work(j["what"], what)) and (
                 j["status"] in ("queued", "working", "review") or datetime.fromisoformat(j["at"]) > recent):
             return j
     # seconds since 1 Dec 2026: runs saving at the same time can't hand out the same number
     job = {"id": max(int(_now().timestamp()) - 1796083200, max([j["id"] for j in items] or [0]) + 1), "what": what[:500], "detail": detail[:2000],
-           "source": source, "status": "queued", "tries": 0, "at": _now().isoformat(timespec="seconds")}
+           "source": source, "status": "queued", "tries": 0, "at": _now().isoformat(timespec="seconds"),
+           **({"repo": repo} if repo else {})}
     _save([job])
     if start:
         dispatch()
@@ -137,8 +154,12 @@ def cancel(job_id: int) -> bool:
     return True
 
 
-def _gh(method: str, path: str, **kw):
-    tok, repo = os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
+def _gh(method: str, path: str, repo: str = "", **kw):
+    """GitHub API on Diablo's own repo, or (repo=owner/name) on a company's repo with COMPANY_GH_TOKEN."""
+    if repo:
+        tok = os.environ.get("COMPANY_GH_TOKEN")
+    else:
+        tok, repo = os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
     if not (tok and repo):
         raise RuntimeError("not running on GitHub")
     return requests.request(method, API.format(repo=repo) + path, timeout=30,
@@ -192,7 +213,13 @@ def prompt(job_id: int) -> str:
     j = get(job_id)
     if not j:
         raise SystemExit(f"no engineer job {job_id}")
-    return CODER_PROMPT.format(id=j["id"], what=j["what"], detail=("Details: " + j["detail"]) if j.get("detail") else "")
+    detail = ("Details: " + j["detail"]) if j.get("detail") else ""
+    if j.get("repo"):
+        from . import companies
+
+        co = next((c["name"] for c in companies.all() if j["repo"] in (c.get("repos") or [])), j["repo"])
+        return COMPANY_PROMPT.format(company=co, id=j["id"], what=j["what"], detail=detail)
+    return CODER_PROMPT.format(id=j["id"], what=j["what"], detail=detail)
 
 
 def risk(files: list[str], lines_changed: int) -> list[str]:
@@ -213,7 +240,7 @@ def finish(job_id: int, branch: str, files: list[str], lines_changed: int, tests
         reason = "no change was made" if not files else "the tests failed"
         if files and branch:
             try:  # don't leave broken attempts lying around
-                _gh("DELETE", f"/git/refs/heads/{branch}")
+                _gh("DELETE", f"/git/refs/heads/{branch}", repo=j.get("repo", ""))
             except Exception:  # noqa: BLE001
                 pass
         if j["tries"] < 2:
@@ -223,13 +250,15 @@ def finish(job_id: int, branch: str, files: list[str], lines_changed: int, tests
         telegram.send(fmt.Html(f"🛠 <b>I couldn't fix this on my own</b> ({fmt.esc(reason)}, twice):\n{fmt.esc(j['what'][:300])}\n"
                                "It's on my list for Claude Code; say \"check Diablo's backlog\" there next time."))
         return "failed"
-    r = _gh("POST", "/pulls", json={"title": f"Diablo fix #{job_id}: {j['what'][:80]}", "head": branch, "base": "main",
+    base = os.environ.get("FIX_BASE") or "main"
+    r = _gh("POST", "/pulls", repo=j.get("repo", ""), json={"title": f"Diablo fix #{job_id}: {j['what'][:80]}",
+                                                         "head": branch, "base": base,
                                      "body": f"{summary}\n\nJob: {j['what']}\nFiles: {', '.join(files)}\nTests: passed"})
     if r.status_code >= 300:
         _update(job_id, status="failed", last_error=f"PR {r.status_code}")
         return "failed"
     pr = r.json()["number"]
-    why = risk(files, lines_changed)
+    why = (["company repo: you review every change"] if j.get("repo") else []) or risk(files, lines_changed)
     _update(job_id, pr=pr, files=files, summary=summary, risk=why)
     if not why:
         return "merged" if merge(job_id, auto=True) else "review"
@@ -246,13 +275,13 @@ def merge(job_id: int, auto: bool = False) -> bool:
     j = get(job_id)
     if not j or not j.get("pr"):
         return False
-    r = _gh("PUT", f"/pulls/{j['pr']}/merge", json={"merge_method": "squash"})
+    r = _gh("PUT", f"/pulls/{j['pr']}/merge", repo=j.get("repo", ""), json={"merge_method": "squash"})
     if r.status_code != 200:
         _update(job_id, status="review", last_error=f"merge {r.status_code}: {r.text[:120]}")
         telegram.send(f"🛠 Fix #{job_id} is ready but GitHub wouldn't merge it ({r.status_code}). I'll retry.")
         return False
     _update(job_id, status="merged", merged=_now().isoformat(timespec="seconds"))
-    if any(f.startswith("diablo/worker/") for f in j.get("files", [])):
+    if not j.get("repo") and any(f.startswith("diablo/worker/") for f in j.get("files", [])):
         _gh("POST", "/actions/workflows/manual.yml/dispatches", json={"ref": "main", "inputs": {"job": "relay-setup"}})
     telegram.send(fmt.Html(f"🛠 <b>{'Fixed on my own' if auto else 'Shipped'}</b>: {fmt.esc(j['what'][:200])}\n"
                            f"{fmt.esc(j.get('summary', ''))}"))

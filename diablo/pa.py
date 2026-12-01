@@ -45,6 +45,12 @@ ACTIONS = [
     {"cmd": "/hire", "arg": "<what it should do>", "does": "propose a new agent (owner approves)"},
     {"cmd": "/propose", "arg": "[focus]", "does": "think up fresh growth moves for Tempest now and send them with approve buttons"},
     {"cmd": "/reelbuild", "arg": "<the owner's answers / decisions>", "does": "build from the reel the owner shared, using his answers"},
+    {"cmd": "/ceo", "arg": "<company>: <his question or instruction>", "does": "pass it to that company's AI CEO, "
+     "who answers with the company's knowledge (use for anything about SOL Ventures, Social House, Offdefault, "
+     "SnoutSync, StayEdge or a newly added company)"},
+    {"cmd": "/project", "arg": "<company>: <the work>", "does": "give a company's CEO a project to plan and run"},
+    {"cmd": "/company", "arg": "<'' | name | 'add <details>'>", "does": "list the companies, show one, or add a new "
+     "company he hands over (name, what it does, site, repo, goal)"},
     {"cmd": "/voices", "arg": "", "does": "send him samples of the reel voices; he taps one to switch the reel voice"},
     {"cmd": "/setnum", "arg": "<company> <number>", "does": "update a Tempest company's live number (e.g. SnoutSync users)"},
     {"cmd": "/fix", "arg": "<what to fix, build or improve in Diablo>", "does": "Diablo's engineer changes Diablo's own "
@@ -106,7 +112,13 @@ def capabilities() -> str:
 
 def tempest() -> list[dict]:
     """The owner's companies with their goal and latest number (Let Agents Work's comes from Instagram)."""
-    comps = [dict(c) for c in (settings().get("tempest", {}) or {}).get("companies", [])]
+    from . import companies
+
+    comps = [dict(c) for c in companies.all()]
+    for c in comps:  # the CEO's latest one-line report, for the HQ page and the chat brain
+        c["report"] = ((c.get("log") or [{}])[-1]).get("text", "")
+        for k in ("kb", "log", "projects", "repos", "notes", "website"):
+            c.pop(k, None)
     with db.connect() as conn:
         overrides = json.loads(db.kv_get(conn, "tempest_numbers") or "{}")
     for c in comps:
@@ -126,8 +138,10 @@ def set_number(text: str) -> str:
     if len(parts) < 2 or not parts[-1].replace(",", "").isdigit():
         return "Tell me like this: /setnum SnoutSync 140"
     name, value = " ".join(parts[:-1]).lower(), int(parts[-1].replace(",", ""))
-    comps = (settings().get("tempest", {}) or {}).get("companies", [])
-    hit = next((c for c in comps if name in (c["id"], c["name"].lower(), c["name"].lower().replace(" ", ""))), None)
+    from . import companies
+
+    comps = companies.all()
+    hit = companies.find(name)
     if not hit:
         return "I don't know that company yet: " + ", ".join(c["name"] for c in comps)
     with db.connect() as conn:
@@ -197,6 +211,7 @@ def _facts() -> str:
         f"Health: {(c.get('health') or {}).get('state', '?')}. Approvals waiting: {c.get('approvals_pending', 0)}.",
         "Tempest companies: " + "; ".join(
             f"{t['name']} (CEO {t.get('ceo', '?')}): {t.get('goal', '')}, now {t.get('current', '?')}/{t.get('target', '?')}"
+            + (f" [CEO's report: {t['report'][:140]}]" if t.get("report") else "")
             for t in snap.get("tempest", [])),
         "Agents: " + "; ".join(
             f"{a['name']} {a.get('vital')}" + (f" ({a.get('task')})" if a.get("task") else "")

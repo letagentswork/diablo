@@ -89,7 +89,7 @@ function render(d) {
     const cg = $("div", "grid");
     for (const co of comps) {
       const pct = co.target ? 100 * (co.current || 0) / co.target : null;
-      cg.append(stat(co.name, `${co.ceo ? co.ceo + " · " : ""}${co.goal || ""}${co.current != null ? ` (${co.current}/${co.target})` : ""}`, pct));
+      cg.append(stat(co.name, `${co.ceo ? co.ceo + " · " : ""}${co.goal || ""}${co.current != null ? ` (${co.current}/${co.target})` : ""}${co.report ? " · " + String(co.report).slice(0, 90) : ""}`, pct));
     }
     app.append(cg);
   }
