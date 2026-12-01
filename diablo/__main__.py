@@ -268,9 +268,14 @@ def main(argv: list[str] | None = None) -> int:
         out = ({"cancelled": engineer.cancel(int(t.split()[1]))} if t.lower().startswith("cancel ")
                else {"job": engineer.queue(t, "owner")})
     elif args.cmd == "ceo-run":  # a company's CEO reports now (normally daily from 09:00 IST)
-        from . import companies
+        from . import companies, officers
         c = companies.find(args.topic)
-        out = {"ceo": companies.run_ceo(c, companies._local_now().date().isoformat()) if c else "unknown company"}
+        out = {"ceo": "unknown company"}
+        if c:
+            day = companies._local_now().date().isoformat()
+            officers.seed(c["id"])
+            out = {"officers": [officers.run(c, r, day) for r in officers.active(c["id"])],
+                   "ceo": companies.run_ceo(c, day)}
     elif args.cmd == "voices":
         from . import telegram, voices
         msg = voices.send_samples("")

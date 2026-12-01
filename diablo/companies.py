@@ -60,16 +60,26 @@ ALREADY WAITING FOR HIS TAP (don't repeat): {pending}
 HE SKIPPED BEFORE (don't propose again): {skipped}
 DIABLO'S SHARED TEAM: {agents}
 
+YOUR OFFICERS' REPORTS TODAY:
+{officers}
+THEIR PROPOSALS FOR THE OWNER (pick the best by number, max 3, or none):
+{proposals}
+{weekly}
+
 Think like an owner-operator: what moves {name} toward its goal THIS WEEK? Return JSON only:
 {{"status": "one plain line: where the company stands and the biggest blocker",
   "priorities": ["today's 1-3 priorities, short"],
+  "pick": [numbers of officer proposals to send him, best first, max 3],
+  "assign": [{{"to": "an officer id", "what": "what they do next, by when"}}],
+  "week_plan": {{"officer id": "this week's target for them"}} (Mondays only, else {{}}),
+  "review": "Fridays only: this week vs targets, wins, misses, blockers, max 400 chars, else ''",
   "moves": [{{"title": "short, punchy, max 80 chars", "why": "expected win, in numbers if you can, max 160 chars",
              "kind": "{kinds}",
              "payload": {{"request": "for draft: exactly what you will write (an outreach message, post, proposal,
                                      plan, email, checklist); for agent: what that agent should do",
                           "agent": "for agent: one of the shared team",
                           "steps": ["for owner: things only he can do, under 30 minutes"]{code_fields}}}}}]}}
-At most 2 moves, each different. "draft" = you write it the moment he taps Approve and send it to him; nothing
+"moves" = your OWN extra moves (max 1 when officers proposed, else max 2). "draft" = you write it the moment he taps Approve and send it to him; nothing
 goes out to anyone without his tap. Never spend money, spam, or contact people without his tap. Never invent
 clients, numbers or results: if you don't know, say so. If nothing is worth his time today, return no moves."""
 
@@ -216,8 +226,14 @@ def command(arg: str) -> str:
             return f"I don't know \"{arg}\" yet. Hand it over with /company add {arg}, what it does, site, repo, goal"
         proj = "\n".join(f"{n}. {'✅' if p.get('status') == 'done' else '•'} {fmt.esc(p['what'][:100])}"
                          for n, p in enumerate(c.get("projects") or [], 1)) or "none yet"
+        from . import officers
+
         log_lines = [fmt.esc(f"{x['at']}: {x['text']}") for x in (c.get("log") or [])[-5:]]
+        team = officers.team_text(c)
+        work = [fmt.esc(f"{w['role'].upper()} \u00b7 {w['title']}: {w['output'][:300]}") for w in officers.work_log(c["id"], 4)]
         return fmt.Html(summary_line(c) + f"\n\n<b>Projects</b>\n{proj}"
+                        + ("\n\n<b>Team</b>\n" + "\n".join(fmt.esc(t) for t in team) if team else "")
+                        + ("\n\n" + fmt.fold("Latest work", work) if work else "")
                         + ("\n\n" + fmt.fold("Recent reports", log_lines) if log_lines else ""))
     rows = [summary_line(c) for c in all() if c["id"] not in NOT_RUN]
     return fmt.Html("<b>🏢 Tempest companies</b>\n\n" + "\n\n".join(rows)
@@ -306,22 +322,39 @@ def due(c: dict, today: str) -> bool:
 ORDER = ("stay", "socialhouse", "snout", "offdefault", "sol")
 
 
-def tick(max_companies: int = 1) -> list[str]:
-    """One company's CEO per run (the 30-minute check), each once a day after 09:00 IST."""
+def tick(units: int = 3) -> list[str]:
+    """The 30-minute check: a few units of work per run. Officers work first (from 06:00 IST); a company's CEO
+    reports once all its active officers are done (or from 12:00 regardless), StayEdge first."""
+    from . import officers
+
     now = _local_now()
-    if now.hour < 9:
+    if now.hour < 6:
         return []
-    today = now.date().isoformat()
-    done = []
-    todo = sorted((c for c in all() if c["id"] not in NOT_RUN and due(c, today)),
+    today, weekday = now.date().isoformat(), now.weekday()
+    todo = sorted((c for c in all() if c["id"] not in NOT_RUN),
                   key=lambda c: ORDER.index(c["id"]) if c["id"] in ORDER else len(ORDER))
-    for c in todo[:max_companies]:
-        with db.connect() as conn:
-            db.kv_set(conn, f"company_day:{c['id']}", today)
-        try:
-            done.append(run_ceo(c, today))
-        except Exception as e:  # noqa: BLE001
-            log.warning("CEO of %s failed: %s", c["name"], e)
+    done: list[str] = []
+    for c in todo:
+        officers.seed(c["id"])
+        for role in officers.active(c["id"]):
+            if len(done) >= units:
+                return done
+            if officers.due(c["id"], role, today, weekday):
+                try:
+                    done.append(officers.run(c, role, today))
+                except Exception as e:  # noqa: BLE001
+                    log.warning("%s %s failed: %s", c["name"], role, e)
+                    o = officers.get(c["id"], role)
+                    o["at"] = today  # don't retry all day
+                    officers.put(c["id"], role, o)
+        waiting = [r for r in officers.active(c["id"]) if officers.due(c["id"], r, today, weekday)]
+        if len(done) < units and due(c, today) and now.hour >= 9 and (not waiting or now.hour >= 12):
+            with db.connect() as conn:
+                db.kv_set(conn, f"company_day:{c['id']}", today)
+            try:
+                done.append(run_ceo(c, today))
+            except Exception as e:  # noqa: BLE001
+                log.warning("CEO of %s failed: %s", c["name"], e)
     return done
 
 
@@ -344,19 +377,52 @@ def run_ceo(c: dict, today: str) -> str:
     code = " | ".join(ctx.get("code") or []) or "no repo linked"
     code_fields = (',\n                          "what": "for code: the exact change (page, file, feature), max 500 chars",'
                    '\n                          "repo": "for code: one of the repos above"') if code_access() else ""
+    from . import officers
+
+    team = {r: officers.get(c["id"], r) for r in officers.active(c["id"])}
+    officer_lines = "\n".join(f"- {r} ({officers.CATALOG[r]['title']}): {o.get('status') or 'no report today'}"
+                               for r, o in team.items()) or "(no officers yet: you do everything yourself)"
+    work = officers.work_log(c["id"], 6)
+    if work:
+        officer_lines += "\nTheir latest work: " + "; ".join(f"{w['role'].upper()}: {w['title']}" for w in work)
+    props = officers.todays_proposals(c["id"], today)
+    prop_lines = "\n".join(f"{n}. [{p.get('role', '?').upper()}] {p.get('title')} ({p.get('kind')}): {p.get('why', '')}"
+                            for n, p in enumerate(props, 1)) or "(none)"
+    wd = _local_now().weekday()
+    weekly = ("IT IS MONDAY: set this week's target for each officer in week_plan." if wd == 0 else
+              "IT IS FRIDAY: write the weekly review." if wd == 4 else "")
     plan = llm.ask_json(CEO.format(
         ceo=c.get("ceo", "the CEO"), name=c["name"], today=today, kb=_kb(c), goal=c.get("goal", "?"),
         current=c.get("current", "?"), target=c.get("target", "?"), unit=c.get("unit", ""), site=ctx.get("site"),
         code=code, projects=projects, log="; ".join(x["text"] for x in (c.get("log") or [])[-3:]) or "first day",
         notes=pa.notes_text() or "none", pending="; ".join(pending) or "none", skipped="; ".join(skipped) or "none",
-        agents=", ".join(strategist.AGENTS), kinds="|".join(kinds()), code_fields=code_fields), max_tokens=1800)
+        agents=", ".join(strategist.AGENTS), kinds="|".join(kinds()), code_fields=code_fields,
+        officers=officer_lines, proposals=prop_lines, weekly=weekly), max_tokens=2200)
     status = str(plan.get("status") or "").strip()[:300]
     prios = [str(x).strip()[:120] for x in (plan.get("priorities") or []) if str(x).strip()][:3]
     if status:
         c["log"] = ((c.get("log") or []) + [{"at": today, "text": status, "priorities": prios}])[-14:]
         save(c)
+    for a in (plan.get("assign") or [])[:5]:  # the CEO's orders land in the officers' inboxes
+        to = officers.role_of(str((a or {}).get("to") or ""))
+        if to in team and str(a.get("what") or "").strip():
+            officers.tell(c["id"], to, str(a["what"]), f"CEO {c.get('ceo', '')}")
+    week = plan.get("week_plan") if wd == 0 else None
+    if isinstance(week, dict):
+        for r, target in week.items():
+            role = officers.role_of(str(r))
+            if role in team and str(target).strip():
+                o = officers.get(c["id"], role)
+                o["week"] = str(target)[:200]
+                officers.put(c["id"], role, o)
+    review = str(plan.get("review") or "").strip()[:500] if wd == 4 else ""
+    chosen = []
+    for n in plan.get("pick") or []:
+        if isinstance(n, int) and 0 < n <= len(props) and props[n - 1] not in chosen:
+            chosen.append(props[n - 1])
+    own = (plan.get("moves") or [])[:1 if props else 2]
     moves = []
-    for m in (plan.get("moves") or [])[:2]:
+    for m in (chosen[:3] + own)[:3]:
         pl = m.get("payload") or {}
         kind = m.get("kind")
         if kind not in kinds() or not m.get("title"):
@@ -367,14 +433,15 @@ def run_ceo(c: dict, today: str) -> str:
             continue
         if kind == "draft" and not pl.get("request"):
             continue
-        title = f"[{c['name']}] {str(m['title'])[:90]}"
+        who = f"{m['role'].upper()}: " if m.get("role") else ""
+        title = f"[{c['name']}] {who}{str(m['title'])[:90]}"
         detail = str(m.get("why") or "")[:300]
         aid = ledger.queue_approval("diablo", strategist.ACTION, title, detail,
-                                    {"kind": kind, "title": title, **pl, "company": c["id"]})
-        moves.append((aid, kind, str(m["title"])[:90], detail))
+                                    {"kind": kind, "title": title, **pl, "company": c["id"], "role": m.get("role", "")})
+        moves.append((aid, kind, who + str(m["title"])[:90], detail))
     if not status and not moves:
         return f"{c['name']}: no report"
-    telegram.send(daily_message(c, status, prios, moves),
+    telegram.send(daily_message(c, status, prios, moves, team, week, review),
                   buttons=[[(f"\u2705 {n}", f"ap:{aid}"), (f"\u274c {n}", f"rj:{aid}")]
                            for n, (aid, *_rest) in enumerate(moves, 1)] or None)
     return f"{c['name']}: {status[:80]} ({len(moves)} moves)"
@@ -383,11 +450,21 @@ def run_ceo(c: dict, today: str) -> str:
 ICON = {"draft": "\u270d\ufe0f", "agent": "\U0001f916", "owner": "\U0001f464", "code": "\U0001f4bb"}
 
 
-def daily_message(c: dict, status: str, prios: list[str], moves: list) -> fmt.Html:
+def daily_message(c: dict, status: str, prios: list[str], moves: list, team: dict | None = None,
+                  week: dict | None = None, review: str = "") -> fmt.Html:
+    from . import officers
+
     e = fmt.esc
     out = [f"<b>\U0001f3e2 {e(c['name'])}</b> \u00b7 <i>{e(c.get('ceo', 'CEO'))}</i>", e(status)]
     if prios:
         out += ["", "<b>Today</b>", *(f"\u2022 {e(x)}" for x in prios)]
+    if review:
+        out += ["", "<b>\U0001f4ca Week in review</b>", e(review)]
+    if isinstance(week, dict) and week:
+        out += ["", "<b>\U0001f5d3 This week</b>", *(f"\u2022 {e(str(r).upper())}: {e(str(t)[:120])}" for r, t in week.items())]
+    if team:
+        out += ["", str(fmt.fold(f"The team ({len(team)})", [f"{officers.CATALOG[r]['title']}: {o.get('status') or '-'}"
+                                                              for r, o in team.items()]))]
     if moves:
         out += ["", "<b>Needs your tap</b>"]
         for n, (_aid, kind, title, why) in enumerate(moves, 1):

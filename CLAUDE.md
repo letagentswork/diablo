@@ -144,7 +144,14 @@ repos via engineer PRs (needs COMPANY_GH_TOKEN from the StayEdge-06 account) · 
   the owner's Ship tap).
 - Telegram: `/company [name|add …]`, `/ceo <company>: <question>` (CEO answers, may add a project or remember a
   fact), `/project <company>: <work>` / `/project <company> done <n>`. Chat brain knows these actions.
-- Manual job `ceo-run` (topic = company) runs one CEO now. CEO names: Veldora (SOL), Guy Crimson (Social House),
+- **Officers (Phase 2, built 2 Dec)**: `diablo/officers.py` CATALOG (16 roles: charter, judged on, specialists,
+  daily/weekly cadence) + STARTING_TEAMS; StayEdge and Social House live, SnoutSync/Offdefault/SOL seeded but
+  off (`/officer <company> on <role>`). One kv row per officer `officer:<co>:<role>` (status, inbox, week target);
+  work products `co_work:<co>:<ts>`; today's proposals `co_props:<co>:<day>`. `companies.tick()` does 3 units per
+  30-min run: officers first (from 06:00 IST), then the CEO (after all are done, or from 12:00) reads their
+  reports, picks up to 3 proposals + 1 own move for the owner's taps, assigns next tasks into inboxes; Monday
+  week_plan sets each officer's weekly target, Friday adds a review. `/officer <company> [role: task | on|off role]`.
+- Manual job `ceo-run` (topic = company) runs that company's officers and CEO now. CEO names: Veldora (SOL), Guy Crimson (Social House),
   Luminous (Offdefault), Milim (SnoutSync), Shuna (StayEdge), Benimaru (Let Agents Work); new companies take
   the next free name from `companies.RESERVE`.
 

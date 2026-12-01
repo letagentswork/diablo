@@ -48,6 +48,8 @@ ACTIONS = [
     {"cmd": "/ceo", "arg": "<company>: <his question or instruction>", "does": "pass it to that company's AI CEO, "
      "who answers with the company's knowledge (use for anything about SOL Ventures, Social House, Offdefault, "
      "SnoutSync, StayEdge or a newly added company)"},
+    {"cmd": "/officer", "arg": "<company> [on|off <role>] or <company> <role>: <task>", "does": "show a company's "
+     "officer team (CMO, CRO, CFO, ...), switch an officer on/off, or give one officer a task"},
     {"cmd": "/project", "arg": "<company>: <the work>", "does": "give a company's CEO a project to plan and run"},
     {"cmd": "/company", "arg": "<'' | name | 'add <details>'>", "does": "list the companies, show one, or add a new "
      "company he hands over (name, what it does, site, repo, goal)"},

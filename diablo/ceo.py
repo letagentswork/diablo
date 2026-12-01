@@ -614,11 +614,12 @@ def handle_action(a: dict, done: list) -> None:
             telegram.send("🛠 Job #" + str(job["id"])
                           + ("" if job["status"] in ("working", "queued") else f" ({job['status']})")
                           + ": " + telegram.vary("eng_ack", ENG_ACK))
-    elif t in ("company", "project", "ceo"):  # Tempest companies and their CEO agents
-        from . import companies
+    elif t in ("company", "project", "ceo", "officer"):  # Tempest companies, their CEO agents and officers
+        from . import companies, officers
 
         arg = str(a.get("arg") or "")
-        telegram.send({"company": companies.command, "project": companies.add_project, "ceo": companies.ask}[t](arg))
+        telegram.send({"company": companies.command, "project": companies.add_project, "ceo": companies.ask,
+                       "officer": officers.command}[t](arg))
     elif t == "voices":  # hear the reel voices, tap one to use it
         from . import voices
 

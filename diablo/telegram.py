@@ -33,6 +33,7 @@ Tap a button below, send a voice note, or type:
 /company — every company, its CEO and status
 /ceo <i>company</i>: <i>question</i> — talk to a company's CEO
 /project <i>company</i>: <i>work</i> — give a company a project
+/officer <i>company</i> [<i>role</i>: <i>task</i>] — the team; give an officer a task
 /post — post the approved reel now
 /status — what's made, waiting and posted
 /calendar — this week's plan
@@ -67,7 +68,7 @@ Tap a button below, send a voice note, or type:
 
 TEAM_COMMANDS = ("/team", "/approvals", "/health", "/dms", "/money", "/lead", "/aff", "/earn", "/deal", "/paid", "/exp", "/budget", "/sub", "/ask", "/hire", "/agents", "/fire")
 DIABLO_COMMANDS = ("/status", "/make", "/post", "/pause", "/resume", "/help", "/start", "/calendar", "/goal",
-                   "/propose", "/reelbuild", "/approveall", "/setnum", "/hq", "/fix", "/voices", "/company", "/project", "/ceo")
+                   "/propose", "/reelbuild", "/approveall", "/setnum", "/hq", "/fix", "/voices", "/company", "/project", "/ceo", "/officer")
 
 # Persistent phone keyboard under the chat box. Pass buttons=MENU to send() to show it.
 MENU = "menu"
