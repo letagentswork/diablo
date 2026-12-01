@@ -11,8 +11,8 @@ permissions:
   actions: write   # starts make-next for /make and reel builds
   issues: write
   models: read   # GitHub Models (optional free brain; not answering on 1 Dec 2026)
-concurrency:
-  group: diablo
+concurrency:  # one queue per workflow: a newer run never cancels another workflow's waiting run
+  group: diablo-tap
   cancel-in-progress: false
 jobs:
   tap:

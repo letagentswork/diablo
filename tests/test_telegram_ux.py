@@ -226,3 +226,19 @@ def test_valkyrie_rings_only_for_new_red(monkeypatch):
     assert "🔴 <b>Meta token</b>\nexpired\nFix: Run setup" in sent[0] and "Valkyrie · 2 problems" in sent[0]
     v.tick(now + timedelta(hours=2))
     assert len(rings) == 1  # not new: no second ring
+
+
+def test_thirty_minute_check_leaves_brand_new_messages_to_the_tap_run(monkeypatch):
+    import time as _t
+
+    from diablo import relay, telegram
+    monkeypatch.setenv("GITHUB_WORKFLOW", "Diablo hourly")
+    monkeypatch.delenv("TAP_UPDATE", raising=False)
+    monkeypatch.setattr(relay, "url", lambda: "https://relay")
+    now = int(_t.time())
+    monkeypatch.setattr(relay, "fetch", lambda off: [
+        {"update_id": 5, "message": {"date": now - 3600, "text": "old"}},
+        {"update_id": 6, "message": {"date": now - 10, "text": "new"}}])
+    assert [u["update_id"] for u in telegram._pending_updates(0, 0)] == [5]
+    monkeypatch.setenv("GITHUB_WORKFLOW", "Diablo tap")
+    assert [u["update_id"] for u in telegram._pending_updates(0, 0)] == [5, 6]

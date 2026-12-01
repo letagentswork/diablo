@@ -174,6 +174,7 @@ def _pending_updates(offset: int, wait: int) -> list[dict]:
     """New updates, oldest first: from the instant-tap relay when it's set up (Telegram then can't be
     polled), plus the one the tap workflow was started with (env TAP_UPDATE)."""
     import os
+    import time
 
     from . import relay
 
@@ -188,16 +189,17 @@ def _pending_updates(offset: int, wait: int) -> list[dict]:
             pass
     if relay.url():
         if wait:  # the listen loop: pace it instead of long-polling Telegram
-            import time
-
             time.sleep(min(wait, 15))
         got += relay.fetch(offset)
     else:
         got += _call("getUpdates", {"offset": offset, "timeout": wait,
                                     "allowed_updates": json.dumps(["message", "callback_query"])})
     seen, out = set(), []
+    fresh_cut = time.time() - 180 if os.environ.get("GITHUB_WORKFLOW") == "Diablo hourly" and relay.url() else 0
     for u in sorted(got, key=lambda x: x.get("update_id", 0)):
         uid = u.get("update_id", 0)
+        if fresh_cut and int((u.get("message") or {}).get("date") or 0) > fresh_cut:
+            break  # a tap run is handling this one right now; the 30-minute check is only the safety net
         if uid >= offset and uid not in seen:
             seen.add(uid)
             out.append(u)

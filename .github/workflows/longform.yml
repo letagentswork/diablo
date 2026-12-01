@@ -9,8 +9,8 @@ permissions:
   actions: read
   issues: write
   models: read   # GitHub Models (optional free brain; not answering on 1 Dec 2026)
-concurrency:
-  group: diablo
+concurrency:  # one queue per workflow: a newer run never cancels another workflow's waiting run
+  group: diablo-longform
   cancel-in-progress: false
 jobs:
   longform:

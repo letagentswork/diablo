@@ -16,9 +16,7 @@ permissions:
   actions: write   # engineer-audit starts fix.yml
   issues: write
   models: read   # GitHub Models (optional free brain; not answering on 1 Dec 2026)
-concurrency:
-  group: diablo
-  cancel-in-progress: false
+# no concurrency group: every manual job runs (memory saves merge row by row)
 jobs:
   manual:
     runs-on: ubuntu-latest
