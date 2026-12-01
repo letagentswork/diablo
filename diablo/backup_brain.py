@@ -99,6 +99,25 @@ def up(wait_s: int = 120) -> dict:
     api_key = (r.json() if r.ok else {}).get("apiKey")
     if not api_key:
         return {"backup_brain": f"failed: unified key {r.status_code}"}
+    warm = _warm_up(api_key)
     _github_env("LLM_FALLBACK_URL", f"{BASE}/v1")
     _github_env("LLM_FALLBACK_KEY", api_key)
-    return {"backup_brain": "on", "providers": sorted({k["platform"] for k in keys})}
+    return {"backup_brain": "on" if warm else "on (models still loading)", "providers": sorted({k["platform"] for k in keys})}
+
+
+def _warm_up(api_key: str, wait_s: int = 120) -> bool:
+    """A fresh FreeLLMAPI needs a moment to load its model catalogue; until then 'auto' is 'not found'
+    (that made the engineer's first coder call fail). Wait until both API formats answer."""
+    end = time.time() + wait_s
+    while time.time() < end:
+        try:
+            a = requests.post(f"{BASE}/v1/messages", timeout=60,
+                              headers={"x-api-key": api_key, "Authorization": f"Bearer {api_key}",
+                                       "anthropic-version": "2023-06-01"},
+                              json={"model": "auto", "max_tokens": 5, "messages": [{"role": "user", "content": "ping"}]})
+            if a.ok:
+                return True
+        except requests.RequestException:
+            pass
+        time.sleep(5)
+    return False
