@@ -47,7 +47,7 @@ def test_queue_dedupes_and_starts(eng):
     b = engineer.queue("veyron outline times out!", "owner")
     assert a["id"] == b["id"] and engineer.get(a["id"])["status"] == "working"
     assert calls[0][1] == "/actions/workflows/fix.yml/dispatches" and calls[0][2]["inputs"]["job"] == str(a["id"])
-    assert "JOB #1: Veyron outline times out" in engineer.prompt(a["id"])
+    assert f"JOB #{a['id']}: Veyron outline times out" in engineer.prompt(a["id"])
 
 
 def test_safe_fix_merges_on_its_own(eng):

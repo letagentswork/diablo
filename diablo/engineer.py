@@ -102,7 +102,8 @@ def queue(what: str, source: str = "diablo", detail: str = "", start: bool = Tru
         if _norm(j["what"]) == key and (j["status"] in ("queued", "working", "review")
                                         or datetime.fromisoformat(j["at"]) > recent):
             return j
-    job = {"id": max([j["id"] for j in items] or [0]) + 1, "what": what[:500], "detail": detail[:2000],
+    # seconds since 1 Dec 2026: runs saving at the same time can't hand out the same number
+    job = {"id": max(int(_now().timestamp()) - 1796083200, max([j["id"] for j in items] or [0]) + 1), "what": what[:500], "detail": detail[:2000],
            "source": source, "status": "queued", "tries": 0, "at": _now().isoformat(timespec="seconds")}
     _save([job])
     if start:
