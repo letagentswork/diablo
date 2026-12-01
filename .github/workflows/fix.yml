@@ -90,19 +90,26 @@ jobs:
           CODER="$(cat "$RUNNER_TEMP/coder.txt" 2>/dev/null || echo free)"
           cd "$WORKDIR"
           TOOLS="Read,Edit,Write,Glob,Grep,Bash(python -m pytest:*),Bash(npm test:*),Bash(npm run build:*),Bash(npm install:*),Bash(git diff:*),Bash(git status:*)"
-          if [ "$CODER" = "free" ] && [ -n "$LLM_FALLBACK_KEY" ] && echo "$LLM_FALLBACK_URL" | grep -q 127.0.0.1:3001; then
+          FREE_POOL=""; [ -n "$LLM_FALLBACK_KEY" ] && echo "$LLM_FALLBACK_URL" | grep -q 127.0.0.1:3001 && FREE_POOL=1
+          free_coder() {
             echo "coder: Claude Code on FreeLLMAPI's free models"
             npm i -g -s @anthropic-ai/claude-code
             env -u CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_BASE_URL=http://127.0.0.1:3001 ANTHROPIC_AUTH_TOKEN="$LLM_FALLBACK_KEY" \
               ANTHROPIC_API_KEY="$LLM_FALLBACK_KEY" ANTHROPIC_SMALL_FAST_MODEL=auto \
               claude -p "$P" --model auto --permission-mode acceptEdits --max-turns 60 \
               --allowedTools "$TOOLS" > "$RUNNER_TEMP/coder.log" 2>&1 || true
+          }
+          if [ "$CODER" = "free" ] && [ -n "$FREE_POOL" ]; then
+            free_coder
           elif [ "$CODER" = "claude" ] && [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
             echo "coder: Claude Code on the owner's subscription (retry)"
             npm i -g -s @anthropic-ai/claude-code
-            claude -p "$P" --permission-mode acceptEdits --max-turns 60 \
-              --allowedTools "Read,Edit,Write,Glob,Grep,Bash(python -m pytest:*),Bash(npm test:*),Bash(npm run build:*),Bash(npm install:*),Bash(git diff:*),Bash(git status:*)" \
+            claude -p "$P" --permission-mode acceptEdits --max-turns 60 --allowedTools "$TOOLS" \
               > "$RUNNER_TEMP/coder.log" 2>&1 || true
+            if grep -q "Failed to authenticate\|OAuth access token is invalid" "$RUNNER_TEMP/coder.log" && [ -n "$FREE_POOL" ]; then
+              echo "the Claude token was refused: using the free models for this try"
+              free_coder
+            fi
           else
             echo "coder: Gemini CLI on the free key"
             npm i -g -s @google/gemini-cli
