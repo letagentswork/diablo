@@ -98,3 +98,7 @@ def test_chain_walks_every_video_model(monkeypatch):
     monkeypatch.setattr(llm.requests, "post", lambda url, **kw: calls.append(url) or queue.pop(0))
     assert llm._gemini("p", "", "a", 100, True, chain=["b", "c", "d"]) == "hi"
     assert [u.split("/models/")[1].split(":")[0] for u in calls] == ["a", "b", "c", "d"]
+
+
+def test_json_with_raw_newlines_inside_strings_is_accepted():
+    assert llm.extract_json('{"title": "line one\nline two"}') == {"title": "line one\nline two"}

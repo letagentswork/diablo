@@ -48,7 +48,7 @@ def extract_json(text: str):
     start = min((i for i in (text.find("{"), text.find("[")) if i != -1), default=-1)
     if start == -1:
         raise ValueError(f"No JSON found in model reply: {text[:200]!r}")
-    obj, _ = json.JSONDecoder().raw_decode(text[start:])
+    obj, _ = json.JSONDecoder(strict=False).raw_decode(text[start:])  # free models put raw newlines in strings
     return obj
 
 
