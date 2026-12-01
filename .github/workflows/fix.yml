@@ -119,7 +119,8 @@ jobs:
               echo "the Claude token was refused: using the free models for this try"
               free_coder
             fi
-          else
+          fi
+          if git diff --quiet && [ -z "$(git ls-files --others --exclude-standard)" ]; then  # nothing made yet: Gemini, free
             echo "coder: Gemini CLI on the free key"
             npm i -g -s @google/gemini-cli
             for M in gemini-flash-latest gemini-flash-lite-latest; do
