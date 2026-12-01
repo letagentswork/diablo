@@ -1,11 +1,10 @@
+# (Cerebras skipped: it asks for a card.)
 # Free AI model keys for FreeLLMAPI: paste each key ONCE and it goes to
 #   1) Diablo on GitHub (secret FREELLMAPI_KEYS: the engineer's free first try + the team's backup brain)
 #   2) your own FreeLLMAPI on this PC (http://localhost:3001)
 # Keys are typed hidden; they are never shown, logged or committed. Press Enter to skip a provider.
-$ErrorActionPreference = "Stop"
 $providers = [ordered]@{
   "groq"       = "https://console.groq.com/keys"
-  "cerebras"   = "https://cloud.cerebras.ai/platform"
   "openrouter" = "https://openrouter.ai/settings/keys"
   "mistral"    = "https://console.mistral.ai/api-keys"
   "nvidia"     = "https://build.nvidia.com/settings/api-keys"
@@ -27,9 +26,9 @@ foreach ($p in $providers.Keys) {
 if ($lines.Count -eq 0) { Write-Host "No keys given; nothing changed."; exit 0 }
 
 # 1) GitHub secret for Diablo (one provider=key per line)
-gh auth switch --user letagentswork 2>$null
+cmd /c "gh auth switch --user letagentswork >nul 2>&1"
 ($lines -join "`n") | gh secret set FREELLMAPI_KEYS --repo letagentswork/diablo
-Write-Host "GitHub: FREELLMAPI_KEYS set ($($lines.Count) providers)." -ForegroundColor Green
+if ($LASTEXITCODE -eq 0) { Write-Host "GitHub: FREELLMAPI_KEYS set ($($lines.Count) providers)." -ForegroundColor Green } else { Write-Host "GitHub secret FAILED; tell Claude." -ForegroundColor Red }
 
 # 2) Local FreeLLMAPI: load the same keys at start-up
 $dir = "D:\Claude code\Projects\freellmapi"
