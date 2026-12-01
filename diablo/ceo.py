@@ -604,6 +604,9 @@ def handle_action(a: dict, done: list) -> None:
             open_jobs = [j for j in engineer.jobs() if j["status"] in ("queued", "working", "review")]
             telegram.send("🛠 Engineer: " + ("; ".join(f"#{j['id']} {j['status']}: {j['what'][:60]}" for j in open_jobs)
                                              or "nothing in progress. Tell me what to fix or build: /fix <what>"))
+        elif what.lower().startswith("cancel ") and what.split()[1].lstrip("#").isdigit():
+            n = int(what.split()[1].lstrip("#"))
+            telegram.send(f"🛠 Job #{n} cancelled." if engineer.cancel(n) else f"🛠 Job #{n} is already finished or unknown.")
         else:
             job = engineer.queue(what, "owner")
             telegram.send(f"🛠 Job #{job['id']} is with my engineer"

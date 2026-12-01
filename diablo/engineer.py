@@ -104,6 +104,14 @@ def queue(what: str, source: str = "diablo", detail: str = "", start: bool = Tru
     return job
 
 
+def cancel(job_id: int) -> bool:
+    j = get(job_id)
+    if not j or j["status"] in ("merged", "cancelled"):
+        return False
+    _update(job_id, status="cancelled")
+    return True
+
+
 def _gh(method: str, path: str, **kw):
     tok, repo = os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
     if not (tok and repo):

@@ -256,7 +256,9 @@ def main(argv: list[str] | None = None) -> int:
                                            os.environ.get("FIX_SUMMARY", ""))}
     elif args.cmd == "fix":
         from . import engineer
-        out = {"job": engineer.queue(args.topic.strip(), "owner")}
+        t = args.topic.strip()
+        out = ({"cancelled": engineer.cancel(int(t.split()[1]))} if t.lower().startswith("cancel ")
+               else {"job": engineer.queue(t, "owner")})
     elif args.cmd == "engineer-audit":
         from . import engineer
         out = {"found": engineer.audit(), "jobs": engineer.jobs()[-10:]}
