@@ -94,7 +94,8 @@ jobs:
             echo "coder: Claude Code on FreeLLMAPI's free models"
             npm i -g -s @anthropic-ai/claude-code
             env -u CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_BASE_URL=http://127.0.0.1:3001 ANTHROPIC_AUTH_TOKEN="$LLM_FALLBACK_KEY" \
-              ANTHROPIC_API_KEY="$LLM_FALLBACK_KEY" claude -p "$P" --permission-mode acceptEdits --max-turns 60 \
+              ANTHROPIC_API_KEY="$LLM_FALLBACK_KEY" ANTHROPIC_SMALL_FAST_MODEL=auto \
+              claude -p "$P" --model auto --permission-mode acceptEdits --max-turns 60 \
               --allowedTools "$TOOLS" > "$RUNNER_TEMP/coder.log" 2>&1 || true
           elif [ "$CODER" = "claude" ] && [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
             echo "coder: Claude Code on the owner's subscription (retry)"
