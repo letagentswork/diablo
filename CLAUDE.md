@@ -151,7 +151,15 @@ repos via engineer PRs (needs COMPANY_GH_TOKEN from the StayEdge-06 account) · 
   30-min run: officers first (from 06:00 IST), then the CEO (after all are done, or from 12:00) reads their
   reports, picks up to 3 proposals + 1 own move for the owner's taps, assigns next tasks into inboxes; Monday
   week_plan sets each officer's weekly target, Friday adds a review. `/officer <company> [role: task | on|off role]`.
-- Manual job `ceo-run` (topic = company) runs that company's officers and CEO now. CEO names: Veldora (SOL), Guy Crimson (Social House),
+- **Phase 3 (built 2 Dec)**: `diablo/webtools.py` free research (Agent Reach, then Bing/DuckDuckGo HTML; read via
+  Agent Reach, r.jina.ai or the raw page). Officers `delegate` to their specialists (max 2 each, 4 per company a
+  day): kv `spec_job:<co>:<ts>`; specialists run searches, write cited results into `co_work` (with sources),
+  and notify the officer's inbox; they run after officers and before the CEO. `diablo/board.py`: on the 1st,
+  each company's monthly board report (Chrome PDF via guide_pdf._print, text fallback); manual job
+  `board-report`. Company repos: engineer jobs with `repo` run fix.yml in that repo (clone/push with
+  COMPANY_GH_TOKEN as an http header, never stored), the repo's own tests, always a PR + Ship/Drop tap; CEO
+  "code" moves only appear once the secret exists. Owner creates the token with `scripts/company-token.ps1`.
+- Manual job `ceo-run` (topic = company) runs that company's officers, specialists and CEO now. CEO names: Veldora (SOL), Guy Crimson (Social House),
   Luminous (Offdefault), Milim (SnoutSync), Shuna (StayEdge), Benimaru (Let Agents Work); new companies take
   the next free name from `companies.RESERVE`.
 

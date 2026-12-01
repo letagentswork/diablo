@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime, timezone
 
 from . import db, llm
@@ -106,7 +107,8 @@ COMPANY GOAL: {goal}. THIS WEEK'S TARGET FOR YOU: {week}
 OPEN PROJECTS: {projects}
 YOUR LAST STATUS: {last}
 REQUESTS TO YOU FROM OTHER OFFICERS / THE CEO / THE OWNER: {inbox}
-YOUR RECENT WORK: {recent}
+TEAM'S RECENT WORK: {recent}
+YOUR SPECIALISTS' LATEST RESULTS: {spec_results}
 THE OWNER'S STANDING INSTRUCTIONS: {notes}
 OTHER OFFICERS YOU CAN ASK: {others}
 
@@ -117,8 +119,12 @@ Do today's most useful piece of your job. Return JSON only:
   "proposal": {{"title": "max 80 chars", "why": "expected win, max 160 chars", "kind": "{kinds}",
                "payload": {{"request": "for draft: what to write", "agent": "for agent: one of {agents}",
                             "steps": ["for owner: things only he can do"]{code_fields}}}}} or null,
-  "requests": [{{"to": "one of the other officers' ids", "what": "what you need from them, by when"}}]}}
-Rules: answer the requests in your inbox first. Private work is fine; anything public, any money, any contact
+  "requests": [{{"to": "one of the other officers' ids", "what": "what you need from them, by when"}}],
+  "delegate": [{{"specialist": "one of YOUR SPECIALISTS", "task": "exactly what to find out or produce",
+                "search": ["1-3 web searches they should run, or []"]}}]}}
+Rules: answer the requests in your inbox first. Anything that needs real facts from the web (leads, prices,
+competitors, grants, trends) goes to a specialist with searches; never present guesses as research. At most 2
+requests and 2 delegations. Private work is fine; anything public, any money, any contact
 with a person goes in "proposal" for the owner's tap. Never invent clients, numbers or results. At most 2
 requests."""
 
@@ -195,12 +201,14 @@ def work_log(company: str, limit: int = 6) -> list[dict]:
     return [json.loads(v) for (v,) in rows]
 
 
-def _save_work(company: str, role: str, title: str, output: str) -> None:
+def _save_work(company: str, role: str, title: str, output: str, specialist: str = "", sources=None) -> None:
     now = datetime.now(timezone.utc)
     with db.connect() as conn:
         db.kv_set(conn, f"co_work:{company}:{now.strftime('%Y%m%d%H%M%S%f')}",
-                  json.dumps({"role": role, "title": title[:120], "output": output[:2000],
-                              "at": now.isoformat(timespec="minutes")}, ensure_ascii=False))
+                  json.dumps({"role": role, "title": title[:120], "output": output[:2500],
+                              "at": now.isoformat(timespec="minutes"),
+                              **({"specialist": specialist} if specialist else {}),
+                              **({"sources": sources[:8]} if sources else {})}, ensure_ascii=False))
         old = conn.execute("SELECT key FROM kv WHERE key LIKE ? ORDER BY key DESC LIMIT -1 OFFSET 60",
                            (f"co_work:{company}:%",)).fetchall()
         for (k,) in old:
@@ -234,6 +242,8 @@ def run(c: dict, role: str, today: str) -> str:
     others = [r for r in active(c["id"]) if r != role]
     projects = "; ".join(p["what"][:100] for p in c.get("projects") or [] if p.get("status") == "open") or "none"
     recent = "; ".join(f"{w['role'].upper()}: {w['title']}" for w in work_log(c["id"], 5)) or "none yet"
+    mine = [w for w in work_log(c["id"], 20) if w["role"] == role and w.get("specialist")][:2]
+    spec_results = "\n".join(f"- {w['specialist']}: {w['title']}: {w['output'][:700]}" for w in mine) or "none yet"
     code_fields = (',\n                            "what": "for code: the change", "repo": "for code: a company repo"'
                    if companies.code_access() and c.get("repos") else "")
     out = llm.ask_json(PROMPT.format(
@@ -241,7 +251,7 @@ def run(c: dict, role: str, today: str) -> str:
         judged=spec["judged"], specialists=", ".join(spec["specialists"]), kb=companies._kb(c),
         goal=c.get("goal", "?"), week=o.get("week") or "not set yet", projects=projects,
         last=o.get("status") or "first day", inbox="; ".join(f"{m['from']}: {m['what']}" for m in o.get("inbox") or [])
-        or "none", recent=recent, notes=pa.notes_text() or "none",
+        or "none", recent=recent, spec_results=spec_results, notes=pa.notes_text() or "none",
         others=", ".join(f"{r} ({CATALOG[r]['title']})" for r in others) or "none",
         kinds="|".join(companies.kinds()), agents=", ".join(strategist.AGENTS), code_fields=code_fields), max_tokens=2000)
     o["status"] = str(out.get("status") or "").strip()[:240]
@@ -256,6 +266,10 @@ def run(c: dict, role: str, today: str) -> str:
         with db.connect() as conn:
             props = json.loads(db.kv_get(conn, props_key(c["id"], today)) or "[]")
             db.kv_set(conn, props_key(c["id"], today), json.dumps(props + [{**p, "role": role}], ensure_ascii=False))
+    for d in (out.get("delegate") or [])[:2]:
+        if isinstance(d, dict) and str(d.get("task") or "").strip():
+            delegate(c["id"], role, str(d.get("specialist") or ""), str(d["task"]),
+                     [str(q) for q in (d.get("search") or []) if str(q).strip()][:3], today)
     for r in (out.get("requests") or [])[:2]:
         to = role_of(str((r or {}).get("to") or ""))
         if to and to != role and to in active(c["id"]) and str(r.get("what") or "").strip():
@@ -308,3 +322,63 @@ def command(arg: str) -> str:
     lines = team_text(c)
     return (f"\U0001f465 {c['name']} team (CEO {c.get('ceo', '?')})\n" + ("\n".join(lines) or "No officers yet.")
             + f"\n\nAvailable: {', '.join(r for r in CATALOG if r not in team(c['id']))}")
+
+
+# ---------------------------------------------------------------- specialists (Phase 3)
+
+SPEC_PROMPT = """You are {specialist}, a specialist in the {title}'s team at {company} (Tempest, the owner's group of
+AI-run companies; budget $0). Your officer asked: {task}
+
+WHAT THE COMPANY KNOWS:
+{kb}
+
+WEB RESEARCH YOU RAN (numbered sources; may be empty or noisy):
+{research}
+
+Do the task. Use ONLY facts from the research above or the company knowledge; mark anything else as an
+assumption. Cite sources as [n]. If the research found nothing useful, say so plainly and suggest better searches.
+Return JSON only: {{"title": "what you produced, max 80 chars", "output": "the result, ready to use, max 2200 chars",
+"sources": [numbers of the sources you used]}}"""
+
+MAX_SPEC_PER_DAY = 4
+
+
+def delegate(company: str, role: str, specialist: str, task: str, search: list[str], day: str) -> bool:
+    """An officer hands a job to one of its specialists (queued; runs before the CEO's report)."""
+    names = CATALOG.get(role, {}).get("specialists", [])
+    spec = next((n for n in names if n.lower() == specialist.strip().lower()), names[0] if names else "Specialist")
+    with db.connect() as conn:
+        today_jobs = conn.execute("SELECT COUNT(*) FROM kv WHERE key LIKE ? AND value LIKE ?",
+                                  (f"spec_job:{company}:%", f'%"day": "{day}"%')).fetchone()[0]
+        if today_jobs >= MAX_SPEC_PER_DAY:
+            return False
+        now = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
+        db.kv_set(conn, f"spec_job:{company}:{now}", json.dumps(
+            {"role": role, "specialist": spec, "task": task[:600], "search": search, "day": day, "status": "queued"},
+            ensure_ascii=False))
+    return True
+
+
+def queued_jobs(company: str) -> list[tuple[str, dict]]:
+    with db.connect() as conn:
+        rows = conn.execute("SELECT key, value FROM kv WHERE key LIKE ? ORDER BY key", (f"spec_job:{company}:%",)).fetchall()
+    return [(k, j) for k, j in ((k, json.loads(v)) for k, v in rows) if j.get("status") == "queued"]
+
+
+def run_specialist(c: dict, job_key: str, job: dict) -> str:
+    """Searches the web (free tools), then writes the result for its officer."""
+    from . import companies, webtools
+
+    with db.connect() as conn:  # claim it first: a failure never loops
+        db.kv_set(conn, job_key, json.dumps({**job, "status": "done"}, ensure_ascii=False))
+    research = webtools.research(job.get("search") or []) if job.get("search") else "(no searches asked for)"
+    urls = re.findall(r"^\[(\d+)\] .*? - (https?://\S+)", research, re.M)
+    out = llm.ask_json(SPEC_PROMPT.format(specialist=job["specialist"], title=CATALOG[job["role"]]["title"],
+                                          company=c["name"], task=job["task"], kb=companies._kb(c)[:2500],
+                                          research=research[:9000]), max_tokens=2200)
+    used = {str(n) for n in (out.get("sources") or [])}
+    sources = [u for n, u in urls if n in used] or [u for _, u in urls[:3]]
+    title = str(out.get("title") or job["task"][:80])
+    _save_work(c["id"], job["role"], title, str(out.get("output") or "(nothing found)"), job["specialist"], sources)
+    tell(c["id"], job["role"], f"{job['specialist']} finished: {title} (see your specialists' results)", job["specialist"])
+    return f"{c['name']} {job['specialist']}: {title[:60]}"

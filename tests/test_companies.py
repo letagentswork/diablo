@@ -153,3 +153,85 @@ def test_monday_plan_and_friday_review(monkeypatch, setup, day, want):
     text = [d for m, d in setup if m == "sendMessage"][0]["text"]
     assert want in text
     assert (officers.get("stay", "cro").get("week") == "40 audits, 10 conversations") == (day == 7)
+
+
+def test_officer_delegates_to_a_specialist_who_researches_before_the_ceo(monkeypatch, setup):
+    from diablo import officers, webtools
+
+    officers.seed("stay")
+    for r in ("cmo", "cco", "customer", "cfo"):
+        officers.switch("stay", r, False)
+    searched = []
+    monkeypatch.setattr(webtools, "research", lambda qs: searched.append(qs) or
+                        "SEARCH: x\n[1] Host A - https://airbnb.co.in/rooms/1\n    snippet\n[2] B - https://b.example\n")
+
+    def brain(p, **k):
+        if p.startswith("You are Lead Researcher"):
+            assert "Host A" in p
+            return {"title": "10 Tirupati listings", "output": "1. Host A [1]", "sources": [1]}
+        if "the AI CEO of" in p:
+            assert "10 Tirupati listings" in p  # the CEO sees the specialist's work
+            return {"status": "first leads in"}
+        return {"status": "asked for leads", "delegate": [
+            {"specialist": "lead researcher", "task": "find 10 Tirupati Airbnb listings with few reviews",
+             "search": ["airbnb tirupati"]}, {"specialist": "Nobody", "task": "", "search": []}]}
+
+    monkeypatch.setattr(llm, "ask_json", brain)
+    done = companies.tick() + companies.tick()
+    assert [d.split(":")[0] for d in done][:3] == ["StayEdge CRO", "StayEdge Lead Researcher", "StayEdge"]
+    assert searched == [["airbnb tirupati"]]
+    w = officers.work_log("stay")
+    spec = [x for x in w if x.get("specialist")][0]
+    assert spec["sources"] == ["https://airbnb.co.in/rooms/1"] and spec["role"] == "cro"
+    assert "Lead Researcher finished" in officers.get("stay", "cro")["inbox"][-1]["what"]
+    assert officers.queued_jobs("stay") == []
+
+
+def test_board_report_on_the_first_is_a_pdf_or_text_once(monkeypatch, setup):
+    from diablo import board, officers
+    from diablo.publish import guide_pdf
+
+    monkeypatch.setattr(companies, "_local_now", lambda: datetime(2027, 1, 1, 14, 0, tzinfo=ZoneInfo("Asia/Kolkata")))
+    for cid in ("stay", "socialhouse", "snout", "offdefault", "sol"):
+        officers.seed(cid)
+        for r in officers.active(cid):
+            officers.switch(cid, r, False)
+        with dbmod.connect() as conn:
+            dbmod.kv_set(conn, f"company_day:{cid}", "2027-01-01")  # the daily report is already out
+    seen = {}
+
+    def brain(p, **k):
+        seen["p"] = p
+        return {"headline": "First audits out, no client yet", "numbers": [{"label": "Paying hosts", "value": "0"}],
+                "wins": ["StayEdge OS live"], "next_month": ["CRO: 3 paying hosts"]}
+
+    monkeypatch.setattr(llm, "ask_json", brain)
+    printed = []
+    monkeypatch.setattr(guide_pdf, "_print", lambda src, out: printed.append(src.read_text()) or out.write_bytes(b"%PDF"))
+    done = companies.tick()
+    assert done[0] == "StayEdge: board report 2026-12" and "for 2026-12" in seen["p"]
+    assert any(m == "sendDocument" for m, d in setup) and "First audits out" in printed[0]
+    assert "board report" not in " ".join(companies.tick()[:0])  # no second report for StayEdge
+    assert not board.due(companies.find("stay"), companies._local_now().date())
+    monkeypatch.setattr(guide_pdf, "_print", lambda src, out: (_ for _ in ()).throw(RuntimeError("no chrome")))
+    assert "board report" in board.report(companies.find("snout"), "2026-12")
+    assert any("Wins:" in d.get("text", "") for m, d in setup if m == "sendMessage")
+
+
+def test_company_repo_fix_opens_a_pull_request_that_always_waits_for_ship(monkeypatch, setup):
+    calls = []
+
+    class R:
+        status_code = 201
+
+        def json(self):
+            return {"number": 7}
+
+    monkeypatch.setattr(engineer, "dispatch", lambda: False)
+    monkeypatch.setattr(engineer, "_gh", lambda method, path, repo="", **kw: calls.append((method, path, repo, kw)) or R())
+    job = engineer.queue("Add a pricing section to the homepage", "company", repo="me/site")
+    monkeypatch.setenv("FIX_BASE", "master")
+    assert engineer.finish(job["id"], "fix/1-2", ["app/page.tsx"], 12, True, "Added pricing") == "review"
+    assert calls[0][2] == "me/site" and calls[0][3]["json"]["base"] == "master"
+    assert engineer.get(job["id"])["risk"] == ["company repo: you review every change"]
+    assert any(m == "sendMessage" and "Ship it" in d.get("reply_markup", "") for m, d in setup)

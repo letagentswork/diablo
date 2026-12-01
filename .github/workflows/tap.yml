@@ -21,6 +21,7 @@ jobs:
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       DIABLO_DB_KEY: ${{ secrets.DIABLO_DB_KEY }}   # unlocks data/diablo.db.enc
+      COMPANY_GH_TOKEN: ${{ secrets.COMPANY_GH_TOKEN }}   # company repos: read, pull requests (owner Ships)
       DIABLO_PUBLIC_LOGS: "1"   # public repo: logs show outlines only
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

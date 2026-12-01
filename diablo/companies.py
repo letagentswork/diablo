@@ -347,7 +347,15 @@ def tick(units: int = 3) -> list[str]:
                     o = officers.get(c["id"], role)
                     o["at"] = today  # don't retry all day
                     officers.put(c["id"], role, o)
+        for job_key, job in officers.queued_jobs(c["id"]):  # specialists: real web research for their officers
+            if len(done) >= units:
+                return done
+            try:
+                done.append(officers.run_specialist(c, job_key, job))
+            except Exception as e:  # noqa: BLE001
+                log.warning("%s specialist failed: %s", c["name"], e)
         waiting = [r for r in officers.active(c["id"]) if officers.due(c["id"], r, today, weekday)]
+        waiting += [k for k, _ in officers.queued_jobs(c["id"])]
         if len(done) < units and due(c, today) and now.hour >= 9 and (not waiting or now.hour >= 12):
             with db.connect() as conn:
                 db.kv_set(conn, f"company_day:{c['id']}", today)
@@ -355,6 +363,14 @@ def tick(units: int = 3) -> list[str]:
                 done.append(run_ceo(c, today))
             except Exception as e:  # noqa: BLE001
                 log.warning("CEO of %s failed: %s", c["name"], e)
+        from . import board
+
+        if len(done) < units and not due(c, today) and board.due(c, now.date()):  # the 1st: last month's report
+            board.mark_sent(c, now.date())
+            try:
+                done.append(board.report(c, (now.date().replace(day=1) - timedelta(days=1)).strftime("%Y-%m")))
+            except Exception as e:  # noqa: BLE001
+                log.warning("Board report for %s failed: %s", c["name"], e)
     return done
 
 

@@ -6,7 +6,7 @@ on:
       job:
         description: What to run
         type: choice
-        options: [setup-telegram, orbit-sheet-telegram, run-daily, hourly, status, refs, telegram-check, approve, youtube, research, meta-check, calendar, telegram-test, sheet-sync, listen, comments-check, legal-pages, drive-pdfs, team, health, site-files, longform, approve-later, relay-setup, relay-off, crosspost-retry, gmail-check, make-next, backlog, pa-test, reel-lab, engineer-audit, fix, voices, ceo-run]
+        options: [setup-telegram, orbit-sheet-telegram, run-daily, hourly, status, refs, telegram-check, approve, youtube, research, meta-check, calendar, telegram-test, sheet-sync, listen, comments-check, legal-pages, drive-pdfs, team, health, site-files, longform, approve-later, relay-setup, relay-off, crosspost-retry, gmail-check, make-next, backlog, pa-test, reel-lab, engineer-audit, fix, voices, ceo-run, board-report]
         default: setup-telegram
       topic:
         description: Topic (run-daily), reel link (reel-lab), reel ids (approve)
@@ -24,6 +24,7 @@ jobs:
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       DIABLO_DB_KEY: ${{ secrets.DIABLO_DB_KEY }}   # unlocks data/diablo.db.enc
+      COMPANY_GH_TOKEN: ${{ secrets.COMPANY_GH_TOKEN }}   # company repos: read, pull requests (owner Ships)
       DIABLO_PUBLIC_LOGS: "1"   # public repo: logs show outlines only
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -123,7 +124,7 @@ jobs:
           JOB: ${{ inputs.job }}
           TOPIC: ${{ inputs.topic }}
         run: |
-          if [ "$JOB" = "approve" ] || [ "$JOB" = "approve-later" ] || [ "$JOB" = "youtube" ] || [ "$JOB" = "comments-check" ] || [ "$JOB" = "reel-lab" ] || [ "$JOB" = "fix" ] || [ "$JOB" = "ceo-run" ]; then
+          if [ "$JOB" = "approve" ] || [ "$JOB" = "approve-later" ] || [ "$JOB" = "youtube" ] || [ "$JOB" = "comments-check" ] || [ "$JOB" = "reel-lab" ] || [ "$JOB" = "fix" ] || [ "$JOB" = "ceo-run" ] || [ "$JOB" = "board-report" ]; then
             python -m diablo "$JOB" --topic "$TOPIC"
           elif [ "$JOB" = "research" ]; then
             python -m diablo research $TOPIC

@@ -1,6 +1,8 @@
 name: Diablo fix
-# Diablo's engineer (diablo/engineer.py): a coding agent fixes one job, the full test suite must pass, then
-# safe changes merge on their own and risky ones wait for the owner's tap on Telegram.
+# Diablo's engineer (diablo/engineer.py): a coding agent fixes one job, the tests must pass, then
+# safe changes to Diablo merge on their own and risky ones wait for the owner's tap on Telegram.
+# A job with a company repo (owner/name) is done in THAT repo with COMPANY_GH_TOKEN and always becomes a pull
+# request the owner Ships or Drops; the token is only sent as a header and never written into the checkout.
 on:
   workflow_dispatch:
     inputs:
@@ -46,15 +48,31 @@ jobs:
       - name: Write the job
         env:
           DIABLO_DB_KEY: ${{ secrets.DIABLO_DB_KEY }}
+          FIX_REPO_FILE: ${{ runner.temp }}/repo.txt
         run: |
           # the run that queued this job may still be saving Diablo's memory: wait for it (up to ~5 min)
           for i in $(seq 1 20); do
-            python -m diablo fix-prompt --topic "$JOB" > "$RUNNER_TEMP/prompt.txt" 2>/dev/null && exit 0
+            if python -m diablo fix-prompt --topic "$JOB" > "$RUNNER_TEMP/prompt.txt" 2>/dev/null; then
+              REPO="$(cat "$RUNNER_TEMP/repo.txt" 2>/dev/null)"
+              echo "WORKDIR=$([ -n "$REPO" ] && echo "$RUNNER_TEMP/work" || echo "$GITHUB_WORKSPACE")" >> "$GITHUB_ENV"
+              exit 0
+            fi
             sleep 15; git pull -q --rebase origin main; python -m diablo.vault open || true
           done
           echo "engineer job $JOB never appeared"; exit 1
+      - name: Company repo (only for company jobs)
+        env:
+          COMPANY_GH_TOKEN: ${{ secrets.COMPANY_GH_TOKEN }}
+        run: |
+          REPO="$(cat "$RUNNER_TEMP/repo.txt" 2>/dev/null)"
+          [ -z "$REPO" ] && exit 0
+          [ -z "$COMPANY_GH_TOKEN" ] && { echo "no COMPANY_GH_TOKEN secret"; exit 1; }
+          AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$COMPANY_GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$AUTH"
+          git -c http.https://github.com/.extraheader="$AUTH" clone -q "https://github.com/$REPO.git" "$RUNNER_TEMP/work"
+          git -C "$RUNNER_TEMP/work" symbolic-ref --short HEAD > "$RUNNER_TEMP/base.txt"
       - name: Coding agent (Claude Code with the owner's subscription token, else Gemini CLI on the free key)
-        # Only the coder's own key is visible here: no Telegram, Instagram or money secrets.
+        # Only the coder's own key is visible here: no Telegram, Instagram, GitHub or money secrets.
         timeout-minutes: 25
         continue-on-error: true
         env:
@@ -63,10 +81,11 @@ jobs:
           GEMINI_CLI_TRUST_WORKSPACE: "true"   # headless: let it edit this checkout
         run: |
           P="$(cat "$RUNNER_TEMP/prompt.txt")"
+          cd "$WORKDIR"
           if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
             npm i -g -s @anthropic-ai/claude-code
             claude -p "$P" --permission-mode acceptEdits --max-turns 60 \
-              --allowedTools "Read,Edit,Write,Glob,Grep,Bash(python -m pytest:*),Bash(git diff:*),Bash(git status:*)" \
+              --allowedTools "Read,Edit,Write,Glob,Grep,Bash(python -m pytest:*),Bash(npm test:*),Bash(npm run build:*),Bash(npm install:*),Bash(git diff:*),Bash(git status:*)" \
               > "$RUNNER_TEMP/coder.log" 2>&1 || true
           else
             npm i -g -s @google/gemini-cli
@@ -81,15 +100,46 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DIABLO_DB_KEY: ${{ secrets.DIABLO_DB_KEY }}
+          COMPANY_GH_TOKEN: ${{ secrets.COMPANY_GH_TOKEN }}
         run: |
+          REPO="$(cat "$RUNNER_TEMP/repo.txt" 2>/dev/null)"
+          BR="fix/$JOB-$GITHUB_RUN_ID"
+          if [ -n "$REPO" ]; then
+            # company repo: its own tests/build if it has them; the owner reviews every pull request anyway
+            cd "$RUNNER_TEMP/work"
+            BASE="$(cat "$RUNNER_TEMP/base.txt")"
+            OK=1
+            if [ -f package.json ] && grep -q '"test"' package.json; then
+              (npm ci --silent || npm install --silent) > "$RUNNER_TEMP/tests.log" 2>&1
+              npm test --silent >> "$RUNNER_TEMP/tests.log" 2>&1 || { OK=0; tail -30 "$RUNNER_TEMP/tests.log"; }
+            elif [ -d tests ] && ls tests/*.py >/dev/null 2>&1; then
+              python -m pytest -q > "$RUNNER_TEMP/tests.log" 2>&1 || { OK=0; tail -30 "$RUNNER_TEMP/tests.log"; }
+            fi
+            SUMMARY="$(cat fix_summary.txt 2>/dev/null || tail -c 600 "$RUNNER_TEMP/coder.log")"; rm -f fix_summary.txt
+            git config user.name "diablo-engineer"
+            git config user.email "diablo-bot@users.noreply.github.com"
+            git checkout -q -b "$BR"
+            git add -A . && git reset -q -- .github .env '*.env' 2>/dev/null || true
+            if git commit -qm "Diablo fix #$JOB"; then
+              AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$COMPANY_GH_TOKEN" | base64 -w0)"
+              echo "::add-mask::$AUTH"
+              git -c http.https://github.com/.extraheader="$AUTH" push -q origin "$BR" || true
+            fi
+            FILES="$(git diff --name-only "$BASE" "$BR" | paste -sd, -)"
+            LINES="$(git diff --numstat "$BASE" "$BR" | awk '{s+=$1+$2} END {print s+0}')"
+            cd "$GITHUB_WORKSPACE"
+            TESTS_OK=$OK FIX_BRANCH="$BR" FIX_BASE="$BASE" FIX_FILES="$FILES" FIX_LINES="$LINES" FIX_SUMMARY="$SUMMARY" \
+              python -m diablo fix-finish --topic "$JOB"
+            exit 0
+          fi
           git restore --staged --worktree -- data .github 2>/dev/null || true
           # the tests never get this run's keys (they once messaged Telegram / started a real fix run)
-          OK=0; env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID -u GITHUB_TOKEN -u GITHUB_REPOSITORY -u DIABLO_DB_KEY             python -m pytest -q > "$RUNNER_TEMP/tests.log" 2>&1 && OK=1 || tail -30 "$RUNNER_TEMP/tests.log"
+          OK=0; env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID -u GITHUB_TOKEN -u GITHUB_REPOSITORY -u DIABLO_DB_KEY \
+            -u COMPANY_GH_TOKEN python -m pytest -q > "$RUNNER_TEMP/tests.log" 2>&1 && OK=1 || tail -30 "$RUNNER_TEMP/tests.log"
           git checkout -- data/ 2>/dev/null; python -m diablo.vault open   # the tests wrote to the memory: start clean
           SUMMARY="$(cat fix_summary.txt 2>/dev/null || tail -c 600 "$RUNNER_TEMP/coder.log")"; rm -f fix_summary.txt
           git config user.name "diablo-engineer"
           git config user.email "diablo-bot@users.noreply.github.com"
-          BR="fix/$JOB-$GITHUB_RUN_ID"
           git checkout -q -b "$BR"
           git add -A . && git reset -q -- data .github 2>/dev/null || true
           if git commit -qm "Diablo fix #$JOB"; then git push -q origin "$BR" || true; fi
@@ -103,6 +153,7 @@ jobs:
         env:
           DIABLO_DB_KEY: ${{ secrets.DIABLO_DB_KEY }}
         run: |
+          cd "$GITHUB_WORKSPACE"
           git checkout -q main 2>/dev/null || true
           git config user.name "diablo-bot"
           git config user.email "diablo-bot@users.noreply.github.com"

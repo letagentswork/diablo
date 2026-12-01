@@ -225,6 +225,13 @@ def send_video(path: str, caption: str, buttons=None) -> str:
     return (msg.get("video") or msg.get("document") or {}).get("file_id", "")
 
 
+def send_document(path: str, caption: str = "") -> dict:
+    """A file (PDF report, CSV) as a Telegram document."""
+    with open(path, "rb") as f:
+        return _call("sendDocument", {"chat_id": env("TELEGRAM_CHAT_ID"), "caption": caption[:1000]},
+                     files={"document": (Path(path).name, f)})
+
+
 def send_photos(paths: list[str], caption: str = "") -> None:
     media, files = [], {}
     for i, p in enumerate(paths[:10]):
