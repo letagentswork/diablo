@@ -162,7 +162,7 @@ def test_build_moves_go_to_the_engineer(sent, monkeypatch):
         dbmod.kv_set(conn, engineer.KV, "[]")
     strategist.execute({"kind": "build", "what": "SnoutSync waitlist page"})
     assert engineer.jobs()[-1]["what"] == "SnoutSync waitlist page"
-    assert "engineer" in sent[-1][0]
+    assert "Job #" in sent[-1][0]
 
 
 # ---------------------------------------------------------------- watchdog
