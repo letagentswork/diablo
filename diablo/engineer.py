@@ -60,13 +60,21 @@ def _now() -> datetime:
 
 
 def jobs() -> list[dict]:
+    """One kv row per job (eng_job:<id>), so two runs saving at once merge instead of overwriting each other."""
     with db.connect() as conn:
-        return json.loads(db.kv_get(conn, KV) or "[]")
+        legacy = json.loads(db.kv_get(conn, KV) or "[]")
+        if legacy:  # old single-row list: split it once
+            for j in legacy:
+                db.kv_set(conn, f"eng_job:{j['id']:06d}", json.dumps(j))
+            db.kv_set(conn, KV, "")
+        rows = conn.execute("SELECT value FROM kv WHERE key LIKE 'eng_job:%' ORDER BY key").fetchall()
+    return [json.loads(r[0]) for r in rows if r[0]]
 
 
 def _save(items: list[dict]) -> None:
     with db.connect() as conn:
-        db.kv_set(conn, KV, json.dumps(items[-80:]))
+        for j in items:
+            db.kv_set(conn, f"eng_job:{j['id']:06d}", json.dumps(j))
 
 
 def _norm(text: str) -> str:
@@ -78,13 +86,11 @@ def get(job_id: int) -> dict | None:
 
 
 def _update(job_id: int, **kw) -> dict | None:
-    items = jobs()
-    for j in items:
-        if j["id"] == job_id:
-            j.update(kw)
-            _save(items)
-            return j
-    return None
+    j = get(job_id)
+    if j:
+        j.update(kw)
+        _save([j])
+    return j
 
 
 def queue(what: str, source: str = "diablo", detail: str = "", start: bool = True) -> dict:
@@ -98,7 +104,7 @@ def queue(what: str, source: str = "diablo", detail: str = "", start: bool = Tru
             return j
     job = {"id": max([j["id"] for j in items] or [0]) + 1, "what": what[:500], "detail": detail[:2000],
            "source": source, "status": "queued", "tries": 0, "at": _now().isoformat(timespec="seconds")}
-    _save(items + [job])
+    _save([job])
     if start:
         dispatch()
     return job
@@ -127,7 +133,7 @@ def dispatch() -> bool:
     for j in items:  # a fix run that died never reported back: try that job again
         if j["status"] == "working" and datetime.fromisoformat(j.get("started", j["at"])) <= stale:
             j["status"] = "queued" if j["tries"] < 2 else "failed"
-    _save(items)
+            _save([j])
     if any(j["status"] == "working" for j in items):
         return False
     nxt = next((j for j in items if j["status"] == "queued"), None)
