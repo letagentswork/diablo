@@ -6,7 +6,7 @@ on:
       job:
         description: What to run
         type: choice
-        options: [setup-telegram, orbit-sheet-telegram, run-daily, hourly, status, refs, telegram-check, approve, youtube, research, meta-check, calendar, telegram-test, sheet-sync, listen, comments-check, legal-pages, drive-pdfs, team, health, site-files, longform, approve-later, relay-setup, relay-off, crosspost-retry, gmail-check, make-next, backlog, pa-test, reel-lab, engineer-audit, fix, voices, ceo-run, board-report, company-check]
+        options: [setup-telegram, orbit-sheet-telegram, run-daily, hourly, status, refs, telegram-check, approve, youtube, research, meta-check, calendar, telegram-test, sheet-sync, listen, comments-check, legal-pages, drive-pdfs, team, health, site-files, longform, approve-later, relay-setup, relay-off, crosspost-retry, gmail-check, make-next, backlog, pa-test, reel-lab, engineer-audit, fix, voices, ceo-run, board-report, company-check, claude-check]
         default: setup-telegram
       topic:
         description: Topic (run-daily), reel link (reel-lab), reel ids (approve)
@@ -119,6 +119,15 @@ jobs:
         with:
           path: ~/.cache/huggingface
           key: whisper-base-en
+      - name: Claude check (only for the claude-check job)
+        if: inputs.job == 'claude-check'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] && { echo "claude: no token secret"; exit 0; }
+          npm i -g -s @anthropic-ai/claude-code
+          OUT="$(cd "$RUNNER_TEMP" && claude -p "Reply with just OK" --max-turns 1 2>&1 || true)"
+          if echo "$OUT" | grep -qi "Failed to authenticate\|invalid\|401"; then echo "claude: token REFUSED"; else echo "claude: signed in, answered: $(echo "$OUT" | head -c 40)"; fi
       - name: Run the chosen job
         env:
           JOB: ${{ inputs.job }}
@@ -132,7 +141,7 @@ jobs:
             python -m diablo refs --topic "$TOPIC"
           elif [ "$JOB" = "run-daily" ] && [ -n "$TOPIC" ]; then
             python -m diablo run-daily --topic "$TOPIC"
-          else
+          elif [ "$JOB" != "claude-check" ]; then
             python -m diablo "$JOB"
           fi
       - name: Save Diablo's memory
