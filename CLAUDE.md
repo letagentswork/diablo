@@ -33,6 +33,11 @@ simple English, and never make them paste secrets in chat.
 | `longform.yml` | nightly | Veyron's long YouTube video |
 | `security.yml` | Sunday | Strix security check of this code (report on Telegram) |
 
+Each workflow has its own concurrency group (GitHub cancels an older *waiting* run in a group, which used to
+drop the 2-hourly check or the daily reels when a tap came in); `manual.yml` has none. Runs may save at the same
+time: the memory merges row by row, so keep state one row per item (e.g. engineer jobs `eng_job:<id>`), not one
+big JSON row. The 30-minute check leaves messages younger than 3 min to the tap run.
+
 State lives in **`data/diablo.db`** (SQLite) but only **`data/diablo.db.enc`** is committed (`diablo/vault.py`,
 Fernet, key = secret `DIABLO_DB_KEY`; owner's backup copy at `~/.diablo/db.key`). Workflows run
 `python -m diablo.vault open` first and `seal` in "Save Diablo's memory". Merge driver `diablovault` decrypts and
