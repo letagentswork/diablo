@@ -103,3 +103,25 @@ def test_reel_lab_keeps_every_open_reel_and_builds_go_to_the_one_he_means(monkey
     seen.clear()
     reel_lab.build("Build all two")  # the queued job is shown as already with the engineer
     assert "already_with_engineer" in seen["p"] and "Viral-pattern skill" in seen["p"]
+
+
+def test_merge_survives_the_same_row_added_on_both_sides_under_a_unique_rule(tmp_path):
+    import shutil
+    import sqlite3
+
+    from diablo import dbmerge
+
+    base = tmp_path / "o.db"
+    with sqlite3.connect(base) as c:
+        c.execute("CREATE TABLE crossposts (id INTEGER PRIMARY KEY, reel_id INT, platform TEXT, status TEXT, "
+                  "UNIQUE(reel_id, platform))")
+    cur, other = tmp_path / "a.db", tmp_path / "b.db"
+    shutil.copy(base, cur)
+    shutil.copy(base, other)
+    with sqlite3.connect(cur) as c:
+        c.execute("INSERT INTO crossposts VALUES (1, 9, 'threads', 'queued')")
+    with sqlite3.connect(other) as c:
+        c.execute("INSERT INTO crossposts VALUES (1, 9, 'threads', 'posted')")
+    dbmerge.merge(str(base), str(cur), str(other))
+    with sqlite3.connect(cur) as c:
+        assert c.execute("SELECT status FROM crossposts").fetchall() == [("posted",)]

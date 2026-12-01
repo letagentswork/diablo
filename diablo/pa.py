@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from . import db, hq
 from .config import settings
@@ -190,7 +190,34 @@ def office() -> dict:
             a.pop(k, None)
     snap["tempest"] = tempest()
     snap["activity"] = activity()
+    try:  # every company's CEO and officers: the 3D world puts them in their island's office
+        from . import officers
+
+        extra, links = officers.office_agents()
+        snap["agents"] = snap.get("agents", []) + extra
+        snap["links"] = (snap.get("links") or []) + links[:40]
+        snap["work_today"] = work_today()
+    except Exception as e:  # noqa: BLE001 - the HQ page must never fail over this
+        log.warning("Company agents for HQ failed: %s", e)
     return snap
+
+
+def work_today(limit: int = 24) -> list[dict]:
+    """What the agents and the company officers produced in the last day: who, what, a short preview."""
+    from . import companies, officers, standing
+
+    since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    items = [{"who": d["agent"].title(), "title": d.get("title", ""), "text": hq.scrub(d.get("output", ""), 220),
+              "at": d.get("at")} for d in standing.recent(20) if str(d.get("at") or "") >= since[:16]]
+    for c in companies.all():
+        if c["id"] in companies.NOT_RUN:
+            continue
+        for w in officers.work_log(c["id"], 8):
+            if str(w.get("at") or "") >= since[:16]:
+                who = f"{c['name']} {w.get('specialist') or w['role'].upper()}"
+                items.append({"who": who, "title": w["title"], "text": hq.scrub(w["output"], 220), "at": w.get("at"),
+                              **({"sources": len(w["sources"])} if w.get("sources") else {})})
+    return sorted(items, key=lambda x: x.get("at") or "", reverse=True)[:limit]
 
 
 def activity(limit: int = 15) -> list[dict]:

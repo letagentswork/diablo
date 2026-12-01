@@ -186,7 +186,10 @@ def _learn_prompt(source: str) -> str:
 def analyse(video: Path, caption: str = "", post: str = "") -> dict:
     """Gemini watches the video. Tries several video models (each has its own free allowance and load)."""
     data = base64.b64encode(shrink(video).read_bytes()).decode()
-    extra = (f"\nThe post's own caption: {post}" if post else "") + (f"\nThe owner's note: {caption}" if caption else "")
+    extra = (f"\nThe post's own caption: {post}" if post else "") + (
+        f"\nTHE OWNER'S INSTRUCTION WITH THIS REEL (he already decided: your first build must be exactly this, "
+        f"adapted to Tempest; ask nothing about it): {caption}" if is_instruction(caption)
+        else f"\nThe owner's note: {caption}" if caption else "")
     prompt = _learn_prompt(WATCH_SOURCE.format(caption=extra))
     models = (settings().get("reel_lab", {}) or {}).get("models") or VIDEO_MODELS
     text = llm._gemini(prompt, "You analyse short-form video for a growth team. JSON only.", models[0], 2500, True,
@@ -379,8 +382,24 @@ def start(url: str | None = None, file_id: str | None = None, caption: str = "",
         _clear_retry()
     lab.update(url=url or "", status="asking", at=datetime.now(timezone.utc).isoformat())
     _save(lab)
+    if is_instruction(caption) and not retry:  # he said what he wants: build it, don't ask him questions
+        lab["questions"] = []
+        _save(lab)
+        reply = build(caption)
+        telegram.send(f"\U0001f52c Watched it. {str(lab.get('lesson', ''))[:220]}\n\nDoing what you asked: {caption[:200]}\n\n{reply}")
+        return "building"
     telegram.send(message(lab, rewatched=retry))
     return "asked"
+
+
+ACTION_WORDS = ("create", "build", "make", "add", "do ", "set up", "setup", "implement", "copy", "clone", "replicate",
+                "recreate", "integrate", "put ", "turn ", "use this", "like this", "like the reel", "same as", "for our")
+
+
+def is_instruction(text: str) -> bool:
+    """The owner's words with a reel tell Diablo what to build (vs. a bare link or 'look at this')."""
+    t = " " + " ".join(str(text or "").lower().split()) + " "
+    return len(t.split()) >= 4 and any(w in t for w in ACTION_WORDS)
 
 
 

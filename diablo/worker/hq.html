@@ -94,7 +94,39 @@ function render(d) {
     app.append(cg);
   }
 
-  const agents = (o.agents || []).filter((a, i, all) => all.findIndex((b) => b.key === a.key) === i);
+  const everyone = (o.agents || []).filter((a, i, all) => all.findIndex((b) => b.key === a.key) === i);
+  const teams = {};
+  for (const a of everyone) if (a.company) (teams[a.company] = teams[a.company] || []).push(a);
+  const names = Object.fromEntries((o.tempest || []).map((t) => [t.id, t.name]));
+  if (Object.keys(teams).length) {
+    app.append($("h2", null, "Company teams"));
+    for (const [cid, list] of Object.entries(teams)) {
+      const on = list.filter((a) => a.built !== false), off = list.length - on.length;
+      const box = $("div", "card");
+      box.append($("b", null, `${names[cid] || cid} · ${on.length} working${off ? ` · ${off} switched off` : ""}`));
+      for (const a of on) {
+        const r = $("div", "row");
+        const appr = (a.approvals || []).length;
+        r.append($("span", null, `${a.status === "working" ? "🟢" : "⚪"} ${a.name}: ${a.task || ""}`), $("span", "r", appr ? `${appr} for you` : ""));
+        box.append(r);
+      }
+      app.append(box);
+    }
+  }
+  const work = o.work_today || [];
+  if (work.length) {
+    app.append($("h2", null, "Work done today"));
+    const box = $("div", "card");
+    for (const w of work.slice(0, 14)) {
+      const r = $("div", "row");
+      const left = $("span"); left.append($("b", null, w.who + ": "), document.createTextNode(w.title + (w.sources ? ` (${w.sources} sources)` : "")));
+      if (w.text) left.append($("div", "t", w.text));
+      r.append(left, $("span", "r", w.at ? ago(d.now - Date.parse(w.at)) : ""));
+      box.append(r);
+    }
+    app.append(box);
+  }
+  const agents = everyone.filter((a) => !a.company);
   const rank = { dying:0, problem:1, at_risk:2, "waiting-setup":4, idle:5, working:6, thriving:7 };
   const bad = agents.filter((a) => ["dying", "problem", "at_risk"].includes(a.vital || a.status));
   const good = agents.filter((a) => (a.score || 0) > 0).sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 3);

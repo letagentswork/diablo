@@ -30,3 +30,12 @@ HUMANIZER_RULES = """Remove AI writing tells without changing any fact, number, 
 - Stock AI words (delve, unleash, game-changer, seamless, supercharge, elevate, unlock, robust, leverage).
 - Inflated significance and sales language; passive voice with missing subjects.
 Vary sentence length. Say each point plainly, the way a person talks."""
+
+# From the reel lab (Kallaway-style retention, owner-approved builds 70451/70452): keep them watching to the end.
+RETENTION_RULES = """Keep them watching after the hook:
+- Story arc: hook (the promise) -> stakes (why it matters to them) -> the turn (the surprising part) -> payoff
+  (deliver exactly what the hook promised) -> one clear call to action. No section without a job.
+- Re-hook every 7-10 seconds: a new question, a number, a "but here's the catch", or a visible change on screen.
+- Open a loop before closing the previous one (tease step 3 while showing step 2); close every loop by the end.
+- Cut anything that doesn't move the viewer toward the payoff; the payoff comes before the CTA, never after."""
+

@@ -222,3 +222,18 @@ def test_backup_brain_uses_the_worker_until_freellmapi_has_keys(sent, monkeypatc
     assert os.environ["LLM_FALLBACK_URL"] == "https://w.dev/v1" and os.environ["LLM_FALLBACK_KEY"] == relay.secret()
     monkeypatch.setattr(relay, "url", lambda: None)
     assert backup_brain.up()["backup_brain"].startswith("off")
+
+
+def test_reel_with_an_instruction_is_built_without_questions(sent, monkeypatch, tmp_path):
+    vid = tmp_path / "r.mp4"
+    vid.write_bytes(b"x")
+    monkeypatch.setattr(reel_lab, "fetch_link", lambda url, d: vid)
+    monkeypatch.setattr(reel_lab, "analyse", lambda video, caption="", post="": dict(ANALYSIS))
+    built = []
+    monkeypatch.setattr(reel_lab, "build", lambda answers: built.append(answers) or "With my engineer: #1 Agent office")
+    out = reel_lab.start(url="https://www.instagram.com/reel/X/",
+                         caption="Create a workspace like the reel for agents in each company island")
+    assert out == "building" and built == ["Create a workspace like the reel for agents in each company island"]
+    text = " ".join(str(s) for s in sent)
+    assert "Doing what you asked" in text and "Tell me" not in text
+    assert reel_lab.start(url="https://www.instagram.com/reel/Y/", caption="") == "asked"  # a bare link still asks

@@ -56,6 +56,8 @@ Rules:
 - The visual changes on every spoken line; nothing on screen is static.
 - The viewer is the main character, the tool is the vehicle.
 {humanizer}
+
+{retention}
 {feedback}
 Return JSON:
 {{"title": str (YouTube Shorts title, max 70 chars),
@@ -211,7 +213,7 @@ def write(reel_id: int) -> dict:
                     lessons=("\n".join(f"- {l}" for l in lessons) or "- (none yet)") + _planner_notes(),
                     seconds=c["target_seconds"], max_words=c["max_words"], min_words=c.get("min_words", 90),
                     scene_rules=scene_rules(), scene_schema=scene_schema(),
-                    feedback=feedback, checklist=craft.HOOK_CHECKLIST, humanizer=craft.HUMANIZER_RULES,
+                    feedback=feedback, checklist=craft.HOOK_CHECKLIST, humanizer=craft.HUMANIZER_RULES, retention=craft.RETENTION_RULES,
                 ),
                 tier="smart",
                 max_tokens=3000,

@@ -72,21 +72,28 @@ async function hqFromGitHub(tok) {
 async function hqFromUrl(url) {
   let r;
   try { r = await fetch(new URL(url, location.href), { cache: 'no-store' }); } catch (e) { throw new Error("Couldn't load " + url); }
-  if (!r.ok) throw new Error(`Couldn't load the data (${r.status})`);
-  return r.json();
+  if (!r.ok) throw new Error(r.status === 403 ? 'Open the world from your HQ link (it carries your key).' : `Couldn't load the data (${r.status})`);
+  const j = await r.json();
+  return j && j.office ? j.office : j;  // the Worker's /hq/data wraps office.json
 }
 
 // ---------------- small lookups ----------------
+const hqLook = (key) => AGENT_LOOK[key] || (String(key).includes('-') ? AGENT_LOOK['role:' + String(key).split('-').pop()] : null) || null;
 const hqAgent = (key) => (hq.data?.agents || []).find((a) => a.key === key) || null;
 const hqName = (key) => key === '*' ? 'Everyone' : hqAgent(key)?.name || (key ? key[0].toUpperCase() + key.slice(1) : '');
-function hqIslandOf(key) { for (const isl of LAYOUT.islands) if (isl.agents.includes(key)) return isl.id; return LAYOUT.fallbackIsland; }
+function hqIslandOf(key) {
+  for (const isl of LAYOUT.islands) if (isl.agents.includes(key)) return isl.id;
+  const pre = String(key).split('-')[0];  // a newly switched-on officer ('stay-cto') joins its company's island
+  if (String(key).includes('-') && LAYOUT.islands.some((i) => i.id === pre)) return pre;
+  return LAYOUT.fallbackIsland;
+}
 function hqTitle(a) {
-  const look = AGENT_LOOK[a.key];
+  const look = hqLook(a.key);
   if (look?.title) return look.title;
   const head = String(a.role || '').split(':')[0];
   return head && head.length <= 24 && head !== a.role ? head : String(a.role || 'Agent').split(' ').slice(0, 3).join(' ');
 }
-function hqAccent(key, i) { return AGENT_LOOK[key]?.accent || AGENT_PALETTE[i % AGENT_PALETTE.length]; }
+function hqAccent(key, i) { return hqLook(key)?.accent || AGENT_PALETTE[i % AGENT_PALETTE.length]; }
 
 // ---------------- (Tempest) companies: each kingdom's CEO and its "common enemy" goal ----------------
 // HQ_DEF.COMPANIES: [{ id (island id), name, ceo (agent key), ceoName, goal, unit, current, target, metric?, url?, lines[], settingUp? }]
@@ -102,7 +109,7 @@ function hqCompanyNums(c) {
 const HQ_WORDS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 function hqFill(t, c) { const n = c ? hqCompanyNums(c) : { cur: 0, target: 0 }; return String(t).replace('{Cur}', HQ_WORDS[n.cur] || fmtInt(n.cur)).replace('{cur}', fmtInt(n.cur)).replace('{target}', fmtInt(n.target)).replace('{n}', String(asks.length)); }
 function hqLine(key) {
-  const look = AGENT_LOOK[key], lines = look?.lines; if (!lines?.length) return '';
+  const look = hqLook(key), lines = look?.lines; if (!lines?.length) return '';
   const i = Math.floor((Date.now() / 1000 + (hash(key) % 7)) / 9) % lines.length;
   return hqFill(lines[i], HQ_COMPANIES.find((c) => c.ceo === key));
 }
@@ -164,7 +171,7 @@ function hqWorkKind(key) {
   return hq.kinds.get(key);
 }
 function hqAgentDoc(a, i, parent, now) {
-  const look = AGENT_LOOK[a.key] || {}, appr = (a.approvals || []).filter((x) => !hq.decided.has(String(x.id)));
+  const look = hqLook(a.key) || {}, appr = (a.approvals || []).filter((x) => !hq.decided.has(String(x.id)));
   const out = { id: a.key, agentKey: a.key, name: a.name, role: a.role, type: 'orbit', parent, accent: hqAccent(a.key, i), prop: look.prop || '', title: hqTitle(a), ceo: !!look.ink || !!look.ceo || a.key === 'diablo',
     palette: look.palette || null, scarf: look.scarf || 'full', outfit: look.outfit || '', persona: look.persona || '', speech: !!look.lines?.length, loud: !!look.loud,
     activity: (look.lines?.length ? hqLine(a.key) : '') || a.task || '', activitySince: now, tools: (a.counts?.sent || 0) + (a.counts?.received || 0) };
@@ -276,6 +283,11 @@ async function hqLoad() {
   uiDirty = true;
 }
 function hqIngest(d) {
+  for (const t of d.tempest || []) {  // live goal and numbers per company (Diablo's registry)
+    const c = hqCompany(t.id); if (!c) continue;
+    c.live = { current: t.current ?? c.current, target: t.target ?? c.target };
+    if (t.goal && c.metric !== 'followers') c.goal = t.goal;
+  }
   d.agents = [...(d.agents || []).filter((a) => !a?.tempestCeo), ...hqCeoAgents(d)]; // (Tempest) each kingdom's CEO
   const prev = hq.data, first = !prev;
   hq.data = d; hq.loadedAt = Date.now();
@@ -656,7 +668,7 @@ hqBuildCompanies();
 if (HQ_DECORATE) { try { HQ_DECORATE({ THREE, scene, LAYOUT, THEME, hall, city, makeIslandBase, makeTree, makeLamp, stdMat, glowMat, canvasTex, signTex, mergeStatic, CSS2DObject, clockT }); } catch (e) { console.error('variant decorate failed', e); } }
 window.__hq = { fx: { glitter, puffs, confetti }, THREE, hqErrand, errand, HQ_COMPANIES, hqBot, hq, city, director, transit, selectBot, selectDistrict, overview, camera, controls, renderer, scene, setReel, setSafe, setNums, setTime, hqCheer, hqUseMode, simulate, msgr, hall, setTowerFloors };
 {
-  const dataUrl = QS.get('data');
+  const dataUrl = QS.get('data') || (QS.get('k') ? '/hq/data?k=' + encodeURIComponent(QS.get('k')) : '');
   const m = location.hash === '#demo' ? 'demo' : dataUrl ? 'url' : hqStore.get('hq_mode') === 'github' && hqStore.get('hq_token') ? 'github' : 'demo';
   hqUseMode({ mode: m, url: dataUrl || '' });
 }

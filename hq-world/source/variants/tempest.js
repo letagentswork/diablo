@@ -14,6 +14,8 @@ const TEMPEST_LAW_DESKS = [[0, 5.5],
   [-4.9, 3.2], [-3.3, 3.2], [-0.8, 3.2], [0.8, 3.2], [3.3, 3.2], [4.9, 3.2],
   [-4.9, 1.0], [-3.3, 1.0], [-0.8, 1.0], [0.8, 1.0], [3.3, 1.0], [4.9, 1.0]];
 const TEMPEST_ONE_DESK = [[0, 3.9]];
+// a company office: the CEO's desk in front, the officers in two rows of three (more join the spare spots)
+const TEMPEST_TEAM_DESKS = [[0, 5.5], [-3.3, 3.2], [0, 3.2], [3.3, 3.2], [-3.3, 1.0], [0, 1.0], [3.3, 1.0]];
 const TEMPEST_PALACE_R = 20;   // the palace island, with its outer garden ring
 const TEMPEST_PROM_R = 12.6;   // the palace promenade the butler walks round
 
@@ -35,28 +37,52 @@ const HQ_VARIANT_DEF = {
     reelWord: 'islands',
     islands: [
       { id: 'palace', name: "Founder's Palace · You", sub: 'Diablo, your butler', agents: ['diablo'], hue: 0x3dffb3, a: 0, r: 0.01, style: 'palace', desks: TEMPEST_ONE_DESK, floors: 2, labelY: 34, noStation: true, outer: TEMPEST_PALACE_R },
-      { id: 'sol', name: 'Sol Ventures', agents: ['veldora'], hue: 0xf2c14e, a: -68, r: 72, desks: TEMPEST_ONE_DESK, floors: 8, outer: 23 },
+      { id: 'sol', name: 'SOL Ventures', agents: ['veldora', 'sol-cfo', 'sol-clo', 'sol-fundraising'], hue: 0xf2c14e, a: -68, r: 72, desks: TEMPEST_TEAM_DESKS, seatAll: true, floors: 8, outer: 23 },
       { id: 'content', name: 'Let Agents Work', agents: ['benimaru', 'senna', 'monza', 'ultima', 'carrera', 'chiron', 'miura', 'huayra', 'zonda', 'veyron', 'enzo', 'valkyrie'], hue: 0x5fd6a8, a: 58, r: 68, desks: TEMPEST_LAW_DESKS, seatAll: true, floors: 5, noKiosk: true },
-      { id: 'snout', name: 'SnoutSync', agents: ['milim'], hue: 0xff8fc0, a: 124, r: 68, desks: TEMPEST_ONE_DESK, floors: 4 },
-      { id: 'stay', name: 'StayEdge', agents: ['shuna'], hue: 0xb7a2ec, a: -128, r: 68, desks: TEMPEST_ONE_DESK, floors: 3, dim: true },
-      { id: 'offdefault', name: 'Offdefault', agents: ['testarossa'], hue: 0xff6f9f, a: -54, r: 116, scale: 0.7, desks: TEMPEST_ONE_DESK, floors: 2, noStation: true, noHomes: true, parent: 'sol' },
+      { id: 'snout', name: 'SnoutSync', agents: ['milim', 'snout-fundraising', 'snout-cfo', 'snout-cpo', 'snout-cmo', 'snout-partnerships', 'snout-clo'], hue: 0xff8fc0, a: 124, r: 68, desks: TEMPEST_TEAM_DESKS, seatAll: true, floors: 4 },
+      { id: 'stay', name: 'StayEdge', agents: ['shuna', 'stay-cro', 'stay-cmo', 'stay-cco', 'stay-customer', 'stay-cfo'], hue: 0xb7a2ec, a: -128, r: 68, desks: TEMPEST_TEAM_DESKS, seatAll: true, floors: 3 },
+      { id: 'socialhouse', name: 'Social House', agents: ['guycrimson', 'socialhouse-cro', 'socialhouse-cmo', 'socialhouse-cco', 'socialhouse-coo', 'socialhouse-customer', 'socialhouse-cfo'], hue: 0x7ad8ff, a: -96, r: 120, scale: 0.8, desks: TEMPEST_TEAM_DESKS, seatAll: true, floors: 3, noHomes: true, parent: 'sol' },
+      { id: 'offdefault', name: 'Offdefault', agents: ['luminous', 'testarossa', 'offdefault-cro', 'offdefault-cmo', 'offdefault-cpo', 'offdefault-cto', 'offdefault-cfo'], hue: 0xff6f9f, a: -40, r: 122, scale: 0.8, desks: TEMPEST_TEAM_DESKS, seatAll: true, floors: 2, noStation: true, noHomes: true, parent: 'sol' },
     ],
     fallbackIsland: 'content',
     companies: [
-      { id: 'social', name: 'Social House', note: 'Sol Ventures', office: true, hue: 0x7ad8ff, a: -93, r: 112, scale: 0.62, y: 0, parent: 'sol' },
       { id: 'next', name: 'Your next company', note: 'CEO to be chosen', empty: true, signSub: 'CEO TO BE CHOSEN', hue: 0xf6f4ee, a: 180, r: 64, scale: 0.72, y: 0 },
     ],
-    errands: ['sol', 'content', 'snout', 'stay'],
+    errands: ['sol', 'content', 'snout', 'stay', 'socialhouse', 'offdefault'],
     camera: { introFrom: [-160, 300, 470], introTo: [-22, 200, 200], overview: 1.42, elev: 0.86, portrait: 1.6, portraitElev: 1.0, targetY: -4, targetX: -22, targetZ: 10 },
   },
-  COMPANIES: [
-    { id: 'sol', name: 'Sol Ventures', ceo: 'veldora', ceoName: 'Veldora', goal: '10 clients or die', unit: 'clients', current: 3, target: 10, url: '' },
+  COMPANIES: [  // numbers and goals are replaced by Diablo's live data (office.json tempest[]) when connected
+    { id: 'sol', name: 'SOL Ventures', ceo: 'veldora', ceoName: 'Veldora', goal: 'Group structure, registrations, grants', unit: '', current: 0, target: 1 },
     { id: 'content', name: 'Let Agents Work', ceo: 'benimaru', ceoName: 'Benimaru', goal: '1,000 followers or die', unit: 'followers', current: 37, target: 1000, metric: 'followers' },
-    { id: 'snout', name: 'SnoutSync', ceo: 'milim', ceoName: 'Milim', goal: '1,000 users or die', unit: 'users', current: 120, target: 1000, url: '' },
-    { id: 'stay', name: 'StayEdge', ceo: 'shuna', ceoName: 'Shuna', goal: 'First 10 customers or die', unit: 'customers', current: 0, target: 10, settingUp: true, url: '' },
-    { id: 'offdefault', name: 'Offdefault', note: "Testarossa's desk", parentName: 'part of Sol Ventures' },
+    { id: 'snout', name: 'SnoutSync', ceo: 'milim', ceoName: 'Milim', goal: 'Launch in 5 cities, Jan 2027', unit: 'verified businesses', current: 0, target: 500 },
+    { id: 'stay', name: 'StayEdge', ceo: 'shuna', ceoName: 'Shuna', goal: 'First 10 paying hosts', unit: 'customers', current: 0, target: 10 },
+    { id: 'socialhouse', name: 'Social House', ceo: 'guycrimson', ceoName: 'Guy Crimson', goal: 'Monthly retainers', unit: 'clients', current: 0, target: 10, parentName: 'part of SOL Ventures' },
+    { id: 'offdefault', name: 'Offdefault', ceo: 'luminous', ceoName: 'Luminous', goal: 'First client projects', unit: 'clients', current: 0, target: 5, parentName: 'part of SOL Ventures' },
   ],
   AGENT_LOOK: {
+    guycrimson: { accent: '#D9324A', prop: 'megaphone', title: 'CEO · Social House', ceo: true, outfit: 'commander', persona: 'commander', scarf: 'collar',
+      palette: { shell: 0x2b1d22, belly: 0xb3263c, joint: 0x1d1418, beak: 0xf2b43c, speck: 0xb3263c, tuft: 0x2b1d22, glove: 0xb3263c, scarf: 0xb3263c },
+      lines: ['Ideas with direction.', 'Retainers, not one-offs.', 'Make it bold. Ship it today.'] },
+    luminous: { accent: '#7AD8FF', prop: 'tablet', title: 'CEO · Offdefault', ceo: true, outfit: 'elegant', persona: 'elegant', scarf: 'collar',
+      palette: { shell: 0x14161c, belly: 0x2b3340, joint: 0x0d0f13, beak: 0xc6ff3d, speck: 0x7ad8ff, tuft: 0x14161c, scarf: 0xc6ff3d },
+      lines: ['Off by default. On by design.', 'Ship the build, then the next.', 'First client: soon.'] },
+    // officers (keys '<company>-<role>' take the look of their role)
+    'role:cro': { accent: '#F2B93C', prop: 'briefcase', title: 'CRO · Sales' },
+    'role:cmo': { accent: '#FF7AB8', prop: 'megaphone', title: 'CMO · Marketing' },
+    'role:cco': { accent: '#B98CFF', prop: 'camera', title: 'CCO · Creative' },
+    'role:cfo': { accent: '#3DFFB3', prop: 'coins', title: 'CFO · Finance' },
+    'role:customer': { accent: '#7AD8FF', prop: 'clipboard', title: 'Customer Officer' },
+    'role:coo': { accent: '#FFD23D', prop: 'clipboard', title: 'COO · Operations' },
+    'role:cpo': { accent: '#FF9F5A', prop: 'box', title: 'CPO · Product' },
+    'role:cto': { accent: '#5AD1FF', prop: 'calculator', title: 'CTO · Technology' },
+    'role:cso': { accent: '#C6FF3D', prop: 'glass', title: 'CSO · Strategy' },
+    'role:cdo': { accent: '#9AD0FF', prop: 'calculator', title: 'CDO · Data' },
+    'role:clo': { accent: '#E8E2D0', prop: 'newsletter', title: 'CLO · Legal' },
+    'role:chro': { accent: '#FFB3C7', prop: 'clipboard', title: 'CHRO · People' },
+    'role:ciso': { accent: '#FF5A6E', prop: 'medkit', title: 'CISO · Security' },
+    'role:fundraising': { accent: '#F2C14E', prop: 'trophy', title: 'Fundraising · Investors' },
+    'role:partnerships': { accent: '#9DF2C4', prop: 'plane', title: 'Partnerships' },
+    'role:risk': { accent: '#FF8A5A', prop: 'glass', title: 'Risk Officer' },
     diablo: { accent: '#F4F3EF', prop: 'tray', title: 'Butler · PA', ceo: true, outfit: 'butler', persona: 'butler', scarf: 'collar',
       palette: { shell: 0x23242b, belly: 0x3a3c47, joint: 0x15161a, beak: 0xf2b43c, speck: 0x3a3c47, tuft: 0x23242b, scarf: 0xf4f3ef, glove: 0xffffff },
       lines: ['Your approval, as you wish.', '{n} approvals on my tray.', 'Everything is in order.', 'Reports, tea and approvals: served.'] },
@@ -71,7 +97,7 @@ const HQ_VARIANT_DEF = {
       lines: ['Team, {cur} followers. Push.', 'One reel a day. No excuses.', 'Hooks at 18:00. Be sharp.', 'Hold the line. Post tonight.'] },
     shuna: { accent: '#9D86DB', prop: 'tablet', title: 'CEO · StayEdge', ceo: true, outfit: 'elegant', persona: 'elegant', scarf: 'collar',
       palette: { shell: 0xfbfaff, belly: 0xe7e0f7, joint: 0xd6cdee, beak: 0xf2b43c, speck: 0xfbfaff, tuft: 0xfbfaff },
-      lines: ['Setting things up…', 'First ten customers. Soon.', 'Polishing the details…'] },
+      lines: ['First ten hosts. One audit at a time.', 'Every listing can earn more.', 'Polishing the details…'] },
   },
 
   // ---- each island's own scenery, built with it (and baked with it); d: the District, G: its group ----
@@ -445,15 +471,12 @@ function tempestSnout(d, G, r) {
   for (let i = 0; i < 6; i++) { const a = 0.55 + i * 0.13; for (const s of [-1, 1]) tPart(G, new THREE.BoxGeometry(0.1, 0.55, 0.06), stdMat(0xffffff), s * Math.sin(a) * 6.95, 0.38, PLAZA_Z + Math.cos(a) * 6.95, 0, s * a, 0); }
   tPart(G, new THREE.SphereGeometry(0.22, 14, 10), stdMat(0xffd23d), 1.9, 0.34, 5.2); tPart(G, new THREE.SphereGeometry(0.2, 14, 10), stdMat(0x7ad8ff), -1.6, 0.32, 4.6);
 }
-// ---- StayEdge: still setting up: scaffolding round the tower, a crane, crates ----
+// ---- StayEdge: open for business: a "LISTING AUDITS" sign and the day's audit folders by the desks ----
 function tempestStay(d, G, r) {
-  const sc = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(HQ_W + 1.2, 6.4, HQ_D + 1.2, 3, 4, 2)), new THREE.LineBasicMaterial({ color: 0xffb14d, transparent: true, opacity: 0.8 }));
-  sc.position.set(0, 3.3, TOWER_Z); sc.userData.keep = true; G.add(sc);
-  const crane = makeCrane(9); crane.position.set(4.6, 0.1, -7.2); crane.userData.keep = true; G.add(crane);
-  for (const [x, z, s] of [[-4.6, 4.2, 0.7], [-5.3, 3.3, 0.55], [-4.5, 3.2, 0.5], [4.8, 4.6, 0.6]]) { tPart(G, new THREE.BoxGeometry(s, s, s), stdMat(0xc89a5b), x, 0.12 + s / 2, z, 0, x * 0.3, 0); d.walkExtra.push({ x, z, r: s * 0.75 }); }
+  for (const [x, z, s] of [[-4.6, 4.2, 0.5], [4.8, 4.6, 0.45]]) { tPart(G, new THREE.BoxGeometry(s, s * 0.6, s * 0.8), stdMat(0xb7a2ec), x, 0.12 + s * 0.3, z, 0, x * 0.3, 0); d.walkExtra.push({ x, z, r: s * 0.75 }); }
   const sign = new THREE.Group(); sign.position.set(-2.6, 0.12, 6.2); sign.rotation.y = 0.25; G.add(sign);
   for (const sx of [-0.8, 0.8]) tPart(sign, new THREE.BoxGeometry(0.08, 1.2, 0.08), stdMat(0x2c3142), sx, 0.6, 0);
-  tPart(sign, new THREE.PlaneGeometry(2.0, 0.6), new THREE.MeshBasicMaterial({ map: signTex(512, 160, 'SETTING UP', { bg: '#2b2540', fg: '#ffffff', bar: '#B7A2EC' }), toneMapped: false, side: THREE.DoubleSide }), 0, 1.15, 0.05);
+  tPart(sign, new THREE.PlaneGeometry(2.0, 0.6), new THREE.MeshBasicMaterial({ map: signTex(512, 160, 'LISTING AUDITS', { bg: '#2b2540', fg: '#ffffff', bar: '#B7A2EC' }), toneMapped: false, side: THREE.DoubleSide }), 0, 1.15, 0.05);
   d.walkExtra.push({ x: -2.6, z: 6.2, hw: 1.0, hd: 0.2, rot: 0.25 });
 }
 // ---- Let Agents Work: red-and-mint pennants over the pods ----

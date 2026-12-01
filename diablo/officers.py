@@ -382,3 +382,65 @@ def run_specialist(c: dict, job_key: str, job: dict) -> str:
     _save_work(c["id"], job["role"], title, str(out.get("output") or "(nothing found)"), job["specialist"], sources)
     tell(c["id"], job["role"], f"{job['specialist']} finished: {title} (see your specialists' results)", job["specialist"])
     return f"{c['name']} {job['specialist']}: {title[:60]}"
+
+
+# ---------------------------------------------------------------- Tempest HQ (the 3D office per company island)
+
+def ceo_key(c: dict) -> str:
+    return "".join(ch for ch in str(c.get("ceo") or c["id"]).lower() if ch.isalnum())
+
+
+def office_agents(today: str | None = None) -> tuple[list[dict], list[dict]]:
+    """Every company's CEO and officers as HQ agents (keys: '<ceo>' and '<company>-<role>'), plus the officers'
+    requests to each other as message links (the robots walk them across the office). Only titles and one-line
+    statuses; never the knowledge base or work contents."""
+    from . import companies
+    from .money import ledger
+    from .strategist import ACTION
+
+    today = today or companies._local_now().date().isoformat()
+    with db.connect() as conn:
+        ledger.ensure_tables(conn)
+        pending = [dict(r) for r in conn.execute(
+            "SELECT id, title, created_at FROM approvals WHERE action=? AND status='pending'", (ACTION,))]
+    agents, links = [], []
+
+    def base(key, name, role, status, task, built=True):
+        return {"key": key, "name": name, "role": role, "status": status, "task": task[:140], "built": built,
+                "approvals": [], "goals": [], "counts": {"sent": 0, "received": 0, "open": 0, "approvals": 0,
+                                                         "goals_open": 0, "goals_hit": 0}}
+
+    for c in companies.all():
+        if c["id"] in companies.NOT_RUN:
+            continue
+        log_ = (c.get("log") or [{}])[-1]
+        ceo = base(ceo_key(c), c.get("ceo", "CEO"), f"CEO of {c['name']}: {c.get('goal', '')}",
+                   "working" if log_.get("at") == today else "idle", log_.get("text") or c.get("goal", ""))
+        ceo["company"] = c["id"]
+        agents.append(ceo)
+        team_rows = team(c["id"])
+        by_role = {}
+        for role in [r for r in CATALOG if r in team_rows]:
+            o = team_rows[role]
+            a = base(f"{c['id']}-{role}", f"{c['name']} {role.upper() if len(role) <= 3 else CATALOG[role]['title'].split(' (')[0]}",
+                     CATALOG[role]["title"], "working" if o.get("active") and o.get("at") == today else "idle",
+                     o.get("status") or ("Switched off" if not o.get("active") else "Starting at the next check"),
+                     built=bool(o.get("active")))
+            a["company"], a["officer"] = c["id"], role
+            a["counts"]["received"] = len(o.get("inbox") or [])
+            by_role[role] = a
+            agents.append(a)
+            for n, m in enumerate(o.get("inbox") or []):
+                sender = role_of(str(m.get("from") or ""))
+                frm = f"{c['id']}-{sender}" if sender in team_rows else ceo["key"]
+                links.append({"id": f"{c['id']}-{role}-{n}-{m.get('at', '')}", "from": frm, "to": a["key"],
+                              "kind": "request", "at": m.get("at")})
+        for p in pending:  # "[StayEdge] CRO: Follow-up ..." -> on the CRO's desk, else the CEO's
+            if not str(p["title"]).startswith(f"[{c['name']}]"):
+                continue
+            rest = str(p["title"])[len(c["name"]) + 3:]
+            who = by_role.get(role_of(rest.split(":")[0]) or "") if ":" in rest[:16] else None
+            (who or ceo)["approvals"].append({"id": p["id"], "title": rest[:120], "at": p.get("created_at")})
+    for a in agents:
+        a["counts"]["approvals"] = len(a["approvals"])
+    return agents, links

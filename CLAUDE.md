@@ -160,12 +160,22 @@ repos via engineer PRs (needs COMPANY_GH_TOKEN from the StayEdge-06 account) · 
   COMPANY_GH_TOKEN as an http header, never stored), the repo's own tests, always a PR + Ship/Drop tap; CEO
   "code" moves only appear once the secret exists. Owner creates the token with `scripts/company-token.ps1`.
 - Manual job `ceo-run` (topic = company) runs that company's officers, specialists and CEO now.
+- **Tempest HQ is live (2 Dec)**: `/hq/world?k=<key>` (the HQ page's button) loads the Worker's `/hq/data` (no more
+  demo). Every company island is an office: CEO + officers (`officers.office_agents()` in `pa.office()`; keys
+  `<ceo>` and `<company>-<role>`, officers' inbox requests walk as messages). World source: `hq-world/source`
+  (`variants/tempest.js` islands/desks/looks `role:<role>`, `src/07-diablo.js` adapter); build with
+  `cd hq-world/source && node build.js tempest`, copy `hq-world/tempest/index.html` to `hq-world/built/`,
+  then manual job `relay-setup` uploads it. HQ page: "Company teams" + "Work done today" (`pa.work_today()`).
+- **Reel + instruction**: a shared reel whose text asks for something (`reel_lab.is_instruction`) is built at once
+  (engineer jobs), no questions; a bare link still gets the learn-and-ask plan.
+- Engineer job statuses: queued, working, review, merged, failed, cancelled, **parked** (waiting on the owner).
 - **Saving the owner's Claude subscription (2 Dec)**: fix.yml's first try is always free: Claude Code pointed at
   FreeLLMAPI (started in the runner when secret `FREELLMAPI_KEYS` exists; `/v1/messages` speaks Anthropic's
   format) else Gemini CLI. Only a retry uses `CLAUDE_CODE_OAUTH_TOKEN`, at most `engineer.claude_runs_per_day`
   (3) a day (`engineer.coder_for`, kv `claude_runs:<day>`). The owner also runs FreeLLMAPI locally (Docker,
   `D:\Claude code\Projectsreellmapi`, dashboard http://localhost:3001; folder holds its .env key, never
-  commit it). Docker Desktop on this PC can crash on stale socket files: move `%LOCALAPPDATA%\Dockerun` and
+  commit it). Docker Desktop on this PC can crash on stale socket files: move `%LOCALAPPDATA%\Docker
+un` and
   `%LOCALAPPDATA%\docker-secrets-engine` aside, `wsl --shutdown`, start Docker once. CEO names: Veldora (SOL), Guy Crimson (Social House),
   Luminous (Offdefault), Milim (SnoutSync), Shuna (StayEdge), Benimaru (Let Agents Work); new companies take
   the next free name from `companies.RESERVE`.

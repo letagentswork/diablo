@@ -63,11 +63,16 @@ def merge(base_path: str, cur_path: str, other_path: str) -> dict:
                     # both sides added a row with this id: keep theirs, give ours the next id
                     new_id = (a.execute(f'SELECT COALESCE(MAX("{pk[0]}"), 0) + 1 FROM "{table}"').fetchone()[0])
                     vals = [new_id if c == pk[0] else v for c, v in zip(cols, row)]
-                    a.execute(f'INSERT INTO "{table}" ({col_sql}) VALUES ({marks})', vals)
-                    stats["renumbered"] += 1
+                    try:
+                        a.execute(f'INSERT INTO "{table}" ({col_sql}) VALUES ({marks})', vals)
+                        stats["renumbered"] += 1
+                    except sqlite3.IntegrityError:  # the same thing recorded on both sides (e.g. one cross-post per
+                        # reel and platform): theirs replaces ours instead of crashing the save
+                        a.execute(f'INSERT OR REPLACE INTO "{table}" ({col_sql}) VALUES ({marks})', row)
+                        stats["upserted"] += 1
                     continue
                 if key == ["rowid"]:
-                    a.execute(f'INSERT INTO "{table}" ({col_sql}) VALUES ({marks})', row)
+                    a.execute(f'INSERT OR REPLACE INTO "{table}" ({col_sql}) VALUES ({marks})', row)
                 else:
                     a.execute(f'INSERT OR REPLACE INTO "{table}" ({col_sql}) VALUES ({marks})', row)
                 stats["upserted"] += 1
