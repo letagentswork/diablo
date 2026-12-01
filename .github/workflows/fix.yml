@@ -58,6 +58,7 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_CLI_TRUST_WORKSPACE: "true"   # headless: let it edit this checkout
         run: |
           P="$(cat "$RUNNER_TEMP/prompt.txt")"
           if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
@@ -87,8 +88,8 @@ jobs:
           git config user.email "diablo-bot@users.noreply.github.com"
           BR="fix/$JOB-$GITHUB_RUN_ID"
           git checkout -q -b "$BR"
-          git add -A -- . ':!data' ':!.github'
-          if git commit -qm "Diablo fix #$JOB"; then git push -q origin "$BR"; fi
+          git add -A . && git reset -q -- data .github 2>/dev/null || true
+          if git commit -qm "Diablo fix #$JOB"; then git push -q origin "$BR" || true; fi
           FILES="$(git diff --name-only main "$BR" | paste -sd, -)"
           LINES="$(git diff --numstat main "$BR" | awk '{s+=$1+$2} END {print s+0}')"
           git checkout -q main
