@@ -148,11 +148,12 @@ jobs:
               python -m diablo fix-finish --topic "$JOB"
             exit 0
           fi
+          cp data/diablo.db "$RUNNER_TEMP/keep.db"   # this run's memory (job status, Claude counter): tests must not touch it
           git restore --staged --worktree -- data .github 2>/dev/null || true
           # the tests never get this run's keys (they once messaged Telegram / started a real fix run)
           OK=0; env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID -u GITHUB_TOKEN -u GITHUB_REPOSITORY -u DIABLO_DB_KEY \
             -u COMPANY_GH_TOKEN python -m pytest -q > "$RUNNER_TEMP/tests.log" 2>&1 && OK=1 || tail -30 "$RUNNER_TEMP/tests.log"
-          git checkout -- data/ 2>/dev/null; python -m diablo.vault open   # the tests wrote to the memory: start clean
+          git checkout -- data/ 2>/dev/null; cp "$RUNNER_TEMP/keep.db" data/diablo.db   # back to this run's memory
           SUMMARY="$(cat fix_summary.txt 2>/dev/null || tail -c 600 "$RUNNER_TEMP/coder.log")"; rm -f fix_summary.txt
           git config user.name "diablo-engineer"
           git config user.email "diablo-bot@users.noreply.github.com"
