@@ -15,7 +15,7 @@ permissions:
   contents: write
   actions: write   # engineer-audit starts fix.yml
   issues: write
-  models: read   # GitHub Models: free brain via the Actions token
+  models: read   # GitHub Models (optional free brain; not answering on 1 Dec 2026)
 concurrency:
   group: diablo
   cancel-in-progress: false
