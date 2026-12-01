@@ -121,6 +121,8 @@ def push_brief() -> bool:
                 db.kv_set(conn, "owner_title", data["title"])
             if isinstance(data.get("notes"), list):  # what he told Diablo to remember: every brain follows it
                 db.kv_set(conn, "owner_notes", json.dumps(data["notes"][-30:]))
+            if isinstance(data.get("chat"), list):  # the chat so far: agents and the variety check can see it
+                db.kv_set(conn, "owner_chat", json.dumps(data["chat"][-40:], ensure_ascii=False))
         return True
     except Exception as e:  # noqa: BLE001 - never break a run over this
         log.warning("Brief push failed: %s", e)

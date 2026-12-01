@@ -103,6 +103,8 @@ export function buildPrompt(brief, history, notes, text) {
     "When he states a rule, preference or way of working (\"remember this\", \"always\", \"I don't want\"), put it in",
     "remember, in his words, complete (it is shared with all of Diablo's agents).",
     "Anything public, any money and any first contact with a person needs the owner's tap: offer, don't assume.",
+    "HE READS ON HIS PHONE: at most 3 short lines (about 60 words). One idea per line. No lists of more than 3.",
+    "Never repeat a line, greeting or sign-off you already used in RECENT CHAT; say it fresh, or skip the courtesy.",
     "",
     "THINGS THE OWNER ASKED YOU TO REMEMBER:", notes.length ? notes.map((n) => "- " + n).join("\n") : "- (nothing yet)",
     "",
@@ -276,7 +278,8 @@ export default {
       await env.TG.put("last_run", String(Date.now()));
       // the owner's standing instructions go back to GitHub, so the reel lab, strategist and agents follow them too
       return Response.json({ok: true, link: `${url.origin}/hq?k=${await linkKey(env)}`, title: await env.TG.get("owner_title"),
-                            notes: await getJSON(env, "notes", [])});
+                            notes: await getJSON(env, "notes", []),
+                            chat: (await getJSON(env, "chat", [])).slice(-40)});  // into the encrypted memory only
     }
     if (url.pathname === "/chat" && request.method === "POST") {
       if (!bearer) return new Response("no", {status: 403});

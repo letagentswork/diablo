@@ -119,9 +119,66 @@ def _send_one(method: str, data: dict, text_key: str, html: bool, files_fn=None)
     return _call(method, data, files=files_fn() if files_fn else None)
 
 
+OUTBOX_KEEP = 150  # sent messages remembered (encrypted memory): Diablo checks his own variety against them
+REPEAT_HOURS = 6
+
+
+def _norm_msg(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"\d+", "#", strip_tags(str(text)).lower())).strip()[:400]
+
+
+def recent_sent(hours: float = 24) -> list[dict]:
+    """What Diablo sent on Telegram lately, newest last: [{"at", "text"}]."""
+    from datetime import datetime, timedelta, timezone
+
+    since = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y%m%d%H%M%S")
+    with connect() as db:
+        rows = db.execute("SELECT key, value FROM kv WHERE key LIKE 'tg_out:%' AND key >= ? ORDER BY key",
+                          (f"tg_out:{since}",)).fetchall()
+    out = []
+    for k, v in rows:
+        try:
+            out.append(json.loads(v))
+        except ValueError:
+            pass
+    return out
+
+
+def _is_repeat(text: str) -> bool:
+    """An automatic message he already got, word for word (numbers aside), in the last few hours."""
+    import os
+
+    if os.environ.get("GITHUB_WORKFLOW") == "Diablo tap":  # he just asked for it: always answer
+        return False
+    key = _norm_msg(text)
+    return bool(key) and any(_norm_msg(m.get("text", "")) == key for m in recent_sent(REPEAT_HOURS))
+
+
+def _remember_sent(text: str) -> None:
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc)
+    try:
+        with connect() as db:  # one row per message: runs saving at once merge row by row
+            kv_set(db, f"tg_out:{now.strftime('%Y%m%d%H%M%S%f')}",
+                   json.dumps({"at": now.isoformat(timespec="seconds"), "text": strip_tags(str(text))[:1500]},
+                              ensure_ascii=False))
+            old = db.execute("SELECT key FROM kv WHERE key LIKE 'tg_out:%' ORDER BY key DESC LIMIT -1 OFFSET ?",
+                             (OUTBOX_KEEP,)).fetchall()
+            for (k,) in old:
+                db.execute("DELETE FROM kv WHERE key = ?", (k,))
+    except Exception as e:  # noqa: BLE001 - never lose a message over the log
+        log.info("Couldn't log the sent message: %s", e)
+
+
 def send(text: str, buttons=None) -> dict:
     """Send a message. `fmt.Html` text goes out in HTML mode (with a plain-text fallback);
-    long text is split into several messages, buttons on the last. buttons=MENU shows the phone keyboard."""
+    long text is split into several messages, buttons on the last. buttons=MENU shows the phone keyboard.
+    An automatic message identical to one sent in the last few hours is skipped (no nagging)."""
+    if not buttons and _is_repeat(text):
+        log.info("Skipped a repeat message")
+        return {}
+    _remember_sent(text)
     html = isinstance(text, Html)
     parts = split(text) if html else [str(text)[i:i + LIMIT] for i in range(0, max(len(str(text)), 1), LIMIT)]
     out: dict = {}
