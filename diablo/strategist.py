@@ -102,10 +102,16 @@ def propose(focus: str = "", force: bool = False) -> int:
         detail = str(m.get("why") or "")
         aid = ledger.queue_approval("diablo", ACTION, title, detail, {"kind": kind, "title": title, **(m.get("payload") or {})})
         icon = {"reel": "🎬", "agent": "🤖", "owner": "👤", "build": "🛠"}[kind]
-        telegram.send(fmt.Html(f"{icon} <b>{fmt.esc(title)}</b>\n{fmt.esc(detail)}"),
+        telegram.send(fmt.Html(f"{icon} <b>{fmt.esc(title)}</b>\n{fmt.gist(detail)}"),
                       buttons=[[("✅ Approve", f"ap:{aid}"), ("❌ Skip", f"rj:{aid}")]])
         sent += 1
     return sent
+
+
+ENG_ACK = ["with my engineer now. Safe changes ship alone; risky ones come back to you.",
+           "my engineer has it. You'll only hear back if it needs your tap.",
+           "building. Tests must pass first; anything risky waits for your OK.",
+           "on the bench. It ships itself if it's safe, or comes to you if not."]
 
 
 @ledger.register_action(ACTION)
@@ -119,8 +125,8 @@ def execute(payload: dict) -> None:
         from .ceo import start_make_now
 
         started = start_make_now()
-        telegram.send(f"🎬 On it: {topic}\n" + ("Started now; it comes to you for approval in about 10 minutes."
-                                               if started else "Queued; you'll get it for approval soon."))
+        telegram.send(f"🎬 {topic}\n" + ("Started; it reaches you for approval in ~10 min." if started
+                                          else "Queued; it reaches you for approval soon."))
     elif kind == "agent":
         from .agents import orchestrator
 
@@ -137,8 +143,7 @@ def execute(payload: dict) -> None:
         from . import engineer
 
         job = engineer.queue(str(payload.get("what") or payload.get("title")), "proposal")
-        telegram.send(f"🛠 On it: my engineer is building this now (job #{job['id']}). Safe changes ship on their own; "
-                      "anything risky comes back to you for a tap.")
+        telegram.send("🛠 Job #" + str(job["id"]) + ": " + telegram.vary("eng_ack", ENG_ACK))
     else:
         raise ValueError(f"unknown move kind {kind}")
 

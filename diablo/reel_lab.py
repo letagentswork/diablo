@@ -74,40 +74,58 @@ THE POST'S OWN TITLE / CAPTION: {post}
 THE OWNER'S NOTE: {note}
 Work only from these; where the picture matters, ask about it in your questions."""
 
-BUILD = """You are Diablo, chief engineer of Tempest. The owner shared a reel to LEARN from; your plan was:
-{analysis}
+BUILD = """You are Diablo, chief engineer of Tempest. The owner shared reels to LEARN from. The open ones, numbered,
+with your plan for each and what is ALREADY with your engineer (never queue those again):
+{labs}
 
 WHAT TEMPEST ALREADY HAS:
 {capabilities}
 
 {notes}
 
-His answers / decisions now: {answers}
+His message now: {answers}
 
-Turn this into concrete work. Return JSON only:
-{{"jobs": [{{"what": "one precise engineering job for Diablo's engineer: what to build, which agent gets it, inputs,
+Work out which reel he means (a count like "all two" or "all three" matches the reel with that many builds; if
+unclear, the newest). Turn his choices into concrete work. Return JSON only:
+{{"lab": the reel's number,
+  "jobs": [{{"what": "one precise engineering job for Diablo's engineer: what to build, which agent gets it, inputs,
              outputs, where it plugs in (e.g. 'Add a viral-pattern skill to the research agent: ...'). Max 600 chars"}}],
   "reel_topic": "ONLY if he explicitly asked for a reel to be made: the topic, else ''",
   "owner_steps": ["things only he can do (an account, a key, a payment), else empty"],
-  "reply": "two or three sentences to him, in your voice: what you're building and what happens next"}}
-Usually 1-3 jobs. Respect his standing instructions."""
+  "reply": "one or two short sentences to him, in your voice, plain words: what you're building"}}
+Usually 1-3 jobs, none that repeats work already with the engineer. Respect his standing instructions."""
+
+
+def _fresh(lab: dict) -> bool:
+    at = datetime.fromisoformat(lab.get("at", "2000-01-01T00:00:00+00:00"))
+    return lab.get("status") in ("asking", "building") and datetime.now(timezone.utc) - at <= timedelta(days=7)
+
+
+def open_labs() -> list[dict]:
+    """Every reel he shared in the last 7 days that still has work in it, oldest first (one kv row each)."""
+    with db.connect() as conn:
+        rows = conn.execute("SELECT value FROM kv WHERE key LIKE ? ORDER BY key", (KV + ":%",)).fetchall()
+        latest = db.kv_get(conn, KV)
+    labs = [json.loads(v) for (v,) in rows]
+    if latest and not labs:  # memory from before reels had their own rows
+        labs = [json.loads(latest)]
+    return [lab for lab in labs if _fresh(lab)]
 
 
 def current() -> dict | None:
-    with db.connect() as conn:
-        raw = db.kv_get(conn, KV)
-    if not raw:
-        return None
-    lab = json.loads(raw)
-    at = datetime.fromisoformat(lab.get("at", "2000-01-01T00:00:00+00:00"))
-    if lab.get("status") not in ("asking", "building") or datetime.now(timezone.utc) - at > timedelta(days=7):
-        return None
-    return lab
+    """The newest open reel."""
+    labs = open_labs()
+    return labs[-1] if labs else None
+
+
+def _lab_key(lab: dict) -> str:
+    return KV + ":" + re.sub(r"\D", "", lab.get("at", ""))[:14]
 
 
 def _save(lab: dict) -> None:
     with db.connect() as conn:
-        db.kv_set(conn, KV, json.dumps(lab))
+        db.kv_set(conn, KV, json.dumps(lab))  # the newest, for older readers
+        db.kv_set(conn, _lab_key(lab), json.dumps(lab))
 
 
 def _companies() -> str:
@@ -232,39 +250,57 @@ def retry_pending() -> bool:
 
 
 def message(lab: dict, rewatched: bool = False) -> str:
-    builds = []
-    for b in lab.get("builds", [])[:4]:
-        builds.append(
-            f"• <b>{fmt.esc(b.get('name', ''))}</b> <i>({fmt.esc(b.get('kind', ''))}, "
-            f"{fmt.esc(b.get('effort', '?'))} effort)</i>\n"
-            f"   For: {fmt.esc(b.get('company', ''))} · Agent: {fmt.esc(b.get('agent', ''))}\n"
-            f"   Do we have it? {fmt.esc(b.get('have_it', ''))}\n"
-            f"   If we have it: {fmt.esc(b.get('impact', ''))}\n"
-            f"   How: {fmt.esc(b.get('how', ''))}")
-    qs = "\n".join(f"{n}. {fmt.esc(q)}" for n, q in enumerate(lab.get("questions", [])[:3], 1))
-    content = f"\n<b>For our own reels:</b> {fmt.esc(lab['content_lesson'])}\n" if lab.get("content_lesson") else ""
-    return fmt.Html(
-        ("<b>🔬 Now I've watched it properly</b>\n" if rewatched else "<b>🔬 What we can learn from this reel</b>\n")
-        + ("<i>Google's video eye was overloaded, so this first take comes from what is said in the reel and its "
-           "caption. I'll watch the picture at my next check and tell you if it changes anything.</i>\n\n"
-           if lab.get("watched") is False else "")
-        + f"{fmt.esc(lab.get('summary', ''))}\n\n<b>The lesson:</b> {fmt.esc(lab.get('lesson', ''))}\n\n"
-        + "<b>What we can build</b>\n" + "\n\n".join(builds) + "\n" + content
-        + f"\n<b>My pick:</b> {fmt.esc(lab.get('recommendation', ''))}\n\n"
-        + f"<b>Before I build, tell me:</b>\n{qs}\n\n<i>Reply in your own words; my engineer builds what you choose.</i>")
+    """Phone-first: one line per build in view; the why/how folded under each (tap to expand)."""
+    e = fmt.esc
+    out = ["<b>🔬 Watched it properly now</b>" if rewatched else "<b>🔬 What we can learn from this reel</b>"]
+    if lab.get("watched") is False:
+        out.append("<i>(From its speech and caption; Google's video eye was busy. I'll watch it later.)</i>")
+    out += [str(fmt.gist(lab.get("summary", ""), 180)), "", f"💡 <b>Lesson:</b> {fmt.gist(lab.get('lesson', ''), 160)}",
+            "", "<b>What we can build</b>"]
+    for n, b in enumerate(lab.get("builds", [])[:4], 1):
+        have = str(b.get("have_it", ""))
+        out.append(f"{n}. <b>{e(b.get('name', ''))}</b> → {e(b.get('agent', ''))} ({e(b.get('company', ''))})")
+        out.append(f"    Have it? {e(have[:70] + ('…' if len(have) > 70 else ''))} · {e(b.get('effort', '?'))} effort")
+        out.append(str(fmt.fold("", [f"If we have it: {b.get('impact', '')}", f"How: {b.get('how', '')}",
+                                     *([f"Have it? {have}"] if len(have) > 70 else [])])))
+    if lab.get("content_lesson"):
+        out += ["", f"🎬 <b>For our reels:</b> {fmt.gist(lab['content_lesson'], 140)}"]
+    out += ["", f"⭐ <b>My pick:</b> {fmt.gist(lab.get('recommendation', ''), 160)}"]
+    qs = lab.get("questions", [])[:2]
+    if qs:
+        out += ["", "<b>❓ Tell me</b>", *(f"{n}. {e(q)}" for n, q in enumerate(qs, 1))]
+    out.append("<i>Reply in your own words, e.g. \"build 1 and 3\".</i>")
+    return fmt.Html("\n".join(out))
+
+
+def _short(what: str, words: int = 9) -> str:
+    """A job in a few words for the phone ("Build Enzo's Open-Source AI Tool Radar: ..." -> the part before ':')."""
+    head = what.split(":")[0] if ":" in what[:90] else what
+    w = head.split()
+    return " ".join(w[:words]) + ("…" if len(w) > words else "")
 
 
 def build(answers: str) -> str:
     """Owner answered: his choices become engineer jobs (and a reel only if he asked for one)."""
-    lab = current()
-    if not lab:
+    labs = open_labs()
+    if not labs:
         return "I have no shared reel open right now. Send me one first, and I'll take it apart."
-    keep = {k: lab.get(k) for k in ("summary", "lesson", "builds", "recommendation", "questions")}
-    ctx = _context()
-    plan = llm.ask_json(BUILD.format(analysis=json.dumps(keep, ensure_ascii=False)[:5000], answers=answers[:1500],
-                                     capabilities=ctx["capabilities"], notes=ctx["notes"]), max_tokens=2500)
     from . import engineer
 
+    queued = {j["id"]: j for j in engineer.jobs()}
+    listed = []
+    for n, lab in enumerate(labs, 1):
+        keep = {k: lab.get(k) for k in ("summary", "builds")}
+        keep["already_with_engineer"] = [queued[i]["what"][:200] for d in lab.get("builds_done") or []
+                                         for i in d.get("jobs", []) if i in queued]
+        listed.append(f"REEL {n} ({len(lab.get('builds') or [])} builds): " + json.dumps(keep, ensure_ascii=False)[:3000])
+    ctx = _context()
+    plan = llm.ask_json(BUILD.format(labs="\n\n".join(listed), answers=answers[:1500],
+                                     capabilities=ctx["capabilities"], notes=ctx["notes"]), max_tokens=2500)
+    try:
+        lab = labs[int(plan.get("lab") or len(labs)) - 1]
+    except (ValueError, TypeError, IndexError):
+        lab = labs[-1]
     jobs = [str(j.get("what") or "").strip() for j in (plan.get("jobs") or []) if isinstance(j, dict)]
     jobs = [j for j in jobs if j][:3]
     made = [engineer.queue(j, "reel_lab", detail=f"From a reel the owner shared: {lab.get('summary', '')[:400]}")
@@ -286,8 +322,8 @@ def build(answers: str) -> str:
     _save(lab)
     msg = str(plan.get("reply") or "On it.").strip()
     if made:
-        msg += "\n\n🛠 For my engineer:\n" + "\n".join(f"#{j['id']}: {j['what'][:140]}" for j in made)
-        msg += "\nSafe changes ship on their own once the tests pass; risky ones come to you for a tap."
+        msg += "\n\n🛠 With my engineer:\n" + "\n".join(f"#{j['id']} {_short(j['what'])}" for j in made)
+        msg += "\nSafe ones ship once tests pass; risky ones come to you."
     if topic:
         msg += "\n\n🎬 Reel: " + topic + (" (started now)" if started else " (queued)")
     steps = [str(s) for s in (plan.get("owner_steps") or []) if s]

@@ -42,7 +42,21 @@ def _ensure_models() -> tuple[Path, Path]:
     return paths[0], paths[1]
 
 
-def synthesize(text: str) -> tuple[np.ndarray, int]:
+def current_voice() -> str:
+    """The reel voice: the owner's pick from /voices (kv reel_voice), else settings production.voice."""
+    try:
+        from ..db import connect, kv_get
+
+        with connect() as db:
+            picked = kv_get(db, "reel_voice")
+        if picked:
+            return picked
+    except Exception:  # noqa: BLE001 - no memory (tests, first run): use the default
+        pass
+    return settings()["production"]["voice"]
+
+
+def synthesize(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
     global _kokoro
     if _kokoro is None:
         from kokoro_onnx import Kokoro
@@ -50,7 +64,8 @@ def synthesize(text: str) -> tuple[np.ndarray, int]:
         model, voices = _ensure_models()
         _kokoro = Kokoro(str(model), str(voices))
     p = settings()["production"]
-    return _kokoro.create(text, voice=p["voice"], speed=p["voice_speed"], lang="en-us")
+    lang = "en-gb" if (voice or current_voice())[:1] == "b" else "en-us"
+    return _kokoro.create(text, voice=voice or current_voice(), speed=p["voice_speed"], lang=lang)
 
 
 def words_of(text: str) -> list[str]:

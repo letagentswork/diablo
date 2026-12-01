@@ -609,9 +609,19 @@ def handle_action(a: dict, done: list) -> None:
             telegram.send(f"🛠 Job #{n} cancelled." if engineer.cancel(n) else f"🛠 Job #{n} is already finished or unknown.")
         else:
             job = engineer.queue(what, "owner")
-            telegram.send(f"🛠 Job #{job['id']} is with my engineer"
-                          + (" now" if job["status"] == "working" else f" ({job['status']})")
-                          + ". Safe changes ship on their own (tests must pass); risky ones come to you for a tap.")
+            from .strategist import ENG_ACK
+
+            telegram.send("🛠 Job #" + str(job["id"])
+                          + ("" if job["status"] in ("working", "queued") else f" ({job['status']})")
+                          + ": " + telegram.vary("eng_ack", ENG_ACK))
+    elif t == "voices":  # hear the reel voices, tap one to use it
+        from . import voices
+
+        telegram.send(voices.send_samples(str(a.get("arg") or "")))
+    elif t == "vo":  # "Use this voice" button
+        from . import voices
+
+        telegram.send(voices.pick(str(a.get("arg") or "")))
     elif t == "reelbuild":
         from . import reel_lab
 

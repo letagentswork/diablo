@@ -37,7 +37,7 @@ def test_busy_gemini_gives_heard_take_and_queues_retry(monkeypatch, tmp_path):
     monkeypatch.setattr(llm, "_backup", lambda prompt, *a: seen.setdefault("p", prompt) and json.dumps(LAB))
     assert reel_lab.start(url="https://www.instagram.com/reel/X/") == "asked"
     assert "AI receptionist" in seen["p"] and "books calls" in seen["p"]
-    assert "overloaded" in sent[-1] and "What we can learn" in sent[-1]
+    assert "video eye was busy" in sent[-1] and "What we can learn" in sent[-1]
     with db.connect() as conn:
         job = json.loads(db.kv_get(conn, reel_lab.RETRY))
     assert job["url"].endswith("/reel/X/")
@@ -58,7 +58,7 @@ def test_second_look_is_silent_when_still_busy_and_sends_when_it_works(monkeypat
     assert reel_lab.retry_pending() is False and sent == []
     monkeypatch.setattr(reel_lab, "analyse", lambda *a, **k: dict(LAB))
     assert reel_lab.retry_pending() is True
-    assert "watched it properly" in sent[-1]
+    assert "Watched it properly" in sent[-1]
     with db.connect() as conn:
         assert not db.kv_get(conn, reel_lab.RETRY)
     assert reel_lab.current()["watched"] is True

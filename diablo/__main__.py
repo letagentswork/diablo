@@ -71,6 +71,7 @@ def main(argv: list[str] | None = None) -> int:
     fp = sub.add_parser("fix-prompt"); fp.add_argument("--topic", required=True, help="engineer job id")
     ff = sub.add_parser("fix-finish"); ff.add_argument("--topic", required=True, help="engineer job id")
     sub.add_parser("engineer-audit")
+    sub.add_parser("voices")
     fx = sub.add_parser("fix"); fx.add_argument("--topic", required=True, help="what the engineer should fix or build")
     rl = sub.add_parser("reel-lab"); rl.add_argument("--topic", required=True, help="a reel link to dissect")
     sub.add_parser("setup-telegram")
@@ -259,6 +260,11 @@ def main(argv: list[str] | None = None) -> int:
         t = args.topic.strip()
         out = ({"cancelled": engineer.cancel(int(t.split()[1]))} if t.lower().startswith("cancel ")
                else {"job": engineer.queue(t, "owner")})
+    elif args.cmd == "voices":
+        from . import telegram, voices
+        msg = voices.send_samples("")
+        telegram.send(msg)
+        out = {"voices": msg}
     elif args.cmd == "engineer-audit":
         from . import engineer
         out = {"found": engineer.audit(), "jobs": engineer.jobs()[-10:]}

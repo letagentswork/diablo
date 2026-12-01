@@ -69,7 +69,9 @@ jobs:
       - name: Install Diablo
         run: pip install -q -r requirements.txt
       - name: Open Diablo's memory
-        run: python -m diablo.vault open
+        run: |  # a run that waited in line starts from the latest memory, not the one from when it was queued
+          git pull -q --ff-only origin main || true
+          python -m diablo.vault open
       - name: Backup brain (FreeLLMAPI; only when the FREELLMAPI_KEYS secret is set)
         continue-on-error: true
         timeout-minutes: 4

@@ -73,6 +73,17 @@ def fold(title, lines) -> Html:
     return Html(f"{head}<blockquote expandable>{body}</blockquote>")
 
 
+def gist(text, limit: int = 220) -> Html:
+    """Phone-first: the first sentence(s) up to `limit` chars in view, the rest folded (tap to expand)."""
+    text = str(text or "").strip()
+    if len(text) <= limit:
+        return esc(text)
+    cut = max(text.rfind(". ", 0, limit), text.rfind("\n", 0, limit))
+    cut = cut + 1 if cut > limit // 3 else text.rfind(" ", 0, limit)
+    head, rest = text[:cut].strip(), text[cut:].strip()
+    return Html(f"{esc(head)}\n{fold('', rest.splitlines())}" if rest else esc(head))
+
+
 def num(n) -> str:
     """1234 -> '1,234'; 2.50 -> '2.5'."""
     if n is None:

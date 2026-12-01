@@ -45,6 +45,7 @@ ACTIONS = [
     {"cmd": "/hire", "arg": "<what it should do>", "does": "propose a new agent (owner approves)"},
     {"cmd": "/propose", "arg": "[focus]", "does": "think up fresh growth moves for Tempest now and send them with approve buttons"},
     {"cmd": "/reelbuild", "arg": "<the owner's answers / decisions>", "does": "build from the reel the owner shared, using his answers"},
+    {"cmd": "/voices", "arg": "", "does": "send him samples of the reel voices; he taps one to switch the reel voice"},
     {"cmd": "/setnum", "arg": "<company> <number>", "does": "update a Tempest company's live number (e.g. SnoutSync users)"},
     {"cmd": "/fix", "arg": "<what to fix, build or improve in Diablo>", "does": "Diablo's engineer changes Diablo's own "
      "code (bugs, new features, free loopholes); tests must pass; safe changes ship alone, risky ones come back for a tap"},
@@ -218,10 +219,11 @@ def _facts() -> str:
         lines.append("Coming up: " + "; ".join(f"{e['date']} {e['time']} {e['format']}: {e['topic'][:50]}" for e in cal))
     from . import reel_lab
 
-    lab = reel_lab.current()
-    if lab:
-        lines.append(f"OPEN REEL LAB (he shared a reel; when he answers your questions, use /reelbuild with his answers): "
-                     f"{hq.scrub(lab.get('summary', ''), 300)} | Your questions were: {' / '.join(lab.get('questions', []))}")
+    for n, lab in enumerate(reel_lab.open_labs(), 1):
+        lines.append(f"OPEN REEL LAB {n} (he shared a reel; when he answers or picks builds, use /reelbuild with his "
+                     f"words): {hq.scrub(lab.get('summary', ''), 200)} | {len(lab.get('builds') or [])} builds: "
+                     + ", ".join(str(b.get('name', ''))[:40] for b in lab.get("builds") or [])
+                     + f" | status: {lab.get('status')} | Your questions were: {' / '.join(lab.get('questions', []))}")
     try:
         from . import standing
 

@@ -6,7 +6,7 @@ on:
       job:
         description: What to run
         type: choice
-        options: [setup-telegram, orbit-sheet-telegram, run-daily, hourly, status, refs, telegram-check, approve, youtube, research, meta-check, calendar, telegram-test, sheet-sync, listen, comments-check, legal-pages, drive-pdfs, team, health, site-files, longform, approve-later, relay-setup, relay-off, crosspost-retry, gmail-check, make-next, backlog, pa-test, reel-lab, engineer-audit, fix]
+        options: [setup-telegram, orbit-sheet-telegram, run-daily, hourly, status, refs, telegram-check, approve, youtube, research, meta-check, calendar, telegram-test, sheet-sync, listen, comments-check, legal-pages, drive-pdfs, team, health, site-files, longform, approve-later, relay-setup, relay-off, crosspost-retry, gmail-check, make-next, backlog, pa-test, reel-lab, engineer-audit, fix, voices]
         default: setup-telegram
       topic:
         description: Topic (run-daily), reel link (reel-lab), reel ids (approve)
@@ -76,7 +76,9 @@ jobs:
       - name: Install Diablo
         run: pip install -q -r requirements.txt
       - name: Open Diablo's memory
-        run: python -m diablo.vault open
+        run: |  # a run that waited in line starts from the latest memory, not the one from when it was queued
+          git pull -q --ff-only origin main || true
+          python -m diablo.vault open
       - name: Backup brain (FreeLLMAPI; only when the FREELLMAPI_KEYS secret is set)
         continue-on-error: true
         timeout-minutes: 4

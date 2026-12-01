@@ -1,5 +1,22 @@
-"""Tests never talk to the live instant-tap relay listed in settings."""
+"""Tests never talk to the live instant-tap relay listed in settings, and never see real keys: on GitHub the
+engineer runs the suite with the run's secrets loaded, and a test must not message the owner on Telegram or
+start a real workflow (that once dispatched a fix run for a job that only existed in a test's memory)."""
+import os
+
 import pytest
+
+LIVE = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "GITHUB_TOKEN", "GITHUB_REPOSITORY", "GEMINI_API_KEY",
+        "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "DIABLO_DB_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "NTFY_TOPIC",
+        "DISCORD_WEBHOOK_URL", "FREELLMAPI_KEYS", "GH_GUIDES_TOKEN", "GOOGLE_SA_JSON", "GOOGLE_REFRESH_TOKEN",
+        "YT_REFRESH_TOKEN", "KIT_API_KEY", "GUMROAD_TOKEN", "THREADS_TOKEN", "BSKY_APP_PASSWORD",
+        "META_PAGE_TOKEN", "META_USER_TOKEN", "META_SHORT_LIVED_TOKEN", "TAP_UPDATE", "GITHUB_WORKFLOW")
+
+
+@pytest.fixture(autouse=True)
+def _no_live_keys(monkeypatch):
+    for name in LIVE:
+        if name in os.environ:
+            monkeypatch.delenv(name)
 
 
 @pytest.fixture(autouse=True)

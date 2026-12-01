@@ -81,6 +81,24 @@ def _norm(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()[:120]
 
 
+_STOP = set("a an the to of for in on and or with by via from into our its it is be that this as at using use add build "
+             "make create implement set up new agent workflow script".split())
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.sub(r"[^a-z0-9]+", " ", text.lower()).split() if w not in _STOP and len(w) > 2}
+
+
+def same_work(a: str, b: str) -> bool:
+    """The same job in other words (the brains rephrase what they hand over): most key words shared."""
+    def overlap(x: str, y: str) -> float:
+        wx, wy = _words(x), _words(y)
+        return len(wx & wy) / min(len(wx), len(wy)) if wx and wy else 0.0
+
+    head = lambda t: " ".join(t.split()[:14])  # noqa: E731 - what the job is, before the details
+    return overlap(head(a), head(b)) >= 0.4 or overlap(a[:300], b[:300]) >= 0.6
+
+
 def get(job_id: int) -> dict | None:
     return next((j for j in jobs() if j["id"] == job_id), None)
 
@@ -99,8 +117,8 @@ def queue(what: str, source: str = "diablo", detail: str = "", start: bool = Tru
     key = _norm(what)
     recent = _now() - timedelta(days=3)
     for j in items:
-        if _norm(j["what"]) == key and (j["status"] in ("queued", "working", "review")
-                                        or datetime.fromisoformat(j["at"]) > recent):
+        if (_norm(j["what"]) == key or same_work(j["what"], what)) and (
+                j["status"] in ("queued", "working", "review") or datetime.fromisoformat(j["at"]) > recent):
             return j
     # seconds since 1 Dec 2026: runs saving at the same time can't hand out the same number
     job = {"id": max(int(_now().timestamp()) - 1796083200, max([j["id"] for j in items] or [0]) + 1), "what": what[:500], "detail": detail[:2000],
@@ -127,8 +145,26 @@ def _gh(method: str, path: str, **kw):
                             headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"}, **kw)
 
 
+def tidy() -> list[int]:
+    """Cancel open jobs that repeat an older one, or that are about brains no longer in the pool."""
+    from . import llm
+
+    pool, cancelled, kept = set(llm.pool()), [], []
+    for j in sorted(jobs(), key=lambda x: x["id"]):
+        if j["status"] not in ("queued", "working", "review"):
+            continue
+        brains = re.findall(r"((?:gemini|github):[\w./-]+)", j["what"]) if j["what"].startswith("These free AI brains") else []
+        if (brains and not pool & {b.rstrip(",.") for b in brains}) or any(same_work(k["what"], j["what"]) for k in kept):
+            _update(j["id"], status="cancelled")
+            cancelled.append(j["id"])
+        else:
+            kept.append(j)
+    return cancelled
+
+
 def dispatch() -> bool:
     """Start fix.yml for the next queued job, if none is being worked on. True when one was started."""
+    tidy()
     items = jobs()
     stale = _now() - timedelta(hours=1)
     for j in items:  # a fix run that died never reported back: try that job again
@@ -243,7 +279,9 @@ def audit(lines: list[str] | None = None) -> list[str]:
         if m and int(m.group(2)) >= 100:
             found.append((f"Agent {m.group(1)} is too slow (tick ~{m.group(2)}s, cut at 120s); make its work resumable "
                           "or faster so it finishes", "audit"))
-    dead = [k for k, v in brains.items() if k != "at" and str(v).startswith("FAILED") and "overloaded" not in str(v)]
+    from . import llm
+
+    dead = [k for k, v in brains.items() if k in llm.pool() and str(v).startswith("FAILED") and "overloaded" not in str(v)]
     if dead:
         found.append(("These free AI brains fail in pa-test: " + ", ".join(dead) +
                       ". Fix the call or drop/replace them in settings models.pool", "audit"))

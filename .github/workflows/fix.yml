@@ -40,7 +40,9 @@ jobs:
       - name: Open Diablo's memory
         env:
           DIABLO_DB_KEY: ${{ secrets.DIABLO_DB_KEY }}
-        run: python -m diablo.vault open
+        run: |  # a run that waited in line starts from the latest memory, not the one from when it was queued
+          git pull -q --ff-only origin main || true
+          python -m diablo.vault open
       - name: Write the job
         env:
           DIABLO_DB_KEY: ${{ secrets.DIABLO_DB_KEY }}
@@ -81,7 +83,8 @@ jobs:
           DIABLO_DB_KEY: ${{ secrets.DIABLO_DB_KEY }}
         run: |
           git restore --staged --worktree -- data .github 2>/dev/null || true
-          OK=0; python -m pytest -q > "$RUNNER_TEMP/tests.log" 2>&1 && OK=1 || tail -30 "$RUNNER_TEMP/tests.log"
+          # the tests never get this run's keys (they once messaged Telegram / started a real fix run)
+          OK=0; env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID -u GITHUB_TOKEN -u GITHUB_REPOSITORY -u DIABLO_DB_KEY             python -m pytest -q > "$RUNNER_TEMP/tests.log" 2>&1 && OK=1 || tail -30 "$RUNNER_TEMP/tests.log"
           git checkout -- data/ 2>/dev/null; python -m diablo.vault open   # the tests wrote to the memory: start clean
           SUMMARY="$(cat fix_summary.txt 2>/dev/null || tail -c 600 "$RUNNER_TEMP/coder.log")"; rm -f fix_summary.txt
           git config user.name "diablo-engineer"

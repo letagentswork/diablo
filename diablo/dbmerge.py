@@ -71,6 +71,11 @@ def merge(base_path: str, cur_path: str, other_path: str) -> dict:
                 else:
                     a.execute(f'INSERT OR REPLACE INTO "{table}" ({col_sql}) VALUES ({marks})', row)
                 stats["upserted"] += 1
+            if table == "kv":  # the Telegram read position only moves forward, or old messages get handled again
+                offs = [int(r[cols.index("value")] or 0) for r in (rows_a.get(("telegram_offset",)),
+                                                                    rows_b.get(("telegram_offset",))) if r]
+                if offs:
+                    a.execute("UPDATE kv SET value=? WHERE key='telegram_offset'", (str(max(offs)),))
             if key != ["rowid"]:
                 for k in rows_o:
                     if k not in rows_b and k in rows_a:

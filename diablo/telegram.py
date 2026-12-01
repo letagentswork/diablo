@@ -27,6 +27,7 @@ Tap a button below, send a voice note, or type:
 
 <b>🎬 Reels</b>
 /make <i>topic</i> — make a reel about it
+/voices — hear the reel voices and pick one
 /post — post the approved reel now
 /status — what's made, waiting and posted
 /calendar — this week's plan
@@ -61,7 +62,7 @@ Tap a button below, send a voice note, or type:
 
 TEAM_COMMANDS = ("/team", "/approvals", "/health", "/dms", "/money", "/lead", "/aff", "/earn", "/deal", "/paid", "/exp", "/budget", "/sub", "/ask", "/hire", "/agents", "/fire")
 DIABLO_COMMANDS = ("/status", "/make", "/post", "/pause", "/resume", "/help", "/start", "/calendar", "/goal",
-                   "/propose", "/reelbuild", "/approveall", "/setnum", "/hq", "/fix")
+                   "/propose", "/reelbuild", "/approveall", "/setnum", "/hq", "/fix", "/voices")
 
 # Persistent phone keyboard under the chat box. Pass buttons=MENU to send() to show it.
 MENU = "menu"
@@ -169,6 +170,18 @@ def _remember_sent(text: str) -> None:
                 db.execute("DELETE FROM kv WHERE key = ?", (k,))
     except Exception as e:  # noqa: BLE001 - never lose a message over the log
         log.info("Couldn't log the sent message: %s", e)
+
+
+def vary(key: str, options: list[str]) -> str:
+    """A stock line that doesn't sound the same every time: never the one used last time for this key."""
+    import random
+
+    with connect() as db:
+        last = kv_get(db, f"vary:{key}", "")
+        pool = [o for o in options if o != last] or options
+        pick = random.choice(pool)
+        kv_set(db, f"vary:{key}", pick)
+    return pick
 
 
 def send(text: str, buttons=None) -> dict:
@@ -377,7 +390,7 @@ def speakable(text: str) -> str:
     return re.sub(r"[ \t]+", " ", re.sub(r"\n+", ". ", t)).strip(" .") + "."
 
 
-def send_voice(text: str, caption: str = "") -> dict:
+def send_voice(text: str, caption: str = "", voice: str | None = None, buttons=None) -> dict:
     """Kokoro TTS (already used for reels) -> OGG/Opus via ffmpeg -> Telegram voice note."""
     import subprocess
     import tempfile
@@ -386,7 +399,7 @@ def send_voice(text: str, caption: str = "") -> dict:
 
     from .production.voice import synthesize
 
-    audio, sr = synthesize(speakable(text))
+    audio, sr = synthesize(speakable(text), voice=voice)
     with tempfile.TemporaryDirectory() as tmp:
         wav, ogg = Path(tmp) / "v.wav", Path(tmp) / "v.ogg"
         sf.write(wav, audio, sr)
@@ -395,6 +408,8 @@ def send_voice(text: str, caption: str = "") -> dict:
         data = {"chat_id": env("TELEGRAM_CHAT_ID")}
         if caption:
             data["caption"] = caption[:1000]
+        if buttons:
+            data["reply_markup"] = _keyboard(buttons)
         with open(ogg, "rb") as f:
             return _call("sendVoice", data, files={"voice": ("morning.ogg", f, "audio/ogg")})
 

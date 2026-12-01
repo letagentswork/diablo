@@ -1,0 +1,105 @@
+"""Reel voice picker (/voices) and the sent-message memory that stops word-for-word repeats."""
+import pytest
+
+from diablo import ceo, telegram, voices
+from diablo import db as dbmod
+from diablo.production import voice as pvoice
+
+
+@pytest.fixture(autouse=True)
+def setup(tmp_path, monkeypatch):
+    monkeypatch.setattr(dbmod, "DB_PATH", tmp_path / "t.db")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "111")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "x")
+    monkeypatch.delenv("GITHUB_WORKFLOW", raising=False)
+    sent = []
+    monkeypatch.setattr(telegram, "_call", lambda method, data, files=None: sent.append((method, data)) or {"ok": True})
+    return sent
+
+
+def test_voices_sends_samples_with_buttons_and_pick_switches_the_reel_voice(monkeypatch, setup):
+    calls = []
+    monkeypatch.setattr(telegram, "send_voice", lambda text, caption="", voice=None, buttons=None:
+                        calls.append((voice, caption, buttons)))
+    out = voices.send_samples("")
+    assert len(calls) == len(voices.CHOICES) and "Tap" in out
+    assert calls[0][2] == [[("✅ Use this voice", "vo:am_michael")]]
+    assert "(in use now)" in calls[0][1]
+    assert pvoice.current_voice() == "am_michael"
+    assert "bm_george" in voices.pick("bm_george")
+    assert pvoice.current_voice() == "bm_george"
+    assert "don't know" in voices.pick("nope")
+    calls.clear()
+    voices.send_samples("af_heart, am_puck")
+    assert [c[0] for c in calls] == ["am_puck", "af_heart"]
+
+
+def test_voice_button_tap_is_routed(monkeypatch, setup):
+    picked = []
+    monkeypatch.setattr(voices, "pick", lambda v: picked.append(v) or "ok")
+    ceo.handle_action({"type": "vo", "arg": "af_bella"}, [])
+    assert picked == ["af_bella"]
+    assert telegram.text_action("/voices")["type"] == "voices"
+
+
+def test_automatic_repeat_is_skipped_but_a_tap_reply_is_not(monkeypatch, setup):
+    telegram.send("Brains are tired: 3 of 5 failed.")
+    telegram.send("Brains are tired: 4 of 5 failed.")  # same words, other number: a repeat
+    assert len([s for s in setup if s[0] == "sendMessage"]) == 1
+    telegram.send("Something new")
+    assert len([s for s in setup if s[0] == "sendMessage"]) == 2
+    monkeypatch.setenv("GITHUB_WORKFLOW", "Diablo tap")
+    telegram.send("Something new")
+    assert len([s for s in setup if s[0] == "sendMessage"]) == 3
+    assert [m["text"] for m in telegram.recent_sent()][-1] == "Something new"
+    telegram.send("Brains are tired: 3 of 5 failed.", buttons=[[("Ok", "x:1")]])  # buttons: always sent
+    assert len([s for s in setup if s[0] == "sendMessage"]) == 4
+
+
+def test_merge_keeps_the_highest_telegram_offset(tmp_path):
+    import shutil
+    import sqlite3
+
+    from diablo import dbmerge
+
+    base = tmp_path / "o.db"
+    with sqlite3.connect(base) as c:
+        c.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+        c.execute("INSERT INTO kv VALUES ('telegram_offset', '100')")
+    cur, other = tmp_path / "a.db", tmp_path / "b.db"
+    shutil.copy(base, cur)
+    shutil.copy(base, other)
+    with sqlite3.connect(cur) as c:
+        c.execute("UPDATE kv SET value='105' WHERE key='telegram_offset'")
+    with sqlite3.connect(other) as c:  # a run that started from older memory saved a lower number
+        c.execute("UPDATE kv SET value='103' WHERE key='telegram_offset'")
+    dbmerge.merge(str(base), str(cur), str(other))
+    with sqlite3.connect(cur) as c:
+        assert c.execute("SELECT value FROM kv WHERE key='telegram_offset'").fetchone()[0] == "105"
+
+
+def test_reel_lab_keeps_every_open_reel_and_builds_go_to_the_one_he_means(monkeypatch):
+    import json
+
+    from diablo import engineer, llm, reel_lab
+
+    monkeypatch.setattr(engineer, "dispatch", lambda: False)
+    reel_lab._save({"summary": "Kallaway viral hooks", "builds": [{"name": "a"}, {"name": "b"}], "status": "asking",
+                    "at": "2099-01-01T10:00:00+00:00"})
+    reel_lab._save({"summary": "VoiceStudio", "builds": [{"name": "x"}, {"name": "y"}, {"name": "z"}],
+                    "status": "asking", "at": "2099-01-01T11:00:00+00:00"})
+    monkeypatch.setattr(reel_lab, "_fresh", lambda lab: True)
+    assert [lab["summary"] for lab in reel_lab.open_labs()] == ["Kallaway viral hooks", "VoiceStudio"]
+    seen = {}
+    monkeypatch.setattr(llm, "ask_json", lambda prompt, **kw: seen.setdefault("p", prompt) and {
+        "lab": 1, "jobs": [{"what": "Viral-pattern skill for the research agent: compare hooks"}], "reply": "Done."})
+    msg = reel_lab.build("Build all two")
+    assert "REEL 1 (2 builds)" in seen["p"] and "REEL 2 (3 builds)" in seen["p"]
+    assert "Viral-pattern skill for the research agent" in msg
+    kall = [lab for lab in reel_lab.open_labs() if lab["summary"].startswith("Kallaway")][0]
+    assert kall["status"] == "building" and kall["builds_done"][0]["jobs"]
+    vs = [lab for lab in reel_lab.open_labs() if lab["summary"] == "VoiceStudio"][0]
+    assert not vs.get("builds_done")
+    seen.clear()
+    reel_lab.build("Build all two")  # the queued job is shown as already with the engineer
+    assert "already_with_engineer" in seen["p"] and "Viral-pattern skill" in seen["p"]

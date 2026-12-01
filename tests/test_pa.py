@@ -99,7 +99,7 @@ def test_reel_lab_plans_builds_and_answers_become_engineer_jobs(sent, monkeypatc
     monkeypatch.setattr(reel_lab, "analyse", lambda video, caption="", post="": dict(ANALYSIS))
     assert reel_lab.start(url="https://www.instagram.com/reel/X/") == "asked"
     text = sent[-1][0]
-    assert "What we can learn" in text and "Viral-pattern skill" in text and "Do we have it?" in text
+    assert "What we can learn" in text and "Viral-pattern skill" in text and "Have it?" in text
     assert "Which accounts to learn from?" in text
     assert "OPEN REEL LAB" in pa._facts() and "learn from, not to recreate" in pa._facts()
     assert "learn from, not to recreate" in reel_lab._learn_prompt("src") and "Testarossa" in reel_lab._learn_prompt("src")
@@ -109,7 +109,7 @@ def test_reel_lab_plans_builds_and_answers_become_engineer_jobs(sent, monkeypatc
         "jobs": [{"what": "Add a viral-pattern skill to the research agent: compare top vs flop reels weekly"}],
         "reel_topic": "", "owner_steps": [], "reply": "Kufufu, the skill it is."})
     msg = reel_lab.build("Learn from @kallaway and our own reels, weekly")
-    assert "the skill it is" in msg and "For my engineer" in msg
+    assert "the skill it is" in msg and "With my engineer" in msg
     assert engineer.jobs()[-1]["what"].startswith("Add a viral-pattern skill")
     assert queue() == []                                   # no reel unless he asks for one
     assert "learn from, not to recreate" in seen["p"]

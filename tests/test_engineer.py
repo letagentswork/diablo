@@ -81,14 +81,28 @@ def test_failed_tests_retry_once_then_tell_owner(eng):
     assert "couldn't fix this on my own" in sent[-1][0]
 
 
-def test_audit_turns_problems_into_jobs(eng):
+def test_audit_turns_problems_into_jobs(eng, monkeypatch):
+    from diablo import llm
+
+    monkeypatch.setattr(llm, "pool", lambda: ["github:x", "gemini:y"])  # a retired brain outside the pool is no job
     with db.connect() as conn:
         db.kv_set(conn, "agent_vitals", json.dumps({"miura": {"fails": 4, "last_error": "KeyError: 'x'"}}))
-        db.kv_set(conn, "brain_status", json.dumps({"at": "now", "github:x": "FAILED: 404", "gemini:y": "ok"}))
+        db.kv_set(conn, "brain_status", json.dumps({"at": "now", "github:x": "FAILED: 404", "gemini:y": "ok",
+                                                    "gemini:retired": "FAILED: 404"}))
     lines = engineer.audit(["Team: veyron tick took 120s"])
     whats = [j["what"] for j in engineer.jobs()]
     assert any("miura" in w for w in whats) and any("veyron" in w for w in whats) and any("github:x" in w for w in whats)
+    assert not any("gemini:retired" in w for w in whats)
     assert lines
     with db.connect() as conn:
         db.kv_set(conn, "agent_vitals", "{}")
         db.kv_set(conn, "brain_status", "{}")
+
+
+def test_same_job_in_other_words_is_not_queued_twice():
+    from diablo import engineer
+
+    a = "Add a GitHub trending API scraper workflow to Enzo to auto-detect viral AI repository tools weekly."
+    b = "Add a GitHub trending scraper workflow to Enzo to automatically fetch trending open-source AI repos via cron."
+    assert engineer.same_work(a, b)
+    assert not engineer.same_work(a, "Fix Veyron's long-video outline timeout in the team tick")
