@@ -10,5 +10,6 @@ export type ReelProps = {
   keyword: string;
   handle: string;
   sfx: boolean;
+  music?: string | null; // a track in public/music: dips under the voice
   theme?: "light" | "dark";
 };

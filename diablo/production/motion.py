@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import numpy as np
@@ -74,8 +75,14 @@ def build_props(script: dict, voiced: dict, keyword: str, audio_name: str, theme
     for w in words:
         w.pop("scene", None)
     return {"fps": s["production"].get("fps", 30), "audio": audio_name, "duration": voiced["total"], "words": words,
-            "beats": beats, "keyword": keyword, "handle": "@" + s["brand"]["instagram"], "sfx": True,
+            "beats": beats, "keyword": keyword, "handle": "@" + s["brand"]["instagram"], "sfx": True, "music": pick_music(),
             "theme": theme if theme in ("light", "dark") else "light"}
+
+
+def pick_music() -> str | None:
+    """A licensed track from remotion/public/music (each with its licence file next to it), rotated; none = no bed."""
+    tracks = sorted(x.name for x in (REMOTION / "public" / "music").glob("*.mp3"))
+    return tracks[int(time.time() // 86400) % len(tracks)] if tracks else None
 
 
 def write_sfx(folder: Path) -> None:
