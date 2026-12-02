@@ -88,7 +88,7 @@ models:
   claude_smart: claude-sonnet-5-5
   claude_fast: claude-haiku-5-5
   team_uses_backup_first: true   # team agents use the free pool below first, keeping Gemini Flash for reels
-  pool: ["fallback", "gemini:gemma-4-31b-it"]   # free brains in order: Workers AI/FreeLLMAPI, then Gemma 4 (own allowance; slow). Check: manual job pa-test
+  pool: ["fallback", "gemini:gemma-4-31b-it", "github:openai/gpt-4.1-mini"]   # free brains in order: Workers AI/FreeLLMAPI, Gemma 4 (own allowance; slow), GitHub Models (Actions token; skipped when down). Check: manual job pa-test
   # Fact-checker looks claims up with a free DuckDuckGo search before judging them.
   factcheck_web_search: true
 
