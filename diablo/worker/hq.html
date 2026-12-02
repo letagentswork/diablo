@@ -56,7 +56,9 @@ const ago = (ms) => { const m = Math.round(ms / 60000); return m < 60 ? m + " mi
 async function load() {
   const r = await fetch("/hq/data", { headers: { "x-tg-init": tg ? tg.initData : "", "x-hq-key": key } });
   if (!r.ok) { document.getElementById("err").textContent = "This page only opens for the owner (Telegram button or private link)."; document.getElementById("when").textContent = ""; return; }
-  render(await r.json());
+  const d = await r.json();
+  if (d.k) document.getElementById("world").href = "/hq/world?k=" + encodeURIComponent(d.k);  // live, also in Telegram
+  render(d);
 }
 
 function stat(num, lbl, pct) {

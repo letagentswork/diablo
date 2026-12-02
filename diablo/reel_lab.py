@@ -197,6 +197,21 @@ def analyse(video: Path, caption: str = "", post: str = "") -> dict:
     return llm.extract_json(text)
 
 
+def analyse_seen(video: Path, caption: str = "", post: str = "") -> dict | None:
+    """Google's video model is busy: claude-video's watch picks the key frames, Whisper hears the speech, and an
+    image model looks at the frames in order. None when that fails too."""
+    from . import watch
+
+    extra = (f"\nThe post's own caption: {post}" if post else "") + (
+        f"\nTHE OWNER'S INSTRUCTION WITH THIS REEL (build exactly this first; ask nothing about it): {caption}"
+        if is_instruction(caption) else f"\nThe owner's note: {caption}" if caption else "")
+    try:
+        return watch.see(video, _learn_prompt("Study the key frames and the speech below." + extra))
+    except Exception as e:  # noqa: BLE001
+        log.warning("Frame-by-frame look failed: %s", e)
+        return None
+
+
 def analyse_heard(video: Path, caption: str = "", post: str = "") -> dict | None:
     """Gemini's video eye is down: work from the reel's speech (Whisper, local and free) + its caption.
     Uses the backup brain first, because Gemini is the thing that's struggling. None when there's nothing to go on."""
@@ -360,8 +375,12 @@ def start(url: str | None = None, file_id: str | None = None, caption: str = "",
             log.warning("Gemini couldn't watch the reel: %s", e)
             if retry:
                 return "failed"
-            _queue_retry(url, file_id, caption)
-            lab = analyse_heard(video, caption, post)
+            lab = analyse_seen(video, caption, post)  # claude-video: key frames + speech, any vision model
+            if lab:
+                lab["watched"] = True
+            else:
+                _queue_retry(url, file_id, caption)
+                lab = analyse_heard(video, caption, post)
             if not lab:
                 telegram.send("Kufufu… Google's video eye is overloaded right now, so I can't watch it yet. I've kept "
                               "the reel and will take it apart at my next check (within about 30 minutes). "

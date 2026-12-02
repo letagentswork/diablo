@@ -91,13 +91,13 @@ def _team_budget() -> None:
         db.kv_set(conn, key, str(used + 1))
 
 
-def _gemini(prompt: str, system: str, model: str, max_tokens: int, want_json: bool, image: dict | None = None,
+def _gemini(prompt: str, system: str, model: str, max_tokens: int, want_json: bool, image: dict | list | None = None,
             tools: list | None = None, chain: list[str] | None = None) -> str:
     """Ask Gemini. `chain` lists models to move on to (each has its own free allowance and its own load);
     default: the "fast" model. Busy (5xx), timed-out, missing or rate-limited models hand over to the next one."""
     parts = [{"text": prompt}]
-    if image:
-        parts.insert(0, {"inline_data": image})
+    for img in reversed(image if isinstance(image, list) else [image] if image else []):  # one image or several
+        parts.insert(0, {"inline_data": img})
     body = {
         "contents": [{"role": "user", "parts": parts}],
         "systemInstruction": {"parts": [{"text": system}]},

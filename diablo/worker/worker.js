@@ -327,7 +327,9 @@ export default {
     if (url.pathname === "/hq/data") {
       if (!(await authed(request, env))) return Response.json({error: "not allowed"}, {status: 403});
       const lastRun = Number((await env.TG.get("last_run")) || 0);
-      return Response.json({office: await getJSON(env, "office", {}), last_run: lastRun, now: Date.now()},
+      // k: the owner's private world link key, so the 3D world opened from Telegram (signed in by Telegram, no
+      // ?k= in the URL) also loads live data instead of the demo
+      return Response.json({office: await getJSON(env, "office", {}), last_run: lastRun, now: Date.now(), k: await linkKey(env)},
         {headers: {"cache-control": "no-store"}});
     }
     if (url.pathname === "/hq/world") {
