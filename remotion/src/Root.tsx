@@ -1,7 +1,9 @@
 import { Composition } from "remotion";
+import { CompanyMap } from "./CompanyMap";
 import { Info } from "./Info";
 import { Pipeline } from "./Pipeline";
 import { Reel } from "./Reel";
+import { Showcase } from "./Showcase";
 import type { ReelProps } from "./types";
 
 const demo: ReelProps = {
@@ -35,6 +37,26 @@ export const Root: React.FC = () => (
     fps={30}
     durationInFrames={120}
     defaultProps={{ ...demo, eyebrow: "Free Repo Friday" }}
+    calculateMetadata={meta}
+  />
+  <Composition
+    id="Showcase"
+    component={Showcase as any}
+    width={1080}
+    height={1920}
+    fps={30}
+    durationInFrames={120}
+    defaultProps={{ ...demo, eyebrow: "We Built This", title: "We built this site in a day" }}
+    calculateMetadata={meta}
+  />
+  <Composition
+    id="CompanyMap"
+    component={CompanyMap as any}
+    width={1080}
+    height={1920}
+    fps={30}
+    durationInFrames={120}
+    defaultProps={{ ...demo, eyebrow: "Company Map", title: "How a 5-person agency runs sales on agents" }}
     calculateMetadata={meta}
   />
   <Composition

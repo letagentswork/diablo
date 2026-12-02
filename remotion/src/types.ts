@@ -13,4 +13,6 @@ export type ReelProps = {
   theme?: "light" | "dark";
   eyebrow?: string; // small series name above the words (Info style)
   title?: string; // the reel's hook title (Pipeline style keeps it on screen)
+  site?: string; // Showcase style: a self-contained demo site HTML in public/ (staticFile name)
+  extra?: Record<string, any>; // series-specific data (e.g. the Company Map's departments)
 };

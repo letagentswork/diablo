@@ -110,7 +110,8 @@ def build_props(script: dict, voiced: dict, keyword: str, audio_name: str, theme
     return {"fps": s["production"].get("fps", 30), "audio": audio_name, "duration": voiced["total"], "words": words,
             "beats": beats, "keyword": keyword, "handle": "@" + s["brand"]["instagram"], "sfx": True,
             "theme": theme if theme in ("light", "dark") else "light", "title": str(script.get("title") or script.get("hook") or "")[:70],
-            "eyebrow": str(script.get("eyebrow") or "")[:32]}
+            "eyebrow": str(script.get("eyebrow") or "")[:32],
+            "extra": script.get("extra") if isinstance(script.get("extra"), dict) else {}}
 
 
 def write_sfx(folder: Path) -> None:
@@ -151,7 +152,7 @@ def ensure_deps() -> None:
         subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], cwd=REMOTION, check=True)
 
 
-STYLES = {"explainer": "Reel", "pipeline": "Pipeline", "info": "Info"}  # reel style -> Remotion composition
+STYLES = {"explainer": "Reel", "pipeline": "Pipeline", "info": "Info", "showcase": "Showcase", "map": "CompanyMap"}  # reel style -> Remotion composition
 
 
 def reel_style() -> str:
@@ -188,20 +189,47 @@ def render(script: dict, voiced: dict, keyword: str, work: Path, tag: str, theme
     shutil.copy(voiced["path"], public / audio_name)
     write_sfx(public / "sfx")
     props = build_props(script, voiced, keyword, audio_name, theme)
+    site = Path(str(script.get("site_html") or ""))
+    site_name = f"site-{tag}.html"
+    if script.get("site_html") and site.is_file():  # Showcase: our demo site, served to the render's browser
+        shutil.copy(site, public / site_name)
+        props["site"] = site_name
     props_path = (work / "props.json").resolve()
-    props_path.write_text(json.dumps(props, ensure_ascii=False, indent=1))
     video = (work / "reel.mp4").resolve()
     cover = (work / "cover.jpg").resolve()
+    comp = STYLES.get(style or reel_style(), "Reel")
     try:
-        comp = STYLES.get(style or reel_style(), "Reel")
-        props["style"] = comp
-        _npx("render", "src/index.ts", comp, str(video), f"--props={props_path}", "--codec=h264", "--crf=21")  # keeps reels small enough for Telegram previews
-        loudnorm(video)
-        # Cover: the hook headline fully on screen, just before the first scene ends.
-        first = props["beats"][0]
-        cover_t = max(0.5, first["end"] - 0.35)
-        _npx("still", "src/index.ts", comp, str(cover), f"--props={props_path}", f"--frame={int(cover_t * props['fps'])}",
-             "--image-format=jpeg", "--overwrite", timeout=300)
+        try:
+            _draw(comp, props, props_path, video, cover)
+        except Exception as e:  # noqa: BLE001 - a new look must never cost the reel: fall back to the classic one
+            if comp == "Reel" or isinstance(e, subprocess.TimeoutExpired):  # a stuck render would only double the wait
+                raise
+            log.warning("%s render failed, falling back to the classic look: %s", comp, str(e)[-300:])
+            _tell(f"⚠️ The {comp} look failed to render ({str(e)[-120:]}). I made this reel in the classic look instead.")
+            comp = "Reel"
+            _draw(comp, props, props_path, video, cover)
     finally:
         (public / audio_name).unlink(missing_ok=True)
+        (public / site_name).unlink(missing_ok=True)
     return video, cover, props
+
+
+def _draw(comp: str, props: dict, props_path: Path, video: Path, cover: Path) -> None:
+    props["style"] = comp
+    props_path.write_text(json.dumps(props, ensure_ascii=False, indent=1))
+    _npx("render", "src/index.ts", comp, str(video), f"--props={props_path}", "--codec=h264", "--crf=21", timeout=1200)  # keeps reels small enough for Telegram previews
+    loudnorm(video)
+    # Cover: the hook headline fully on screen, just before the first scene ends.
+    first = props["beats"][0]
+    cover_t = max(0.5, first["end"] - 0.35)
+    _npx("still", "src/index.ts", comp, str(cover), f"--props={props_path}", f"--frame={int(cover_t * props['fps'])}",
+         "--image-format=jpeg", "--overwrite", timeout=300)
+
+
+def _tell(text: str) -> None:
+    try:
+        from .. import telegram
+
+        telegram.send(text)
+    except Exception:  # noqa: BLE001 - no Telegram (tests, local): the log line is enough
+        pass

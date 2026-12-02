@@ -117,7 +117,17 @@ def produce_motion(reel_id: int, voice_fn=None) -> dict:
     visuals = [b["visual"]["type"] for b in props["beats"]]
     from . import music
 
-    yt = music.with_bed(video, reel_id)  # YouTube copy with an Audio Library track (Instagram: no music)
+    try:
+        yt = music.with_bed(video, reel_id)  # YouTube copy with an Audio Library track (Instagram: no music)
+    except Exception as e:  # noqa: BLE001 - the music bed is optional: a good render still posts, without music
+        log.warning("Music bed for reel %d failed (%s); the YouTube copy goes out without music", reel_id, e)
+        yt = None
+        try:
+            from .. import telegram
+
+            telegram.send(f"🎵 Reel #{reel_id}: the music bed failed ({str(e)[:120]}); its YouTube copy goes out without music.")
+        except Exception as te:  # noqa: BLE001 - the notice must not cost the reel
+            log.warning("Couldn't tell the owner about the music bed: %s", te)
     with connect() as db:
         db.execute(
             "UPDATE reels SET video_path=?, production_json=?, status=CASE WHEN status='variant_planned' THEN 'variant_rendered' WHEN status IN ('needs_review','awaiting_approval','approved','posted') THEN status ELSE 'rendered' END, updated_at=? WHERE id=?",

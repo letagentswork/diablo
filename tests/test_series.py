@@ -62,7 +62,9 @@ def test_tools_carousel_names_and_stars_come_from_github(monkeypatch):
     monkeypatch.setattr(carousel.llm, "ask_json", lambda *a, **k: next(answers))
     plan = carousel.plan_tools(1)
     pts = [s for s in plan["slides"] if s["kind"] == "point"]
-    assert len(pts) == 10 and pts[0]["headline"].startswith("tool1 · 1.5K stars") and pts[0]["kicker"] == "org/tool1"
+    assert len(pts) == 8 and len(plan["slides"]) == 10  # Instagram takes at most 10 images
+    assert plan["slides"][0]["headline"].startswith("8 free tools")  # the cover says the real count
+    assert pts[0]["headline"].startswith("tool1 · 1.5K stars") and pts[0]["kicker"] == "org/tool1"
     assert pts[0]["visual"] == {"type": "stat", "value": "1.5K", "label": "GitHub stars"}
     assert plan["slides"][-1]["kind"] == "cta" and plan["series"] == "tools"
     assert not any("ban-bypass" in s["headline"] for s in pts)  # only the 10 picked; bad numbers ignored
@@ -122,3 +124,75 @@ def test_repo_filter_drops_shady_new_or_bought_star_repos():
     assert not series.repo_ok({**ok, "stars": 486740, "created": "2025-12-01"}, "2026-12-02")  # 1300+ stars a day
     assert series.mentions({"scenes": [{"narration": "Meet N8N, free."}]}, ok)
     assert not series.mentions({"scenes": [{"narration": "Browser use is great."}]}, ok)
+
+
+def test_series_test_buttons_only_touch_that_series():
+    from diablo.production import style_test
+
+    assert style_test.buttons("info", "repo") == [[("✅ Use this style", "style:info:repo"),
+                                                   ("Keep the current look", "style:keep:repo")]]
+    assert style_test.buttons("pipeline", None)[0][1][1] == "style:keep"
+    assert "reels keep" in style_test.pick("keep") and series.style_for("repo") is None
+    assert "Free Repo Friday reels only" in style_test.caption({"id": 1}, {}, "info", "gemini:Charon", "repo")
+
+
+def test_prepare_drops_the_series_when_no_repo_and_tests_dont_use_one_up(monkeypatch):
+    from diablo.production import carousel
+
+    monkeypatch.setattr(carousel, "github_tools", lambda q, n=25: [])
+    assert series.prepare("repo") is None  # -> a normal reel, no "Free Repo Friday" label on unrelated content
+    monkeypatch.setattr(carousel, "github_tools", lambda q, n=25: [
+        {"repo": "a/big", "name": "big", "stars": 9000, "about": "y", "created": "2020-01-01"}])
+    assert series.prepare("repo", record=False)["repo"]["repo"] == "a/big"
+    assert series.pick_repo()["repo"] == "a/big"  # the test didn't mark it covered
+    assert series.prepare("pipelines", "use Make")["series"] == "pipelines"
+
+
+def test_a_failing_new_look_falls_back_to_the_classic_reel(monkeypatch, tmp_path):
+    import subprocess
+
+    from diablo.production import motion
+
+    drawn = []
+
+    def draw(comp, *a):
+        drawn.append(comp)
+        if comp != "Reel":
+            raise RuntimeError("Remotion failed")
+
+    monkeypatch.setattr(motion, "_draw", draw)
+    monkeypatch.setattr(motion, "ensure_deps", lambda: None)
+    monkeypatch.setattr(motion, "write_sfx", lambda f: None)
+    monkeypatch.setattr(motion, "build_props", lambda *a: {"beats": []})
+    monkeypatch.setattr(motion, "REMOTION", tmp_path)
+    (tmp_path / "public").mkdir()
+    wav = tmp_path / "v.wav"
+    wav.write_bytes(b"x")
+    motion.render({}, {"path": str(wav)}, "K", tmp_path, "t", style="info")
+    assert drawn == ["Info", "Reel"]
+
+    def stuck(comp, *a):
+        raise subprocess.TimeoutExpired("npx", 1200)
+
+    monkeypatch.setattr(motion, "_draw", stuck)
+    import pytest as _p
+
+    with _p.raises(subprocess.TimeoutExpired):  # a stuck render isn't re-run in another look
+        motion.render({}, {"path": str(wav)}, "K", tmp_path, "t", style="info")
+
+
+def test_old_calendar_days_get_their_series_without_a_replan():
+    from datetime import date
+
+    from diablo.agents import planner
+
+    with dbmod.connect() as db:
+        planner.ensure_tables(db)
+        for d, t, f in [("2026-12-03", "10:00", "carousel"), ("2026-12-04", "09:00", "reel"), ("2026-12-04", "18:00", "reel"),
+                        ("2026-12-05", "09:00", "reel")]:
+            db.execute("INSERT INTO calendar (date, slot_time, format, status, source_id) VALUES (?,?,?,'planned',7)", (d, t, f))
+        assert planner.tag_series(db, date(2026, 12, 3)) == 2
+        got = {(r[0], r[1]): r[2] for r in db.execute("SELECT date, slot_time, series FROM calendar")}
+        assert got[("2026-12-03", "10:00")] == "tools" and got[("2026-12-04", "09:00")] == "repo"
+        assert got[("2026-12-04", "18:00")] is None and got[("2026-12-05", "09:00")] is None  # Saturday: none
+        assert planner.tag_series(db, date(2026, 12, 3)) == 0  # done once

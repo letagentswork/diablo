@@ -20,8 +20,8 @@ SERIES = {
     "built": {"name": "We Built This", "day": 2, "format": "reel",
               "brief": "a website or app Offdefault built (our own sites or a made-up sample business, NEVER a real "
                        "business that hasn't signed): what it does, how fast it was built, what it would cost"},
-    "tools": {"name": "10 Free Tools", "day": 3, "format": "carousel",
-              "brief": "10 free tools or GitHub repos for one job, numbered, each with what it replaces"},
+    "tools": {"name": "Free Tools Thursday", "day": 3, "format": "carousel",
+              "brief": "8 free tools or GitHub repos for one job, numbered, each with what it replaces"},
     "repo": {"name": "Free Repo Friday", "day": 4, "format": "reel",
              "brief": "one free GitHub repo: its stars, what paid tool it replaces, how to use it in 3 steps"},
 }
@@ -84,8 +84,9 @@ def mentions(script: dict, repo: dict) -> bool:
     return name in text
 
 
-def pick_repo() -> dict | None:
-    """Free Repo Friday: one real, popular GitHub repo we haven't covered (facts straight from GitHub)."""
+def pick_repo(record: bool = True) -> dict | None:
+    """Free Repo Friday: one real, popular GitHub repo we haven't covered (facts straight from GitHub).
+    record=False (style tests) leaves it free for a real Friday."""
     from .production import carousel
 
     with connect() as db:
@@ -99,8 +100,9 @@ def pick_repo() -> dict | None:
                 continue
             pick = next((r for r in repos if r["repo"].lower() not in done and repo_ok(r)), None)
             if pick:
-                kv_set(db, "repo_turn", str(turn + k + 1))
-                kv_set(db, "repo_done", json.dumps(sorted(done | {pick["repo"].lower()})))
+                if record:
+                    kv_set(db, "repo_turn", str(turn + k + 1))
+                    kv_set(db, "repo_done", json.dumps(sorted(done | {pick["repo"].lower()})))
                 return pick
     return None
 
@@ -126,8 +128,47 @@ def write_repo_script(reel_id: int, repo: dict) -> dict:
     return out
 
 
+def prepare(series_id: str, angle_text: str | None = None, record: bool = True) -> dict | None:
+    """The plan fields for one series reel: the brief, plus its real repo (repo) or sample business (built,
+    company_map). None = the series can't be made today (e.g. GitHub found no repo): make a normal reel instead."""
+    s = SERIES.get(series_id)
+    if not s:
+        return None
+    out = {"series": series_id, "angle": angle(series_id, angle_text)}
+    if series_id == "repo":
+        repo = pick_repo(record=record)
+        if not repo:
+            return None
+        out.update(repo=repo, topic=repo_topic(repo), angle=f"{out['angle']} {repo_angle(repo)}")
+    elif series_id in ("built", "company_map"):
+        try:
+            if series_id == "built":
+                from .production import showcase as mod
+
+                key = "site"
+            else:
+                from .production import company_map as mod
+
+                key = "map"
+            data = mod.pick()
+            out.update({key: data, "topic": f"{s['name']}: {data.get('name') or data.get('company') or ''}".strip(": "),
+                        "angle": f"{out['angle']} {mod.angle(data)}"})
+        except Exception as e:  # noqa: BLE001 - no sample today: the plain series brief still works
+            import logging
+
+            logging.getLogger("diablo.series").warning("%s sample failed: %s", series_id, e)
+    return out
+
+
+def write_script(reel_id: int, plan: dict) -> dict:
+    from .agents import script
+
+    return write_repo_script(reel_id, plan["repo"]) if isinstance(plan.get("repo"), dict) else script.write(reel_id)
+
+
 def render_extras(reel) -> dict:
-    """What a series reel's render needs besides the script: the series name and, for repo reels, the real repo."""
+    """What a series reel's render needs besides the script: the series name, the real repo (repo cards), the demo
+    site (Showcase) or the business map (Company Map). Never raises: a missing piece = the look's own fallback."""
     try:
         plan = json.loads(reel["plan_json"] or "{}")
     except (TypeError, ValueError, KeyError, IndexError):
@@ -136,6 +177,21 @@ def render_extras(reel) -> dict:
     out = {"eyebrow": s["name"]} if s else {}
     if isinstance(plan.get("repo"), dict):
         out["repo"] = plan["repo"]
+    try:
+        if isinstance(plan.get("site"), dict):
+            from .config import ROOT
+            from .production import showcase
+
+            out["extra"] = plan["site"]  # sections, colours, domain, build time, price for the callouts
+            out["site_html"] = str(showcase.site_html(plan["site"], ROOT / "renders" / f"site-{reel['id']:04d}"))
+        if isinstance(plan.get("map"), dict):
+            from .production import company_map
+
+            out["extra"] = company_map.extra(plan["map"])
+    except Exception as e:  # noqa: BLE001
+        import logging
+
+        logging.getLogger("diablo.series").warning("render extras failed: %s", e)
     return out
 
 

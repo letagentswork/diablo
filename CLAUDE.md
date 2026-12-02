@@ -78,7 +78,15 @@ Shared tools every agent can use: `diablo/reach.py` (Agent Reach, no-login chann
   `pa:` and `tempest:`. Owner preferences the brain was told to remember live in Worker KV `notes`.
 - **Tempest HQ**: `<worker>/hq` (Telegram menu button; owner-only via Mini App sign-in or private `?k=` link,
   `/hq` in chat sends it). Page: `diablo/worker/hq.html`. 3D world uploaded to `/hq/world` (static, not live).
-- **Heartbeat**: Worker cron every 30 min; no run reported for 5 h -> dispatches `hourly.yml` + tells the owner.
+- **Heartbeat**: Worker cron every 30 min; no run reported for 40 min -> quietly dispatches `hourly.yml` (kv `hb_kick`);
+  2 h of silence -> also tells the owner. Changes to worker.js go live only after the manual `relay-setup` job.
+- **Self-healing (2 Dec)**: daily catch-up (`python -m diablo.catchup check` in hourly.yml starts daily.yml once,
+  07:00-21:00 IST, if kv `daily_done:<IST date>` is missing and no daily run today; `catchup guard` in daily.yml stops a
+  second set of reels); a reel that fails to post 3 times -> `post_failed`, the queue moves on (kv `post_tries:<id>`);
+  a failed slot gets one retry from hourly (`retry_slots`, kv `slot_tries:<id>`); Gemini daily voice quota spent ->
+  kv `tts_spent:<UTC date>`, Kokoro for the rest of the day; music errors never fail a reel; `media.prune` (Sundays)
+  deletes assets of reels posted 30+ days ago; paused -> one Telegram reminder a day. ffmpeg is a cached static build
+  in every workflow (apt only as a fallback); memory saves abort a stuck rebase and merge row by row on retry.
 - **Owner's standing instructions**: what he tells the chat brain to remember (Worker KV `notes`) comes back with
   every `push_brief` into kv `owner_notes`; `pa.notes_text()` is in `pa._facts()`, so the strategist, standing work
   and reel lab follow it. The brain must never promise work without the action that does it.
@@ -244,8 +252,22 @@ un` and
   `motion.fill_repo` fills repo cards from it or the live GitHub API. Series style tests: manual job `style-test`
   with topic `repo` writes a throwaway sample reel (status `style_test`) and the tap (`style:info:repo`) sets only
   kv `style:repo`.
-- Reference formats still to build as styles: website showcase (screen recording of a demo site in a monitor frame), AI-systems
-  (company map dive / presenter + diagram), carousels (numbered tool slides with screenshots; editorial cover).
+- **Series looks (built 2 Dec, owner approves each with a series-scoped style test)**: `series.prepare(sid)` fills the
+  plan (repo -> real GitHub repo, `built` -> `showcase.pick()` made-up sample business, `company_map` ->
+  `company_map.pick()` made-up business + focus department; None = make a normal reel, no series label);
+  `series.render_extras` adds eyebrow, repo, `site_html` (Showcase) and `extra` (map/site data) at render time.
+  Looks: `info` (Free Repo Friday), `showcase` = `Showcase.tsx` (our self-contained demo site HTML in an IFrame inside a
+  drawn monitor, scrolls section by section, callout pills from `on_screen_text`; never a real business), `map` =
+  `CompanyMap.tsx` (navy blueprint map of departments, camera dives into the focus department's agents, zooms out to a
+  total stamp). `style_test.SERIES_LOOK` maps series -> look; buttons are `style:<look>:<sid>` / `style:keep:<sid>`
+  (sets only kv `style:<sid>`); a style test never uses up a repo (`pick_repo(record=False)`).
+- **Free Tools Thursday** carousel (`carousel.plan_tools`, `ToolsDeck` in `remotion/src/stills/ToolsSlide.tsx`):
+  editorial cover + 8 tools (`TOOLS_N`, Instagram takes max 10 images) + CTA; each tool slide is our drawn repo card
+  with real GitHub facts. ToolsDeck render fails -> classic CarouselDeck; plan_tools fails -> normal carousel.
+- **Never lose a reel to a new look**: `motion.render` re-renders in the classic `Reel` look (Telegram note) if any
+  other composition fails, except on a timeout (render limit 1200 s). `planner.tag_series` tags days planned before
+  the series existed (no replan needed).
+- Still to build as styles: AI-systems presenter + diagram (optional).
 
 ## Google logins (two, because Google won't mix YouTube with Drive/Gmail)
 - `YT_REFRESH_TOKEN`: YouTube (working).

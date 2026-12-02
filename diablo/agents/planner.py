@@ -140,6 +140,30 @@ def ensure_tables(conn) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS ix_calendar_date ON calendar (date, slot_time)")
     if "series" not in {r[1] for r in conn.execute("PRAGMA table_info(calendar)")}:
         conn.execute("ALTER TABLE calendar ADD COLUMN series TEXT")  # weekly series id (diablo/series.py)
+    tag_series(conn)
+
+
+def tag_series(conn, today: date | None = None) -> int:
+    """Days planned before the weekly series existed get their series now (no replan needed): the day's first planned
+    reel slot, and Thursday's planned carousel. Days that already carry a series are left alone. Returns slots tagged."""
+    rows = conn.execute("SELECT id, date, slot_time, format, series, status FROM calendar WHERE date >= ? ORDER BY date, "
+                        "slot_time", ((today or _today()).isoformat(),)).fetchall()
+    days: dict[str, list] = {}
+    for r in rows:
+        days.setdefault(r["date"], []).append(r)
+    n = 0
+    for d, slots in days.items():
+        if any(r["series"] for r in slots):
+            continue
+        wd = date.fromisoformat(d).weekday()
+        for fmt in ("reel", "carousel"):
+            sid = _series.for_day(wd, fmt)
+            slot = next((r for r in slots if r["format"] == fmt and r["status"] == "planned"), None)
+            if sid and slot:
+                conn.execute("UPDATE calendar SET series=?, source_id=CASE WHEN ?='carousel' THEN NULL ELSE source_id END "
+                             "WHERE id=?", (sid, fmt, slot["id"]))
+                n += 1
+    return n
 
 
 def prefs() -> dict:
@@ -501,7 +525,7 @@ def link_slot(slot_id: int, reel_id: int | None = None, extra_id: int | None = N
 
 
 REEL_MAP = {"planned": "making", "scripted": "making", "needs_review": "awaiting_approval", "rendered": "making",
-            "awaiting_approval": "awaiting_approval", "approved": "approved", "posted": "posted", "rejected": "skipped"}
+            "awaiting_approval": "awaiting_approval", "approved": "approved", "posted": "posted", "rejected": "skipped", "post_failed": "failed"}
 EXTRA_MAP = {"planned": "making", "rendered": "making", "awaiting_approval": "awaiting_approval",
              "approved": "approved", "posted": "posted", "rejected": "skipped", "failed": "failed"}
 

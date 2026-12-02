@@ -119,6 +119,51 @@ def exists(path: str | Path) -> bool:
         return False
 
 
+def _posted_reel_files(cutoff: str) -> set[str]:
+    """Asset names of reels posted before `cutoff` (ISO UTC): video, YouTube copy, cover, and their posted
+    carousels/stories. Nothing else (music tracks, longform, unposted reels and extras) is ever listed."""
+    import json
+
+    from .db import connect
+
+    names: set[str] = set()
+    with connect() as db:
+        reels = db.execute("SELECT id, video_path, production_json FROM reels WHERE status='posted' "
+                           "AND posted_at IS NOT NULL AND posted_at < ?", (cutoff,)).fetchall()
+        has_extras = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='extras'").fetchone()
+        for r in reels:
+            prod = json.loads(r["production_json"] or "{}")
+            for p in (r["video_path"], prod.get("yt_video"), prod.get("cover")):
+                if p:
+                    names.add(name_for(p))
+            if has_extras:
+                for x in db.execute("SELECT paths_json FROM extras WHERE reel_id=? AND status='posted'", (r["id"],)):
+                    names.update(name_for(p) for p in json.loads(x["paths_json"] or "[]"))
+    return names
+
+
+def prune(older_than_days: int = 30) -> int:
+    """Delete store assets of reels posted more than `older_than_days` ago. Returns how many were deleted."""
+    from datetime import datetime, timedelta, timezone
+
+    if not enabled():
+        return 0
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=older_than_days)).isoformat(timespec="seconds")
+    old = _posted_reel_files(cutoff)
+    if not old:
+        return 0
+    gone = 0
+    for name, asset in _assets().items():
+        if name in old:
+            r = requests.delete(_api(f"releases/assets/{asset['id']}"), headers=_h(), timeout=30)
+            if r.status_code in (204, 404):
+                gone += 1
+            else:
+                log.warning("Couldn't delete media asset %s: %s", name, r.status_code)
+    log.info("Media store: deleted %d assets of reels posted over %d days ago", gone, older_than_days)
+    return gone
+
+
 # ---------------------------------------------------------------- short-lived PUBLIC copies (cross-posting)
 # Threads only takes a video by URL, and Meta's servers refuse Instagram's own CDN urls ("Blocked by
 # fwdproxy destination filter"). So the reel goes on a release of the PUBLIC guides repo just long enough

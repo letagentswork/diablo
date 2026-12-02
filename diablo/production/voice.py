@@ -134,8 +134,11 @@ def voice_scenes(scenes: list[dict], out_dir: Path, voice: str | None = None) ->
 
     voice = voice or current_voice()
     if voice.startswith("gemini:"):
-        from .tts_gemini import speak
+        from .tts_gemini import speak, spent_today
 
+        if spent_today():  # today's Gemini speech quota is gone: don't spend minutes on 429s, use Kokoro
+            log.info("Gemini speech quota used up today; this reel uses Kokoro")
+            return voice_scenes(scenes, out_dir, settings()["production"]["voice"])
         try:
             lines = [speak(s["narration"], s.get("delivery") or DEFAULT_STYLE, voice.split(":", 1)[1]) for s in scenes]
         except Exception as e:  # noqa: BLE001

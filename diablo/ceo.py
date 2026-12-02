@@ -35,18 +35,26 @@ def daily(topic: str | None = None, skip_research: bool = False, render: bool = 
         report["outliers_found"] = len(research.run())
         report["hooks_saved"] = hooks.run()
     reel_id = strategy.run(manual_topic=topic)
-    repo = None
+    plan_update = None
     if series:
         from . import series as _series
 
-        repo = _series.pick_repo() if series == "repo" else None  # before opening the memory: it saves its own rows
         with connect() as db:
-            plan = json.loads(db.execute("SELECT plan_json FROM reels WHERE id=?", (reel_id,)).fetchone()[0] or "{}")
-            plan.update(series=series, angle=_series.angle(series, plan.get("angle")))
-            if repo:
-                plan.update(repo=repo, topic=_series.repo_topic(repo), angle=f"{plan['angle']} {_series.repo_angle(repo)}")
-            db.execute("UPDATE reels SET plan_json=? WHERE id=?", (json.dumps(plan), reel_id))
-    result = _series.write_repo_script(reel_id, repo) if repo else script.write(reel_id)
+            angle_text = json.loads(db.execute("SELECT plan_json FROM reels WHERE id=?", (reel_id,)).fetchone()[0] or "{}").get("angle")
+        plan_update = _series.prepare(series, angle_text)  # before opening the memory: it saves its own rows
+        if plan_update is None:
+            log.warning("Series %s can't be made today; a normal reel instead", series)
+        else:
+            with connect() as db:
+                plan = json.loads(db.execute("SELECT plan_json FROM reels WHERE id=?", (reel_id,)).fetchone()[0] or "{}")
+                plan.update(plan_update)
+                db.execute("UPDATE reels SET plan_json=? WHERE id=?", (json.dumps(plan), reel_id))
+    if plan_update:
+        from . import series as _series
+
+        result = _series.write_script(reel_id, plan_update)
+    else:
+        result = script.write(reel_id)
     report["guide_url"] = _publish_guide(reel_id)
     report.update(reel_id=reel_id, status=result["status"], title=result["script"].get("title"),
                   hook=result["script"].get("hook"), guide=result["guide"])
@@ -302,7 +310,6 @@ def _team_topic() -> str | None:
 def run_calendar_day() -> dict:
     """Planner + Goal departments drive the day: pace, self-corrections, then make every due slot."""
     from .agents import goal, planner
-    from .production import carousel
 
     lines, made, failed = [], [], []
     try:
@@ -316,28 +323,13 @@ def run_calendar_day() -> dict:
     except Exception as e:
         log.warning("Corrections failed: %s", e)
     planner.sync_statuses()
-    researched = False
-    special = _team_topic()
+    ctx = {"researched": False, "special": _team_topic()}
     for slot in planner.due_to_make():
-        try:
-            if slot["format"] == "reel":
-                topic, special = (special or planner.topic_for(slot)), None
-                rep = daily(topic=topic, skip_research=researched, series=slot.get("series"))
-                researched = True
-                planner.link_slot(slot["id"], reel_id=rep["reel_id"])
-                send_for_approval(rep["reel_id"])
-            else:
-                src = (planner.get(slot["id"]) or {}).get("reel_id")
-                if not src:
-                    continue  # its reel isn't made yet
-                xid = carousel.make(src, slot["format"], series=slot.get("series"))
-                _store_extra(xid)
-                planner.link_slot(slot["id"], extra_id=xid)
+        res = _make_slot(slot, ctx)
+        if res == "made":
             made.append(f"{slot['format']} {slot.get('slot_time', '')}".strip())
-        except Exception as e:
-            log.warning("Slot %s failed: %s", slot.get("id"), e)
-            planner.link_slot(slot["id"], status="failed")
-            failed.append(f"{slot['format']}: {e}")
+        elif res:
+            failed.append(res)
     if goal.escalation(p["level"]).get("hook_trials"):
         lines.append("🧪 Behind pace: hook tests are on for the best recent reel.")
     try:
@@ -368,7 +360,86 @@ def run_calendar_day() -> dict:
     except Exception as e:
         log.warning("Team digest failed: %s", e)
     sync_sheet()
+    with connect() as db:
+        kv_set(db, f"daily_done:{_local_now().date().isoformat()}", now())
     return {"made": made, "failed": failed, "pace": p}
+
+
+SLOT_TRIES = 2  # a calendar slot that fails is retried once by the next hourly run (if its time hasn't passed)
+
+
+def daily_done(day: str) -> bool:
+    """Did the calendar run for this IST date (YYYY-MM-DD) finish? (kv daily_done:<day>)"""
+    with connect() as db:
+        return bool(kv_get(db, f"daily_done:{day}"))
+
+
+def _tools_anchor_reel() -> int | None:
+    """The Thursday tools carousel when Wednesday made no reel: the newest posted reel, else the newest made one."""
+    with connect() as db:
+        row = db.execute("SELECT id FROM reels WHERE parent_id IS NULL AND status='posted' "
+                         "ORDER BY posted_at DESC, id DESC LIMIT 1").fetchone()
+        row = row or db.execute("SELECT id FROM reels WHERE parent_id IS NULL AND status IN "
+                                "('rendered','awaiting_approval','approved') ORDER BY id DESC LIMIT 1").fetchone()
+    return row[0] if row else None
+
+
+def _make_slot(slot: dict, ctx: dict) -> str | None:
+    """Make one calendar slot. Returns 'made', None (nothing to do yet) or a line for the morning message.
+    A failure keeps the slot 'planned' for one retry (kv slot_tries:<id>); the last failure marks it failed and
+    tells the owner once."""
+    from .agents import planner
+    from .production import carousel
+
+    try:
+        if slot["format"] == "reel":
+            topic, ctx["special"] = (ctx.get("special") or planner.topic_for(slot)), None
+            rep = daily(topic=topic, skip_research=ctx.get("researched", False), series=slot.get("series"))
+            ctx["researched"] = True
+            planner.link_slot(slot["id"], reel_id=rep["reel_id"])
+            send_for_approval(rep["reel_id"])
+        else:
+            src = (planner.get(slot["id"]) or {}).get("reel_id")
+            if not src and slot.get("series") == "tools":
+                src = _tools_anchor_reel()
+                if src:
+                    log.warning("Tools carousel slot %s has no reel of its own; using reel #%s", slot["id"], src)
+            if not src:
+                return None  # its reel isn't made yet
+            xid = carousel.make(src, slot["format"], series=slot.get("series"))
+            _store_extra(xid)
+            planner.link_slot(slot["id"], extra_id=xid)
+        return "made"
+    except Exception as e:
+        with connect() as db:
+            tries = int(kv_get(db, f"slot_tries:{slot['id']}", "0") or 0) + 1
+            kv_set(db, f"slot_tries:{slot['id']}", str(tries))
+        log.warning("Slot %s failed (try %d/%d): %s", slot.get("id"), tries, SLOT_TRIES, e)
+        if tries < SLOT_TRIES:
+            return f"{slot['format']}: {e} (I'll retry it on the next check)"
+        planner.link_slot(slot["id"], status="failed")
+        if _once(f"slot_failed_told:{slot['id']}", "1"):
+            telegram.send(Html(f"⚠️ {b('Gave up on a calendar item')} · {esc(slot['format'])} {esc(slot.get('slot_time') or '')}\n"
+                               f"Failed {tries} times: {esc(str(e)[:200])}"))
+        return f"{slot['format']}: {e}"
+
+
+def retry_slots() -> list[str]:
+    """Hourly: retry ONE calendar slot that failed earlier today and whose time hasn't passed.
+    Only slots with a recorded failed try, so the hourly run never makes fresh slots before the 06:00 run."""
+    from .agents import planner
+
+    with connect() as db:
+        tried = {k[len("slot_tries:"):] for (k, v) in db.execute("SELECT key, value FROM kv WHERE key LIKE 'slot_tries:%'")
+                 if v and v != "0"}
+    if not tried:
+        return []
+    for slot in planner.due_to_make():
+        if str(slot["id"]) in tried:
+            log.info("Retrying calendar slot %s", slot["id"])
+            res = _make_slot(slot, {"researched": True})
+            return [f"slot_retry:{slot['id']}:{'made' if res == 'made' else 'failed'}"]
+    return []
 
 
 def _day_label(d) -> str:
@@ -479,16 +550,42 @@ def _reel_is_due(r, local, force: bool) -> bool:
     return (local.hour, local.minute) >= (post_h, post_m)
 
 
-def _post_due_reel(force: bool = False) -> str | None:
-    from .publish import instagram
+POST_TRIES = 3  # Instagram rejecting the same reel this many times: give up on it so the reels behind it still go out
 
+
+def _post_due_reel(force: bool = False) -> str | None:
+    """Post the first due approved reel. A reel Instagram keeps rejecting is set aside ('post_failed') after
+    POST_TRIES failed attempts (kv post_tries:<id>), the owner is told once, and the next due reel goes instead."""
     local = _local_now()
-    today = local.date().isoformat()
     with connect() as db:
         approved = db.execute("SELECT * FROM reels WHERE status='approved' AND parent_id IS NULL ORDER BY id").fetchall()
-    r = next((x for x in approved if _reel_is_due(x, local, force)), None)
-    if not r:
-        return None
+    for r in approved:
+        if not _reel_is_due(r, local, force):
+            continue
+        try:
+            media_id, video = _publish_to_instagram(r)
+        except Exception as e:
+            with connect() as db:
+                tries = int(kv_get(db, f"post_tries:{r['id']}", "0") or 0) + 1
+                kv_set(db, f"post_tries:{r['id']}", str(tries))
+                if tries >= POST_TRIES:
+                    db.execute("UPDATE reels SET status='post_failed', updated_at=? WHERE id=?", (now(), r["id"]))
+            log.warning("Posting reel %d failed (try %d/%d): %s", r["id"], tries, POST_TRIES, e)
+            if tries < POST_TRIES:
+                raise
+            if _once(f"post_failed_told:{r['id']}", "1"):
+                telegram.send(Html(f"⚠️ {b('Gave up posting')} · Reel #{r['id']}\nPosting failed {tries} times "
+                                   f"({esc(str(e)[:200])}). Moving on to the next approved reel."))
+            continue
+        _after_post(r, media_id, video, local)
+        return media_id
+    return None
+
+
+def _publish_to_instagram(r) -> tuple[str, str]:
+    """Everything that can make Instagram refuse a reel (video fetch, upload). Counted as a posting try."""
+    from .publish import instagram
+
     if not _guide_url(r["id"]):
         _publish_guide(r["id"])  # make sure the DM link exists before comments start
     caption = json.loads(r["script_json"]).get("caption", "")
@@ -498,11 +595,16 @@ def _post_due_reel(force: bool = False) -> str | None:
 
     label = series.part_label(r["id"])  # "Agent Pipelines · Part 3" for a series reel, counted now
     caption = f"{label}\n\n{caption}" if label else caption
-    media_id = instagram.publish_reel(str(video), f"{caption}\n\n{tags}".strip())
+    return instagram.publish_reel(str(video), f"{caption}\n\n{tags}".strip()), video
+
+
+def _after_post(r, media_id: str, video, local) -> None:
+    """Posted: record it (outside the counted try, so a hiccup here never re-posts the reel)."""
     with connect() as db:
         db.execute("UPDATE reels SET status='posted', ig_media_id=?, posted_at=?, updated_at=? WHERE id=?",
                    (media_id, now(), now(), r["id"]))
-        kv_set(db, "last_post_date", today)
+        kv_set(db, "last_post_date", local.date().isoformat())
+        kv_set(db, f"post_tries:{r['id']}", "0")
     telegram.send(Html(f"✅ {b('Posted')} · Reel #{r['id']}\nLive on Instagram now"))
     _post_youtube(r["id"], str(video))
     try:  # Miura: share it with the Agent Lab community (Chiron cross-posts on its own tick)
@@ -511,7 +613,6 @@ def _post_due_reel(force: bool = False) -> str | None:
         miura.announce_reel(r["id"])
     except Exception as e:
         log.warning("Community announce failed: %s", e)
-    return media_id
 
 
 def approve_and_post(reel_id: int) -> dict:
@@ -531,7 +632,8 @@ def status_text() -> str:
         queue = json.loads(kv_get(db, "queue", "[]"))
     names = {"posted": "✅ Posted", "approved": "👍 Approved", "awaiting_approval": "⏳ Waiting for you",
              "needs_review": "👀 Needs review", "rendered": "🎞 Rendered", "scripted": "✍️ Scripted",
-             "planned": "📝 Planned", "rejected": "❌ Rejected", "trial_posted": "🧪 Hook trials"}
+             "planned": "📝 Planned", "rejected": "❌ Rejected", "trial_posted": "🧪 Hook trials",
+             "post_failed": "⚠️ Couldn’t post"}
     out = [f"<b>{'⏸ Diablo is paused' if paused() else '▶️ Diablo is running'}</b>", "", "<b>🎬 Reels</b>"]
     out += [f"{esc(names.get(st, st.replace('_', ' ').title()))} {b(n)}" for st, n in rows] or ["None yet"]
     last_txt = _nice_day(last) if last and last != "never" else "never"
@@ -575,6 +677,10 @@ def handle_action(a: dict, done: list) -> None:
     elif t in ("pause", "resume"):
         with connect() as db:
             kv_set(db, "paused", "1" if t == "pause" else "0")
+            if t == "pause":
+                today = _local_now().date().isoformat()
+                kv_set(db, "paused_since", today)
+                kv_set(db, "pause_reminded", today)  # no reminder on the day he pauses
         telegram.send("⏸ Paused. Nothing will be made or posted." if t == "pause" else "▶️ Running again.")
     elif t == "ping":
         telegram.send("✅ Tap received. Telegram approvals are working.")
@@ -776,11 +882,14 @@ def hourly() -> dict:
         handle_action(a, done)
 
     if paused():
+        _pause_reminder()
         return {"handled": done, "paused": True}
 
     # One queued /make request per hour (a render takes a few minutes).
     if make_next():
         done.append("made")
+    else:  # otherwise one calendar slot that failed this morning gets its second try
+        done += retry_slots()
 
     try:
         if _post_due_reel():
@@ -844,6 +953,18 @@ def hourly() -> dict:
             telegram.send(f"🏆 Hook test for reel #{pid}: \"{res['winner']['hook']}\" won.\n{res['lesson']}\n"
                           + res.get("action_for_you", ""))
     return {"handled": done}
+
+
+def _pause_reminder() -> None:
+    """While paused, remind the owner at most once a day (kv pause_reminded) so a forgotten pause is seen."""
+    if not _once("pause_reminded", _local_now().date().isoformat()):
+        return
+    with connect() as db:
+        since = kv_get(db, "paused_since")
+        waiting = db.execute("SELECT COUNT(*) FROM reels WHERE status='approved' AND parent_id IS NULL").fetchone()[0]
+    when = f"since {_nice_day(since)}" if since else "for a while"
+    telegram.send(f"⏸ I'm paused {when}: nothing is being made or posted. Send /resume to restart. "
+                  f"{waiting} approved reel{'s' if waiting != 1 else ''} waiting.")
 
 
 def _nice_day(d: str) -> str:
@@ -1020,6 +1141,17 @@ def run_departments() -> list[str]:
             done.append("weekly_report")
         except Exception as e:
             log.warning("Weekly report failed: %s", e)
+
+    # Media store: weekly, drop the files of reels posted over a month ago (the release holds ~1000 assets).
+    if local.weekday() == 6 and _once("media_prune", week):
+        try:
+            from . import media
+
+            n = media.prune()
+            if n:
+                done.append(f"media_prune:{n}")
+        except Exception as e:
+            log.warning("Media prune failed: %s", e)
 
     # Planner: keep the calendar in step, weekly replan + picture on Sunday.
     try:

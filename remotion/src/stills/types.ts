@@ -18,6 +18,10 @@ export type Slide = {
   options?: [string, string]; // poll
   keyword?: string; // cta / link: comment keyword
   action?: "comment" | "dm"; // link: comment the keyword or DM it
+  // ToolsDeck (series tools): real GitHub facts for the drawn repo card, the paid tool it replaces, the issue number
+  repo?: { repo?: string; about?: string; stars?: number; lang?: string; license?: string; topics?: string[] };
+  replaces?: string;
+  issue?: number;
 };
 
 export type SlideProps = {

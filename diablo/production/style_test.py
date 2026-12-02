@@ -16,8 +16,10 @@ from . import motion, voice
 log = logging.getLogger("diablo.style_test")
 NAMES = {"pipeline": "Pipeline (agent nodes on a dark canvas, camera glides node to node)",
          "explainer": "Explainer (the current light/dark cards)",
-         "info": "Info (words type in at the top, blue selection boxes, one clean card, dark/light flips)"}
-SERIES_LOOK = {"repo": "info"}  # the look built for each series
+         "info": "Info (words type in at the top, blue selection boxes, one clean card, dark/light flips)",
+         "showcase": "Showcase (our demo site scrolling inside a monitor frame, callouts on what was built)",
+         "map": "Company Map (the business as a map of departments, the camera dives into one and its agents)"}
+SERIES_LOOK = {"repo": "info", "built": "showcase", "company_map": "map"}  # the look built for each series
 
 
 def _reel(reel_id: int | None) -> dict | None:
@@ -31,19 +33,15 @@ def _reel(reel_id: int | None) -> dict | None:
 def sample(sid: str) -> dict | None:
     """A throwaway reel of one series, scripted like the real thing (status style_test: nothing picks it up)."""
     from .. import series
-    from ..agents import script as script_agent
 
-    s = series.SERIES[sid]
-    plan = {"series": sid, "topic": s["name"], "angle": series.angle(sid, None), "preferred_hook_type": ""}
-    if sid == "repo":
-        repo = series.pick_repo()
-        if not repo:
-            return None
-        plan.update(repo=repo, topic=series.repo_topic(repo), angle=f"{plan['angle']} {series.repo_angle(repo)}")
+    extra = series.prepare(sid, None, record=False)  # a test never uses up a real repo or sample
+    if not extra:
+        return None
+    plan = {"preferred_hook_type": "", "topic": series.SERIES[sid]["name"], **extra}
     with connect() as db:
         rid = db.execute("INSERT INTO reels (keyword, status, plan_json) VALUES (?, 'style_test', ?)",
                          ("REPO" if sid == "repo" else "GUIDE", json.dumps(plan))).lastrowid
-    series.write_repo_script(rid, plan["repo"]) if sid == "repo" else script_agent.write(rid)
+    series.write_script(rid, plan)
     with connect() as db:
         db.execute("UPDATE reels SET status='style_test' WHERE id=?", (rid,))
     return _reel(rid)
@@ -55,10 +53,11 @@ def run(arg: str = "", style: str | None = None, gemini_voice: str = "gemini:Cha
     words = arg.split()
     sid = next((w for w in words if w in series.SERIES), None)
     rid = next((int(w) for w in words if w.isdigit()), None)
-    style = style or SERIES_LOOK.get(sid or "", "pipeline")
     reel = _reel(rid) if rid or not sid else sample(sid)
     if not reel:
         return "No scripted reel to test the style on."
+    sid = sid or series.of_reel(reel)
+    style = style or SERIES_LOOK.get(sid or "", "pipeline")
     script = {**json.loads(reel["script_json"]), **series.render_extras(reel)}
     work = ROOT / "renders" / f"style-test-{reel['id']:04d}"
     work.mkdir(parents=True, exist_ok=True)
@@ -68,15 +67,26 @@ def run(arg: str = "", style: str | None = None, gemini_voice: str = "gemini:Cha
 
     media.put(video)  # so the render can be downloaded and checked later
     used = v.get("voice", gemini_voice)
-    caption = (f"🎬 Test reel in the new style: {NAMES.get(style, style)}\n"
-               f"Reel #{reel['id']}: {script.get('title', '')}\n"
-               f"Voice: {used.replace('gemini:', 'Gemini ')}, emotion directed per line. Music: none yet "
-               f"(waiting for your pick of a music source).\n"
-               f"This is only a preview, nothing gets posted. Tap ✅ to make new reels in this style.")
-    telegram.send_video(str(video), caption, buttons=[[("✅ Use this style", f"style:{style}"),
-                                                        ("Keep the old one", "style:explainer")]])
+    telegram.send_video(str(video), caption(reel, script, style, used, sid), buttons=buttons(style, sid))
     log.info("Style test sent: reel %s, style %s, %.1fs, voice %s", reel["id"], style, v["total"], used)
     return f"Sent the {style} test of reel {reel['id']} ({v['total']:.0f}s, {used})."
+
+
+def buttons(style: str, sid: str | None) -> list:
+    """A series test only ever changes that series' look; a plain test changes the look of all new reels."""
+    if sid:
+        return [[("✅ Use this style", f"style:{style}:{sid}"), ("Keep the current look", f"style:keep:{sid}")]]
+    return [[("✅ Use this style", f"style:{style}"), ("Keep the current look", "style:keep")]]
+
+
+def caption(reel: dict, script: dict, style: str, used: str, sid: str | None) -> str:
+    from .. import series
+
+    who = f"{series.SERIES[sid]['name']} reels only" if sid else "all new reels"
+    return (f"🎬 Test reel in a new style: {NAMES.get(style, style)}\n"
+            f"Reel #{reel['id']}: {script.get('title', '')}\n"
+            f"Voice: {used.replace('gemini:', 'Gemini ')}, emotion directed per line.\n"
+            f"Only a preview, nothing gets posted. ✅ applies this look to {who}.")
 
 
 def pick(arg: str) -> str:
@@ -92,6 +102,8 @@ def pick(arg: str) -> str:
         with connect() as db:
             kv_set(db, f"style:{sid}", style)
         return f"✅ Done. {name} reels will be made in the {NAMES.get(style, style).split(' (')[0]} style."
+    if style == "keep":
+        return "👍 OK, reels keep their current look."
     if style not in motion.STYLES:
         return "I don't know that style."
     with connect() as db:

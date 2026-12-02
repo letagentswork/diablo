@@ -342,13 +342,22 @@ export default {
 
   async scheduled(event, env, ctx) {
     const last = Number((await env.TG.get("last_run")) || 0);
-    if (!last || Date.now() - last < 2 * 3600 * 1000) return;
+    const quiet = Date.now() - last;
+    // the 30-min check runs at :05/:35; 40 min of silence means GitHub skipped one: restart it quietly (the run
+    // also catches up a missed daily reel run). Only a 2 h silence is worth a message to the owner.
+    if (!last || quiet < 40 * 60 * 1000) return;
+    if (quiet < 2 * 3600 * 1000) {
+      if (await env.TG.get("hb_kick")) return;
+      await env.TG.put("hb_kick", "1", {expirationTtl: 40 * 60});
+      await dispatch(env, "hourly.yml", {});
+      return;
+    }
     if (await env.TG.get("hb_alert")) return;
     await env.TG.put("hb_alert", "1", {expirationTtl: 6 * 3600});
     const ok = await dispatch(env, "hourly.yml", {});
     const hours = Math.round((Date.now() - last) / 3600000);
     await say(env, `⚠️ My lord, no Diablo run has reported in ${hours} hours. ` +
-      (ok ? "I've started the 2-hourly check myself; I'll stay on it." :
+      (ok ? "I've started the 30-minute check myself; I'll stay on it." :
             "I couldn't restart it from here. Please open GitHub Actions, or Claude Code, when you can."));
   },
 };
