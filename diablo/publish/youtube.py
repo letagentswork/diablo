@@ -174,6 +174,12 @@ def build_metadata(reel_row: Mapping, guide_url: str | None = None) -> tuple[str
     if isinstance(script, str):
         script = json.loads(script or "{}")
     title = shorts_title(script.get("title") or script.get("hook") or row.get("keyword") or "")
+    if row.get("id"):
+        from .. import series
+
+        label = series.part_label(row["id"], count=False)  # numbered when it went out on Instagram
+        if label and len(title) + len(label) + 3 <= 100:
+            title = f"{title} | {label}"
 
     hashtags = script.get("hashtags") or []
     if isinstance(hashtags, str):

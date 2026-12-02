@@ -1,7 +1,8 @@
 """Media store: finished videos and images live as assets on one GitHub Release ("media") of this
-private repo, so any later run (each starts on a clean server) can fetch them back to post.
+repo, so any later run (each starts on a clean server) can fetch them back to post.
 
-Free, private (same visibility as the repo), files up to 2 GB. Uses the workflow's GITHUB_TOKEN.
+The repo is PUBLIC (1 Dec 2026), so every asset here is public: only content that gets posted anyway, never
+lead/client/owner data. Licensed music goes here only encrypted (production/music.py). Files up to 2 GB. Uses the workflow's GITHUB_TOKEN.
 Telegram can't be the store for big files: bots may only download files up to 20 MB.
 """
 from __future__ import annotations

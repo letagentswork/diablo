@@ -76,6 +76,23 @@ def pick_theme(db, reel) -> str:
     return theme
 
 
+VOICE_CYCLE = ["gemini:Charon", "gemini:Orus", "gemini:Zephyr", "gemini:Kore"]  # the owner's rotation (2 Dec)
+
+
+def pick_voice(db, reel) -> str:
+    """Voices rotate reel by reel like the theme (kv reel_voices overrides the list). A re-render or a hook-test
+    variant keeps its voice; a list of one = always that voice."""
+    for rid in (reel["id"], reel["parent_id"]):
+        row = db.execute("SELECT production_json FROM reels WHERE id=?", (rid,)).fetchone() if rid else None
+        old = json.loads(row[0]).get("voice") if row and row[0] else None
+        if old:
+            return old
+    cycle = [v for v in (kv_get(db, "reel_voices") or ",".join(VOICE_CYCLE)).split(",") if v.strip()]
+    i = (int(kv_get(db, "voice_turn", "-1")) + 1) % len(cycle)
+    kv_set(db, "voice_turn", str(i))
+    return cycle[i].strip()
+
+
 def produce_motion(reel_id: int, voice_fn=None) -> dict:
     """Motion-graphics path: voice -> word timings -> Remotion render. No AI images needed."""
     from . import motion
@@ -87,18 +104,27 @@ def produce_motion(reel_id: int, voice_fn=None) -> dict:
             raise ValueError(f"Reel {reel_id} has no script")
         script = json.loads(reel["script_json"])
         theme = pick_theme(db, reel)
+        reel_voice = pick_voice(db, reel)
     work = RENDERS / f"reel-{reel_id:04d}"
     work.mkdir(parents=True, exist_ok=True)
-    v = voice_fn(script["scenes"], work)
-    video, cover, props = motion.render(script, v, reel["keyword"] or "", work, f"{reel_id:04d}", theme)
+    v = voice_fn(script["scenes"], work, voice=reel_voice)
+    from .. import series as _series
+
+    video, cover, props = motion.render(script, v, reel["keyword"] or "", work, f"{reel_id:04d}", theme,
+                                        style=_series.style_for(_series.of_reel(reel)))
     visuals = [b["visual"]["type"] for b in props["beats"]]
+    from . import music
+
+    yt = music.with_bed(video, reel_id)  # YouTube copy with an Audio Library track (Instagram: no music)
     with connect() as db:
         db.execute(
             "UPDATE reels SET video_path=?, production_json=?, status=CASE WHEN status='variant_planned' THEN 'variant_rendered' WHEN status IN ('needs_review','awaiting_approval','approved','posted') THEN status ELSE 'rendered' END, updated_at=? WHERE id=?",
-            (str(video), to_json({"engine": "motion", "theme": theme, "visuals": visuals, "duration": v["total"], "cover": str(cover), "frames": []}), now(), reel_id),
+            (str(video), to_json({"engine": "motion", "theme": theme, "voice": reel_voice, "voice_used": v.get("voice", reel_voice), "visuals": visuals, "duration": v["total"], "cover": str(cover), "frames": [], "yt_video": str(yt) if yt else None}), now(), reel_id),
         )
     log.info("Rendered reel %d (motion, %s): %s (%.1fs) visuals=%s", reel_id, theme, video, v["total"], visuals)
     from .. import media
 
     media.put(video)  # so a later run (fresh server) can post it
+    if yt:
+        media.put(yt)
     return {"reel_id": reel_id, "video": str(video), "cover": str(cover), "seconds": v["total"], "flagged_frames": [], "status": "rendered"}

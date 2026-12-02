@@ -115,7 +115,13 @@ def test_plan_month_default_cadence(env):
     assert len(reels) == 31 and all(r["slot_time"] == "19:00" and r["platforms"] == "instagram,youtube" for r in reels)
     assert len(stories) == 31 and all(s["slot_time"] == "19:30" and s["platforms"] == "instagram" for s in stories)
     # carousels post the day after tue/thu/sat -> wed/fri/sun at 13:00, sourced from the previous day's reel
+    tools = [c for c in cars if c.get("series") == "tools"]
+    cars = [c for c in cars if not c.get("series")]
     assert {date.fromisoformat(c["date"]).strftime("%a") for c in cars} == {"Wed", "Fri", "Sun"}
+    assert {date.fromisoformat(c["date"]).strftime("%a") for c in tools} == {"Thu"} and tools[0]["source_id"]  # anchored to Wednesday's reel (posting time only)
+    # weekly series: Monday's reel is Agent Pipelines, Friday's is Free Repo Friday, weekends none
+    series = {date.fromisoformat(r["date"]).strftime("%a"): r.get("series") for r in reels}
+    assert series["Mon"] == "pipelines" and series["Fri"] == "repo" and series["Sun"] is None
     by_id = {s["id"]: s for s in slots}
     c = cars[0]
     assert by_id[c["source_id"]]["date"] == "2026-12-01" and c["topic"] == by_id[c["source_id"]]["topic"]

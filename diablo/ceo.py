@@ -29,12 +29,19 @@ def paused() -> bool:
         return kv_get(db, "paused", "0") == "1"
 
 
-def daily(topic: str | None = None, skip_research: bool = False, render: bool = True) -> dict:
+def daily(topic: str | None = None, skip_research: bool = False, render: bool = True, series: str | None = None) -> dict:
     report: dict = {}
     if not skip_research:
         report["outliers_found"] = len(research.run())
         report["hooks_saved"] = hooks.run()
     reel_id = strategy.run(manual_topic=topic)
+    if series:
+        from . import series as _series
+
+        with connect() as db:
+            plan = json.loads(db.execute("SELECT plan_json FROM reels WHERE id=?", (reel_id,)).fetchone()[0] or "{}")
+            plan.update(series=series, angle=_series.angle(series, plan.get("angle")))
+            db.execute("UPDATE reels SET plan_json=? WHERE id=?", (json.dumps(plan), reel_id))
     result = script.write(reel_id)
     report["guide_url"] = _publish_guide(reel_id)
     report.update(reel_id=reel_id, status=result["status"], title=result["script"].get("title"),
@@ -93,7 +100,12 @@ def _post_youtube(reel_id: int, video: str | None = None) -> str | None:
             row = dict(db.execute("SELECT * FROM reels WHERE id=?", (reel_id,)).fetchone())
         if row.get("yt_video_id"):
             return row["yt_video_id"]  # already uploaded
-        if video and Path(video).exists():
+        from . import media
+
+        yt_copy = json.loads(row.get("production_json") or "{}").get("yt_video")
+        if yt_copy and media.restore(yt_copy):
+            row["video_path"] = yt_copy  # the YouTube copy with its Audio Library music bed
+        elif video and Path(video).exists():
             row["video_path"] = video
         elif not (row.get("video_path") and Path(row["video_path"]).exists()):
             row["video_path"] = _reel_video(row)  # each Actions run starts on a clean server
@@ -306,7 +318,7 @@ def run_calendar_day() -> dict:
         try:
             if slot["format"] == "reel":
                 topic, special = (special or planner.topic_for(slot)), None
-                rep = daily(topic=topic, skip_research=researched)
+                rep = daily(topic=topic, skip_research=researched, series=slot.get("series"))
                 researched = True
                 planner.link_slot(slot["id"], reel_id=rep["reel_id"])
                 send_for_approval(rep["reel_id"])
@@ -314,7 +326,7 @@ def run_calendar_day() -> dict:
                 src = (planner.get(slot["id"]) or {}).get("reel_id")
                 if not src:
                     continue  # its reel isn't made yet
-                xid = carousel.make(src, slot["format"])
+                xid = carousel.make(src, slot["format"], series=slot.get("series"))
                 _store_extra(xid)
                 planner.link_slot(slot["id"], extra_id=xid)
             made.append(f"{slot['format']} {slot.get('slot_time', '')}".strip())
@@ -478,6 +490,10 @@ def _post_due_reel(force: bool = False) -> str | None:
     caption = json.loads(r["script_json"]).get("caption", "")
     tags = " ".join(json.loads(r["script_json"]).get("hashtags", []))
     video = _reel_video(r)
+    from . import series
+
+    label = series.part_label(r["id"])  # "Agent Pipelines · Part 3" for a series reel, counted now
+    caption = f"{label}\n\n{caption}" if label else caption
     media_id = instagram.publish_reel(str(video), f"{caption}\n\n{tags}".strip())
     with connect() as db:
         db.execute("UPDATE reels SET status='posted', ig_media_id=?, posted_at=?, updated_at=? WHERE id=?",

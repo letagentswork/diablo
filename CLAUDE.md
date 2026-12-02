@@ -222,8 +222,21 @@ un` and
   Picked by kv `reel_style` (owner's "Use this style" tap, `style_test.pick`) else settings `production.reel_style`.
   Manual job `style-test` (topic = reel id) sends a PREVIEW, never the posting approval. Every render gets an ffmpeg
   loudnorm pass (-14 LUFS, like the references).
-- **Music**: `remotion/public/music/*.mp3` (each with its licence file), dips under the voice; empty until the owner
-  picks a source. Reference reels are studied in the scratchpad only, never committed (public repo).
+- **Music (owner's rule: YouTube/Instagram-allowed music only)**: `production/music.py`. YouTube Audio Library tracks
+  ("Attribution not required") are encrypted with the memory key onto the media release (never in git); list in kv
+  `music_tracks`; add with `python -m diablo.production.music add <folder>` on the owner's PC (needs GITHUB_TOKEN from
+  `gh auth token` + GITHUB_REPOSITORY). `produce_motion` mixes a YouTube copy (`production_json.yt_video`, music ducks
+  under the voice) that `_post_youtube` prefers; Instagram gets voice + SFX only (its API can't add library music).
+  Reference reels are studied in the scratchpad only, never committed (public repo).
+- **Voices rotate** reel by reel (owner, 2 Dec): Charon, Orus, Zephyr, Kore (`produce.pick_voice`, kv `reel_voices`
+  overrides, kv `voice_turn`); re-renders and hook variants keep theirs.
+- **Weekly series** (`diablo/series.py`, owner approved 2 Dec): Mon Agent Pipelines, Tue Company Map, Wed We Built This
+  (never a real unsigned lead), Thu 10 Free Tools carousel (`carousel.plan_tools`: names/stars from GitHub search, never
+  the model; anchored to Wednesday's reel only for posting time), Fri Free Repo Friday. The planner tags slots
+  (`calendar.series`), the brief rides in the reel's plan angle, style = kv `style:<series>` else the owner's reel
+  style, "Part N" is counted when posted (Instagram caption, same number in the YouTube title).
+- **Veyron long videos also go to the Instagram feed** (`veyron.instagram` on; re-encoded under 290 MB; owner told
+  on Telegram either way).
 - Reference formats still to build as styles: info (kinetic word-by-word type, selection-box keywords, one clean UI
   card, dark/light alternating), website showcase (screen recording of a demo site in a monitor frame), AI-systems
   (company map dive / presenter + diagram), carousels (numbered tool slides with screenshots; editorial cover).

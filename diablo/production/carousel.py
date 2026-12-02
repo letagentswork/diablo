@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from .. import llm
 from ..config import ROOT, settings
 from ..craft import HUMANIZER_RULES
-from ..db import connect, now, to_json
+from ..db import connect, kv_get, kv_set, now, to_json
 from . import motion
 
 log = logging.getLogger("diablo.carousel")
@@ -120,12 +120,12 @@ def _slide(s: dict, kind: str) -> dict:
     return out
 
 
-def clean_carousel(raw: dict, keyword: str) -> dict:
+def clean_carousel(raw: dict, keyword: str, max_points: int = 6) -> dict:
     slides = [s for s in (raw.get("slides") or []) if isinstance(s, dict) and s.get("headline")]
     if len(slides) < 3:
         raise ValueError("carousel plan has fewer than 3 slides")
-    slides = slides[:8]
-    middle = slides[1:-1][:6]
+    slides = slides[:max_points + 2]
+    middle = slides[1:-1][:max_points]
     out = [_slide(slides[0], "cover")]
     for i, s in enumerate(middle, 1):
         sl = _slide(s, "point")
@@ -290,9 +290,72 @@ def get(extra_id: int) -> dict | None:
     return dict(r) if r else None
 
 
-def make(reel_id: int, kind: str, preview: bool = True) -> int:
+TOOLS_PICK = """Weekly series "10 Free Tools" for @letagentswork (AI agents and automation for solo founders, mostly
+non-coders). Pick ONE job our audience wants done that free open-source tools cover well, different from these recent
+ones: {recent}. Give a GitHub search query (2-4 plain words) that finds those tools.
+JSON: {{"job": "the job in 3-6 words, e.g. 'automate your inbox'", "query": "..."}}"""
+
+TOOLS_WRITE = """Write a 12-slide carousel "10 free tools to {job}" from these REAL GitHub repos (facts exactly as given).
+For each repo n: "body" = what it does for a non-coder, max 16 words, ONLY from its description; add "replaces <paid
+tool>" only if the description makes that obvious. Also a cover headline (max 9 words, says 10 free tools + the job;
+"accent" = 1 cover word) and a caption (2-3 short lines, then "Save this" and "Comment {keyword} for the setup guide").
+{humanizer}
+REPOS:
+{repos}
+JSON: {{"cover": str, "accent": [str], "bodies": {{"<n>": str}}, "caption": str}}"""
+
+
+def _stars(n: int) -> str:
+    return f"{n / 1000:.1f}K".replace(".0K", "K") if n >= 1000 else str(n)
+
+
+def github_tools(query: str, n: int = 10) -> list[dict]:
+    """The most-starred live repos for a search: real names, stars and descriptions (never the model's)."""
+    import os
+
+    import requests
+
+    h = {"Accept": "application/vnd.github+json"}
+    if os.environ.get("GITHUB_TOKEN"):
+        h["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"
+    r = requests.get("https://api.github.com/search/repositories", headers=h, timeout=30,
+                     params={"q": f"{query} stars:>300 archived:false", "sort": "stars", "per_page": 25})
+    r.raise_for_status()
+    out = [{"repo": x["full_name"], "name": x["name"], "stars": x["stargazers_count"], "about": (x.get("description") or "")[:240]}
+           for x in r.json().get("items", []) if x.get("description")]
+    return out[:n]
+
+
+def plan_tools(reel_id: int) -> dict:
+    """The weekly "10 Free Tools" carousel (series tools). Anchored to the day-before reel only for its posting time."""
+    reel = _reel(reel_id)
+    with connect() as db:
+        recent = json.loads(kv_get(db, "tools_jobs") or "[]")
+    pick = llm.ask_json(TOOLS_PICK.format(recent=", ".join(recent[-12:]) or "(none yet)"), max_tokens=300)
+    job, query = str(pick.get("job") or "automate your work")[:48], str(pick.get("query") or "automation")[:40]
+    tools = github_tools(query)
+    if len(tools) < 5:
+        tools = github_tools("ai automation")
+    raw = llm.ask_json(TOOLS_WRITE.format(job=job, keyword=reel["keyword"], humanizer=HUMANIZER_RULES, repos="\n".join(
+        f"{i}. {t['repo']} ({_stars(t['stars'])} stars): {t['about']}" for i, t in enumerate(tools, 1))), max_tokens=2500)
+    bodies = raw.get("bodies") or {}
+    slides = [{"headline": raw.get("cover") or f"10 free tools to {job}", "accent": raw.get("accent") or []}]
+    slides += [{"headline": f"{t['name']} · {_stars(t['stars'])} stars", "body": str(bodies.get(str(i)) or t["about"]),
+                "kicker": t["repo"][:22], "visual": {"type": "stat", "value": _stars(t["stars"]), "label": "GitHub stars"}}
+               for i, t in enumerate(tools, 1)]
+    slides.append({"headline": f"Want the setup guide for all {len(tools)}?", "body": f"Comment {reel['keyword']} below."})
+    plan = clean_carousel({"slides": slides, "caption": raw.get("caption")}, reel["keyword"], max_points=10)
+    plan["caption"] = plan["caption"] or f"Save this. Comment {reel['keyword']} for the setup guide."
+    plan.update(reel_id=reel_id, kind="carousel", theme="dark", series="tools", job=job)
+    plan["extra_id"] = _save(reel_id, "carousel", plan)
+    with connect() as db:
+        kv_set(db, "tools_jobs", json.dumps((recent + [job])[-30:]))
+    return plan
+
+
+def make(reel_id: int, kind: str, preview: bool = True, series: str | None = None) -> int:
     """Plan + render (+ send to Telegram for approval). kind = carousel | story. Returns the extra id."""
-    plan = plan_carousel(reel_id) if kind == "carousel" else plan_stories(reel_id)
+    plan = plan_tools(reel_id) if series == "tools" else plan_carousel(reel_id) if kind == "carousel" else plan_stories(reel_id)
     out = RENDERS / f"reel-{reel_id:04d}-{kind}-{plan['extra_id']}"
     paths = (render_carousel if kind == "carousel" else render_stories)(plan, plan["theme"], out)
     _set(plan["extra_id"], status="rendered", paths_json=to_json([str(p) for p in paths]))

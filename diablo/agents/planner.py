@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 from .. import llm
 from ..config import ROOT, settings
 from ..db import connect, kv_get, kv_set, now
+from .. import series as _series
 from . import analytics, goal
 
 log = logging.getLogger("diablo.planner")
@@ -72,7 +73,9 @@ Rules:
 - Spread topics over the month: do not put two similar topics on consecutive days.
 - Follow the lessons and preferences. Never invent stats.
 
-Reel slots (n | date | weekday | time IST | theme):
+A slot with a series must fit that series (its brief says what every part is about).
+
+Reel slots (n | date | weekday | time IST | theme | series):
 {slots}
 
 Candidate ideas (id | score | topic | summary):
@@ -135,6 +138,8 @@ def ensure_tables(conn) -> None:
         created_at TEXT,
         updated_at TEXT)""")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_calendar_date ON calendar (date, slot_time)")
+    if "series" not in {r[1] for r in conn.execute("PRAGMA table_info(calendar)")}:
+        conn.execute("ALTER TABLE calendar ADD COLUMN series TEXT")  # weekly series id (diablo/series.py)
 
 
 def prefs() -> dict:
@@ -246,7 +251,14 @@ def _skeleton(days: list[date], level: int, kept: list[dict], p: dict) -> list[d
             day.append({"date": d.isoformat(), "slot_time": t, "format": "reel", "theme": next(cycle),
                         "platforms": o["platforms"]["reel"], "notes": "posting-time test" if t not in times else None})
         reels = sorted(day, key=lambda s: s["slot_time"])
-        if _carousel_day(d, level):
+        if reels and (sid := _series.for_day(d.weekday(), "reel")):
+            reels[0]["series"] = sid
+        tools = _series.for_day(d.weekday(), "carousel")
+        if tools:  # the weekly tools carousel stands on its own (not made from yesterday's reel)
+            day.append({"date": d.isoformat(), "slot_time": ex["carousel_time"], "format": "carousel",
+                        "theme": None, "platforms": o["platforms"]["carousel"], "series": tools,
+                        "notes": "weekly series: " + _series.SERIES[tools]["name"]})
+        elif _carousel_day(d, level):
             ct = ex["carousel_time"]
             if ct in {r["slot_time"] for r in reels}:
                 ct = o["carousel_alt_time"]
@@ -302,6 +314,8 @@ def _fill_topics(reels: list[dict], level: int) -> None:
         double_down="We are behind the goal: double down on the topic families that over-performed for us "
                     "(use about half the slots for new angles on them)." if esc["double_down"] and ctx["boosts"].get("topics") else "",
         slots="\n".join(f"{i} | {r['date']} | {date.fromisoformat(r['date']):%a} | {r['slot_time']} | {r['theme']}"
+                        + (f" | {_series.SERIES[r['series']]['name']}: {_series.SERIES[r['series']]['brief']}"
+                           if r.get("series") in _series.SERIES else " | -")
                         for i, r in enumerate(reels, 1)),
         ideas="\n".join(f"{i['id']} | {i['score'] or 0:.1f}x | {i['topic']} | {(i['summary'] or '')[:120]}" for i in ctx["ideas"]) or "(none yet)",
         outliers="\n".join(f"- {c[:160]}" for c in ctx["outliers"]) or "(none yet)",
@@ -355,9 +369,9 @@ def _insert(slots: list[dict]) -> None:
                 s.update(topic=src.get("topic"), angle=src.get("angle"))
             cur = db.execute(
                 "INSERT INTO calendar (date, slot_time, platforms, format, theme, topic, angle, status, source_id, "
-                "idea_id, notes, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "idea_id, notes, series, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (s["date"], s["slot_time"], s["platforms"], s["format"], s.get("theme"), s.get("topic"), s.get("angle"),
-                 "planned", source_id, s.get("idea_id"), s.get("notes"), now(), now()))
+                 "planned", source_id, s.get("idea_id"), s.get("notes"), s.get("series"), now(), now()))
             ids[id(s)] = cur.lastrowid
         # carousels: source = the last reel of the previous day (planned now or already on the calendar)
         for c in db.execute("SELECT id, date FROM calendar WHERE format='carousel' AND source_id IS NULL AND status='planned'").fetchall():

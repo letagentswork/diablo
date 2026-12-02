@@ -73,19 +73,6 @@ export const Reel: React.FC<ReelProps> = (props) => {
       ))}
       <Grain />
       {props.audio && <Audio src={staticFile(props.audio)} />}
-      {props.music && (
-        <Audio
-          src={staticFile(`music/${props.music}`)}
-          loop
-          volume={(fr) => {
-            // music bed: full between lines, dipped under the voice, faded in and out
-            const s = fr / fps;
-            const talking = props.words.some((w) => s >= w.s - 0.15 && s <= w.e + 0.3);
-            const edge = Math.min(1, fr / (fps * 0.6), (durationInFrames - fr) / (fps * 1.2));
-            return Math.max(0, edge) * (talking ? 0.07 : 0.22);
-          }}
-        />
-      )}
       {props.sfx && beats.map((b, i) => (
         <Sequence key={`p${i}`} from={Math.max(0, Math.round(b.start * fps) - 2)} durationInFrames={20} layout="none">
           <Audio src={staticFile("sfx/pop.wav")} volume={0.35} />

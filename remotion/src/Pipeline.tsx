@@ -214,14 +214,6 @@ export const Pipeline: React.FC<ReelProps> = (props) => {
       <div style={{ position: "absolute", left: 0, bottom: 0, height: 8, width: `${(f / durationInFrames) * 100}%`, background: P.hot }} />
 
       {props.audio && <Audio src={staticFile(props.audio)} />}
-      {props.music && (
-        <Audio src={staticFile(`music/${props.music}`)} loop volume={(fr) => {
-          const s = fr / fps;
-          const talking = props.words.some((w) => s >= w.s - 0.15 && s <= w.e + 0.3);
-          const edge = Math.min(1, fr / (fps * 0.6), (durationInFrames - fr) / (fps * 1.2));
-          return Math.max(0, edge) * (talking ? 0.07 : 0.22);
-        }} />
-      )}
       {props.sfx && beats.map((b, i) => i > 0 && (
         <Sequence key={`w${i}`} from={Math.max(0, at(i) - 8)} durationInFrames={24} layout="none">
           <Audio src={staticFile("sfx/whoosh.wav")} volume={0.45} />

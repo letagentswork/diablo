@@ -45,7 +45,7 @@ DEFAULTS = {
     "entry": "src/longform/entry.ts",
     "speed_guess": 9.0,                 # seconds of video per render minute before one was measured
     "privacy": None,                    # None = youtube.privacy
-    "instagram": False,                 # also post the 16:9 video as an Instagram reel (API allows up to 15 min)
+    "instagram": True,                  # also post it to the Instagram feed (owner, 2 Dec; API allows up to 15 min)
 }
 RENDERS = ROOT / "renders" / "longform"
 SCHEMA = """
@@ -469,10 +469,32 @@ def publish(payload: dict, upload_fn=None) -> dict:
         try:
             from ..publish import instagram
 
-            instagram.publish_reel(row["video_path"], f"{outline['title']}\n\nFull walkthrough on YouTube @LetAgentsWork")
+            instagram.publish_reel(str(fit_for_instagram(Path(row["video_path"]))),
+                                   f"{outline['title']}\n\nFull walkthrough on YouTube @LetAgentsWork")
+            from .. import telegram
+
+            telegram.send(f"📺 The long video is on Instagram too: {outline['title']}")
         except Exception as e:  # noqa: BLE001
             log.warning("Instagram long video failed: %s", e)
+            from .. import telegram
+
+            telegram.send(f"⚠️ The long video went to YouTube, but Instagram refused it: {str(e)[:200]}")
     return {"youtube_id": vid, "thumbnail": thumb_ok, "clips": clips}
+
+
+def fit_for_instagram(video: Path, limit_mb: int = 290) -> Path:
+    """Instagram takes up to 300 MB: a bigger file is re-encoded to fit (same length, lower bitrate)."""
+    import subprocess
+
+    if video.stat().st_size <= limit_mb * 1e6:
+        return video
+    from ..production.music import _seconds
+
+    kbps = int(limit_mb * 8000 / max(1.0, _seconds(video))) - 200  # leave room for the sound
+    out = video.with_name(video.stem + "-ig.mp4")
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(video), "-c:v", "libx264", "-b:v", f"{kbps}k",
+                    "-maxrate", f"{kbps}k", "-bufsize", f"{2 * kbps}k", "-c:a", "aac", "-b:a", "160k", str(out)], check=True)
+    return out
 
 
 def send_clips(lf_id: int, outline: dict, url: str = "") -> int:

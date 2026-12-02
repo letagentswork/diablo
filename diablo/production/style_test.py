@@ -32,6 +32,9 @@ def run(arg: str = "", style: str = "pipeline", gemini_voice: str = "gemini:Puck
     work.mkdir(parents=True, exist_ok=True)
     v = voice.voice_scenes(script["scenes"], work, voice=gemini_voice)
     video, _cover, props = motion.render(script, v, reel["keyword"] or "", work, f"st{reel['id']:04d}", "dark", style=style)
+    from .. import media
+
+    media.put(video)  # so the render can be downloaded and checked later
     used = v.get("voice", gemini_voice)
     caption = (f"🎬 Test reel in the new style: {NAMES.get(style, style)}\n"
                f"Reel #{reel['id']}: {script.get('title', '')}\n"

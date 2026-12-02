@@ -1,0 +1,71 @@
+"""Weekly reel series (owner approved 2 Dec 2026): one of each, Monday to Friday. Weekends stay normal reels.
+
+The planner tags that weekday's first slot with its series; the series brief rides along with the topic into
+the script; the style comes from the series (kv style:<series> once its own look is approved, else the reel style
+the owner picked); "Part N" is counted when a part is POSTED, so rejected reels leave no gaps.
+"""
+from __future__ import annotations
+
+import json
+
+from .db import connect, kv_get, kv_set
+
+SERIES = {
+    "pipelines": {"name": "Agent Pipelines", "day": 0, "format": "reel",
+                  "brief": "one real automation built step by step: each scene is one agent or tool in the chain, "
+                           "what it hands to the next, and what the whole thing costs"},
+    "company_map": {"name": "Company Map", "day": 1, "format": "reel",
+                    "brief": "how one department of a small business runs on AI agents (sales, support, bookings, "
+                             "invoices): the agents, what each does, real numbers"},
+    "built": {"name": "We Built This", "day": 2, "format": "reel",
+              "brief": "a website or app Offdefault built (our own sites or a made-up sample business, NEVER a real "
+                       "business that hasn't signed): what it does, how fast it was built, what it would cost"},
+    "tools": {"name": "10 Free Tools", "day": 3, "format": "carousel",
+              "brief": "10 free tools or GitHub repos for one job, numbered, each with what it replaces"},
+    "repo": {"name": "Free Repo Friday", "day": 4, "format": "reel",
+             "brief": "one free GitHub repo: its stars, what paid tool it replaces, how to use it in 3 steps"},
+}
+
+
+def for_day(weekday: int, fmt: str) -> str | None:
+    return next((k for k, s in SERIES.items() if s["day"] == weekday and s["format"] == fmt), None)
+
+
+def angle(series_id: str | None, angle_text: str | None) -> str | None:
+    """The slot's angle with the series brief added (the script writer follows it)."""
+    s = SERIES.get(series_id or "")
+    if not s:
+        return angle_text
+    return f"{angle_text + '. ' if angle_text else ''}This is our weekly series \"{s['name']}\": {s['brief']}."
+
+
+def style_for(series_id: str | None) -> str | None:
+    """The series' own approved look, else None (= the reel style the owner picked)."""
+    if not series_id:
+        return None
+    with connect() as db:
+        return kv_get(db, f"style:{series_id}")
+
+
+def of_reel(reel) -> str | None:
+    try:
+        return json.loads(reel["plan_json"] or "{}").get("series")
+    except (TypeError, ValueError, KeyError, IndexError):
+        return None
+
+
+def part_label(reel_id: int, count: bool = True) -> str:
+    """'Agent Pipelines · Part 3' for a series reel ('' otherwise). count=True takes the next number (call it when
+    the reel is posted); the number is kept on the reel, so YouTube and Instagram show the same one."""
+    with connect() as db:
+        row = db.execute("SELECT plan_json FROM reels WHERE id=?", (reel_id,)).fetchone()
+        plan = json.loads((row and row[0]) or "{}")
+        sid = plan.get("series")
+        if sid not in SERIES:
+            return ""
+        if not plan.get("part") and count:
+            n = int(kv_get(db, f"series_part:{sid}", "0")) + 1
+            kv_set(db, f"series_part:{sid}", str(n))
+            plan["part"] = n
+            db.execute("UPDATE reels SET plan_json=? WHERE id=?", (json.dumps(plan), reel_id))
+        return f"{SERIES[sid]['name']} · Part {plan['part']}" if plan.get("part") else SERIES[sid]["name"]
