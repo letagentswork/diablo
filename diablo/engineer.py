@@ -51,8 +51,9 @@ Rules:
 - Never edit .github/workflows, data/, secrets or anything that spends money or posts publicly without the owner's
   approval flow (ledger.queue_approval). Never add paid services. Never print secrets.
 - Don't add new pip packages unless there is no other way (say so in your summary).
-- When done, write a 2-4 line plain-English summary of what you changed and why to fix_summary.txt
-  (in the repo root; it is not committed)."""
+- When done, write fix_summary.txt (in the repo root; it is not committed) in plain English:
+  line 1 "Before: <what happened before, as the owner saw it>", line 2 "After: <what happens now>",
+  then 1-2 lines on what you changed and why."""
 
 
 COMPANY_PROMPT = """You are the engineer for {company}, one of the owner's companies run by his AI team (budget $0).
@@ -67,8 +68,9 @@ Rules:
 - Never touch secrets, .env files, payment or billing code, CI workflows, or anything that deletes user data.
   Never add paid services. Never print secrets.
 - The owner reviews a pull request before anything goes live, so keep the change focused and easy to read.
-- When done, write a 2-4 line plain-English summary of what you changed and why to fix_summary.txt
-  (in the repo root; it is not committed)."""
+- When done, write fix_summary.txt (in the repo root; it is not committed) in plain English:
+  line 1 "Before: <what happened before, as the owner saw it>", line 2 "After: <what happens now>",
+  then 1-2 lines on what you changed and why."""
 
 
 def _now() -> datetime:

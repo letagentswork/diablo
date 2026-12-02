@@ -55,6 +55,8 @@ ACTIONS = [
     {"cmd": "/agency", "arg": "<'' | run>", "does": "Offdefault's AI website agency: status, or find businesses "
      "without websites and build them demo sites now"},
     {"cmd": "/skills", "arg": "", "does": "list Tempest's shared skills and tools"},
+    {"cmd": "/clients", "arg": "<company>", "does": "run the client room for a company now: find its top 3 paying "
+     "clients with proof and a first message (client-room-skill; runs weekly anyway)"},
     {"cmd": "/officer", "arg": "<company> [on|off <role>] or <company> <role>: <task>", "does": "show a company's "
      "officer team (CMO, CRO, CFO, ...), switch an officer on/off, or give one officer a task"},
     {"cmd": "/project", "arg": "<company>: <the work>", "does": "give a company's CEO a project to plan and run"},
@@ -100,6 +102,7 @@ SYSTEMS = "\n".join([
     "design-motion-principles, DESIGN.md library), hyperframes video, superpowers (engineer), day-trader research.",
     "- Tools: Google Maps business leads (google-maps-scraper), email checker (check-if-email-exists), claude-video "
     "(see + hear any video), yt-dlp, hyperframes HTML-to-MP4, OpenMontage (AGPL, separate tool), Blender (owner PC).",
+    "- Client room (client-room-skill) for every company, weekly: top 3 clients with proof + first message.",
     "- Offdefault AI website agency: finds businesses with no website, builds free demo homepages, owner sends pitch.",
     "- Voice: Kokoro open-source TTS (free, local on CPU) for every voiceover; Whisper speech-to-text (free, local).",
     "- Comment keyword -> DM link replies on Instagram (BUILT; sending DMs waits on Meta App Review).",

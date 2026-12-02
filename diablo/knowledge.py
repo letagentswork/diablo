@@ -15,7 +15,7 @@ SKILLS_DIR = ROOT / ".claude" / "skills"
 
 # officer role -> its playbooks (most useful first); the engineer gets every sp-* (superpowers) skill via Claude Code
 ROLE_SKILLS: dict[str, list[str]] = {
-    "cro": ["founder-offer", "founder-pricing", "li-dm", "li-comment", "humanizer"],
+    "cro": ["client-room", "founder-offer", "founder-pricing", "li-dm", "li-comment", "humanizer"],
     "cmo": ["founder-marketing", "li-post", "li-plan", "li-repurpose", "viral-hooks", "humanizer"],
     "cco": ["taste-skill", "design-motion-principles", "ui-ux-pro-max", "hf-hyperframes", "li-carousel", "brand-guidelines"],
     "cfo": ["founder-cfo", "founder-pricing"],
@@ -38,6 +38,7 @@ TOOLS = {
     "claude-video (watch)": "key frames + speech of any video, so an agent can see and hear it (diablo/watch.py)",
     "google-maps-scraper": "local business leads from Google Maps: name, phone, website, rating (diablo/maps.py)",
     "check-if-email-exists": "is this email real before outreach (diablo/emailcheck.py)",
+    "client room": "weekly per company: 4 hunting methods + a 12-vote panel -> top 3 clients with proof (diablo/client_room.py)",
     "hyperframes": "HTML/CSS animations rendered to MP4 (npx hyperframes; content agents)",
     "OpenMontage": "full AI video studio for agents (AGPL-3.0; cloned at run time, never mixed into Diablo's code)",
     "Blender": "3D models and animations (owner's PC; hq-world/blender)",

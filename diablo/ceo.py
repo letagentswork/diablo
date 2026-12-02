@@ -632,6 +632,10 @@ def handle_action(a: dict, done: list) -> None:
         from . import website_agency
 
         telegram.send(website_agency.command(str(a.get("arg") or "")))
+    elif t == "clients":  # the client room for one company
+        from . import client_room
+
+        telegram.send(client_room.command(str(a.get("arg") or "")))
     elif t == "skills":
         from . import knowledge
 

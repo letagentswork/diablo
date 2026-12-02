@@ -76,7 +76,7 @@ def test_website_agency_finds_no_website_businesses_and_sends_demos(monkeypatch,
 
 
 def test_officers_get_their_role_playbooks():
-    assert knowledge.for_role("cro").startswith("- founder-offer")
+    assert knowledge.for_role("cro").startswith("- client-room")
     assert "taste-skill" in knowledge.for_role("cto")
     assert "<b>Founder (the courthouse)</b> (11)" in knowledge.catalog()
 
@@ -94,3 +94,24 @@ def test_no_website_filter():
     rows = [{"website": "", "reviews": 9}, {"website": "https://facebook.com/x", "reviews": 9},
             {"website": "https://real.in", "reviews": 9}, {"website": "", "reviews": 1}]
     assert len(maps.without_website(rows)) == 2
+
+
+def test_client_room_needs_proof_and_7_of_12_votes(monkeypatch, setup):
+    from diablo import client_room
+
+    monkeypatch.setattr(webtools, "research", lambda qs, **k: "SEARCH: x\n[1] Bad reviews - https://maps.example/a\n[2] Job - https://jobs.example/b\n")
+
+    def brain(p, **k):
+        if p.startswith("From this company's knowledge"):
+            return {"sells": "Airbnb listing audits", "where": "Tirupati", "price": "Rs 4,999",
+                    "searches": {"reviews": ["airbnb tirupati reviews"], "jobs": ["airbnb manager wanted"]}}
+        return {"leads": [{"n": 1, "name": "Hill View Stay", "need": "guests say photos look old", "source": 1},
+                          {"n": 2, "name": "No Proof Inn", "need": "x", "source": 9},
+                          {"n": 3, "name": "Few Votes", "need": "y", "source": 2}],
+                "votes": {"1": 9, "2": 12, "3": 4}, "messages": {"1": "Hi, a guest wrote your photos look old..."}}
+    monkeypatch.setattr(llm, "ask_json", brain)
+    c = companies.find("stay")
+    out = client_room.run(c)
+    assert [t["name"] for t in out["top"]] == ["Hill View Stay"] and out["top"][0]["proof"] == "https://maps.example/a"
+    assert any("Client room" in d.get("text", "") and "Hill View Stay" in d.get("text", "") for m, d in setup if m == "sendMessage")
+    assert officers.work_log("stay")[0]["specialist"] == "Client Room"
