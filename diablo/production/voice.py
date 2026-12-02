@@ -21,6 +21,7 @@ MODEL_URLS = {
 }
 MODELS_DIR = ROOT / "models"
 _kokoro = None
+DEFAULT_STYLE = "Say this like a high-energy short-form creator: punchy, warm, real emotion, natural pauses"
 
 
 def _ensure_models() -> tuple[Path, Path]:
@@ -56,8 +57,19 @@ def current_voice() -> str:
     return settings()["production"]["voice"]
 
 
-def synthesize(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
+def synthesize(text: str, voice: str | None = None, style: str = "") -> tuple[np.ndarray, int]:
+    """voice "gemini:<Name>" = Gemini's expressive speech (style = how to say it, e.g. "excited, fast");
+    anything else, or Gemini being down, = Kokoro."""
     global _kokoro
+    voice = voice or current_voice()
+    if voice.startswith("gemini:"):
+        try:
+            from .tts_gemini import speak
+
+            return speak(text, style or DEFAULT_STYLE, voice.split(":", 1)[1])
+        except Exception as e:  # noqa: BLE001 - never lose a reel to a busy speech model
+            log.warning("Gemini voice failed (%s); using Kokoro", e)
+            voice = settings()["production"]["voice"]
     if _kokoro is None:
         from kokoro_onnx import Kokoro
 
@@ -122,7 +134,7 @@ def voice_scenes(scenes: list[dict], out_dir: Path) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     chunks, durations, words, t, sr = [], [], [], 0.0, 24000
     for i, scene in enumerate(scenes):
-        audio, sr = synthesize(scene["narration"])
+        audio, sr = synthesize(scene["narration"], style=scene.get("delivery") or "")  # delivery: Gemini voices only
         audio = np.concatenate([audio, np.zeros(int(sr * 0.12), dtype=audio.dtype)])  # breath between lines
         dur = len(audio) / sr
         part = out_dir / f"scene-{i:02d}.wav"

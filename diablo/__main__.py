@@ -71,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
     fp = sub.add_parser("fix-prompt"); fp.add_argument("--topic", required=True, help="engineer job id")
     ff = sub.add_parser("fix-finish"); ff.add_argument("--topic", required=True, help="engineer job id")
     sub.add_parser("engineer-audit")
-    sub.add_parser("voices")
+    vc = sub.add_parser("voices"); vc.add_argument("--topic", default="", help="which voices, e.g. gemini")
     sub.add_parser("company-check")
     sub.add_parser("agency-run")
     crm = sub.add_parser("client-room"); crm.add_argument("--topic", required=True, help="company")  # Offdefault's website agency now: Maps prospecting + demo sites
@@ -315,7 +315,7 @@ def main(argv: list[str] | None = None) -> int:
             out = {"officers": ran, "ceo": companies.run_ceo(c, day)}
     elif args.cmd == "voices":
         from . import telegram, voices
-        msg = voices.send_samples("")
+        msg = voices.send_samples(args.topic)
         telegram.send(msg)
         out = {"voices": msg}
     elif args.cmd == "engineer-audit":

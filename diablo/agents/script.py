@@ -152,14 +152,16 @@ def scene_rules() -> str:
                 "consecutive scenes in the same part share it. 3-5 parts in total.\n"
                 "- counter: a short uppercase tag for the top-right corner that changes as the story moves "
                 "(e.g. \"AGENTS 3\", \"STEP 2/4\", \"COST $0\").\n"
-                "- accent: 1 word (rarely 2) copied exactly from that scene's narration to highlight.\n" + CATALOG)
+                "- accent: 1 word (rarely 2) copied exactly from that scene's narration to highlight.\n"
+                "- delivery: how the voice actor says this line, 3-8 words (e.g. \"shocked, then a slow reveal\", "
+                "\"excited and fast\", \"quiet, almost a secret\", \"proud, big finish\"). Vary it: real emotion.\n" + CATALOG)
     return ("- 6 to 10 scenes. Each scene has narration and a visual description for one illustrated frame.\n"
             f"  Visual style for every frame: {style_prompt()}")
 
 
 def scene_schema() -> str:
     if settings()["content"].get("style") == "motion":
-        return '{{"narration": str, "section": str, "counter": str, "accent": [str], "visual": {{"type": str, ...}}, "on_screen_text": str (max 6 words)}}'.replace("{{", "{").replace("}}", "}")
+        return '{{"narration": str, "section": str, "counter": str, "accent": [str], "delivery": str, "visual": {{"type": str, ...}}, "on_screen_text": str (max 6 words)}}'.replace("{{", "{").replace("}}", "}")
     return '{"narration": str, "visual": str, "on_screen_text": str (max 6 words)}'
 
 

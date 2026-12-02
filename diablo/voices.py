@@ -23,6 +23,13 @@ CHOICES = [
     ("af_bella", "US female, energetic"),
     ("af_nicole", "US female, soft and close (ASMR-ish)"),
     ("bf_emma", "British female, polished"),
+    # Gemini speech (free key): real emotion, directed per line. Kokoro covers if Gemini is busy.
+    ("gemini:Puck", "Gemini male, upbeat with real emotion"),
+    ("gemini:Fenrir", "Gemini male, excitable and punchy"),
+    ("gemini:Charon", "Gemini male, deep, cinematic storyteller"),
+    ("gemini:Orus", "Gemini male, firm and confident"),
+    ("gemini:Zephyr", "Gemini female, bright and lively"),
+    ("gemini:Kore", "Gemini female, firm and clear"),
 ]
 IDS = {v for v, _ in CHOICES}
 
@@ -32,7 +39,9 @@ SAMPLE = ("Stop answering customer messages by hand. This free AI agent replies 
 
 def send_samples(arg: str = "") -> str:
     """Send each voice as a voice note (or only the ones named in arg). Returns the closing line."""
-    want = [w for w in arg.lower().replace(",", " ").split() if w in IDS]
+    words = arg.replace(",", " ").split()
+    want = [v for v in IDS if v.lower() in {w.lower() for w in words}] or (
+        [v for v, _ in CHOICES if v.startswith("gemini:")] if "gemini" in arg.lower() else [])
     now = current_voice()
     sent = 0
     for vid, desc in CHOICES:
@@ -40,7 +49,13 @@ def send_samples(arg: str = "") -> str:
             continue
         mark = " (in use now)" if vid == now else ""
         try:
-            telegram.send_voice(SAMPLE, caption=f"{vid}: {desc}{mark}", voice=vid,
+            audio = None
+            if vid.startswith("gemini:"):  # straight from Gemini: a busy Gemini must not pass Kokoro off as it
+                from .production.tts_gemini import speak
+                from .production.voice import DEFAULT_STYLE
+
+                audio = speak(SAMPLE, DEFAULT_STYLE, vid.split(":", 1)[1])
+            telegram.send_voice(SAMPLE, caption=f"{vid}: {desc}{mark}", voice=vid, audio=audio,
                                 buttons=[[("✅ Use this voice", f"vo:{vid}")]])
             sent += 1
         except Exception as e:  # noqa: BLE001 - one bad voice shouldn't stop the rest

@@ -19,8 +19,11 @@ def setup(tmp_path, monkeypatch):
 
 def test_voices_sends_samples_with_buttons_and_pick_switches_the_reel_voice(monkeypatch, setup):
     calls = []
-    monkeypatch.setattr(telegram, "send_voice", lambda text, caption="", voice=None, buttons=None:
-                        calls.append((voice, caption, buttons)))
+    from diablo.production import tts_gemini
+
+    monkeypatch.setattr(tts_gemini, "speak", lambda text, style="", voice="Puck": ("pcm", 24000))
+    monkeypatch.setattr(telegram, "send_voice", lambda text, caption="", voice=None, buttons=None, audio=None:
+                        calls.append((voice, caption, buttons, audio)))
     out = voices.send_samples("")
     assert len(calls) == len(voices.CHOICES) and "Tap" in out
     assert calls[0][2] == [[("✅ Use this voice", "vo:am_michael")]]
@@ -28,10 +31,30 @@ def test_voices_sends_samples_with_buttons_and_pick_switches_the_reel_voice(monk
     assert pvoice.current_voice() == "am_michael"
     assert "bm_george" in voices.pick("bm_george")
     assert pvoice.current_voice() == "bm_george"
+    assert calls[-1][0].startswith("gemini:") and calls[-1][3] == ("pcm", 24000)  # Gemini samples are really Gemini
+    assert "gemini:Charon" in voices.pick("gemini:Charon")
     assert "don't know" in voices.pick("nope")
     calls.clear()
     voices.send_samples("af_heart, am_puck")
     assert [c[0] for c in calls] == ["am_puck", "af_heart"]
+
+
+def test_gemini_voice_falls_back_to_kokoro(monkeypatch):
+    from diablo.production import tts_gemini
+
+    def down(*a, **k):
+        raise RuntimeError("busy")
+
+    monkeypatch.setattr(tts_gemini, "speak", down)
+    used = []
+
+    class K:
+        def create(self, text, voice, speed, lang):
+            used.append(voice)
+            return "kokoro", 24000
+
+    monkeypatch.setattr(pvoice, "_kokoro", K())
+    assert pvoice.synthesize("hi", voice="gemini:Puck") == ("kokoro", 24000) and not used[0].startswith("gemini")
 
 
 def test_voice_button_tap_is_routed(monkeypatch, setup):

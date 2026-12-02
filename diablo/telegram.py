@@ -420,7 +420,7 @@ def speakable(text: str) -> str:
     return re.sub(r"[ \t]+", " ", re.sub(r"\n+", ". ", t)).strip(" .") + "."
 
 
-def send_voice(text: str, caption: str = "", voice: str | None = None, buttons=None) -> dict:
+def send_voice(text: str, caption: str = "", voice: str | None = None, buttons=None, audio=None) -> dict:
     """Kokoro TTS (already used for reels) -> OGG/Opus via ffmpeg -> Telegram voice note."""
     import subprocess
     import tempfile
@@ -429,7 +429,7 @@ def send_voice(text: str, caption: str = "", voice: str | None = None, buttons=N
 
     from .production.voice import synthesize
 
-    audio, sr = synthesize(speakable(text), voice=voice)
+    audio, sr = audio or synthesize(speakable(text), voice=voice)  # audio: (samples, rate) made elsewhere
     with tempfile.TemporaryDirectory() as tmp:
         wav, ogg = Path(tmp) / "v.wav", Path(tmp) / "v.ogg"
         sf.write(wav, audio, sr)
