@@ -120,9 +120,11 @@ def make_demos(k: int | None = None) -> list[str]:
             f.write_text(html, encoding="utf-8")
             telegram.send_document(str(f), f"\U0001f310 Free demo site for {lead['name']} ({lead.get('category', '')}, "
                                            f"{lead.get('rating') or '?'}★ from {lead.get('reviews') or 0} reviews, no website)")
+        wa = telegram.wa_link(lead.get("phone") or "", pitch)
         telegram.send(fmt.Html(f"<b>Pitch for {fmt.esc(lead['name'])}</b> · {fmt.esc(lead.get('phone') or 'no phone listed')}\n"
-                               f"{fmt.esc(pitch)}\n\n<i>Send it yourself with the demo if you like it: first contact is yours. "
-                               f"Tell me \"{fmt.esc(lead['name'][:30])} replied\" and I'll take it from there.</i>"))
+                               f"{fmt.esc(pitch)}\n\n<i>Tap to open WhatsApp with this ready, attach the demo, and send it "
+                               f"yourself: first contact is yours. Tell me \"{fmt.esc(lead['name'][:30])} replied\" and I'll take it from there.</i>"),
+                      buttons=[[("\U0001f4ac Send on WhatsApp", wa)]] if wa else None)
         lead.update(status="demo_sent_to_owner", demo_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
         _save(lead)
         done.append(lead["name"])

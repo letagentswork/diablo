@@ -71,6 +71,9 @@ def test_website_agency_finds_no_website_businesses_and_sends_demos(monkeypatch,
     assert website_agency.prospect() == 1 and website_agency.prospect() == 0  # deduplicated
     assert website_agency.make_demos() == ["Smile Dental"]
     assert any(m == "sendDocument" for m, d in setup)
+    assert any("https://wa.me/911?text=" not in d.get("reply_markup", "") and "wa.me/" in d.get("reply_markup", "")
+               for m, d in setup if m == "sendMessage") is False  # "+91 1" is too short a number: no button
+
     assert website_agency.leads("demo_sent_to_owner")[0]["name"] == "Smile Dental"
     assert "Leads found: 1" in website_agency.command("")
 
@@ -116,3 +119,11 @@ def test_client_room_needs_proof_and_7_of_12_votes(monkeypatch, setup):
     assert [t["name"] for t in out["top"]] == ["Hill View Stay"] and out["top"][0]["proof"] == "https://maps.example/a"
     assert any("Client room" in d.get("text", "") and "Hill View Stay" in d.get("text", "") for m, d in setup if m == "sendMessage")
     assert officers.work_log("stay")[0]["specialist"] == "Client Room"
+
+
+def test_whatsapp_one_tap_links_and_url_buttons():
+    assert telegram.wa_link("+91 98765 43210", "Hi there") == "https://wa.me/919876543210?text=Hi%20there"
+    assert telegram.wa_link("98765 43210", "x") == "https://wa.me/919876543210?text=x"
+    assert telegram.wa_link("123", "x") is None
+    kb = json.loads(telegram._keyboard([[("Send", "https://wa.me/91987"), ("Ok", "ap:1")]]))["inline_keyboard"][0]
+    assert kb[0] == {"text": "Send", "url": "https://wa.me/91987"} and kb[1]["callback_data"] == "ap:1"

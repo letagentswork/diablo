@@ -108,7 +108,21 @@ def _keyboard(buttons) -> str | None:
     if buttons == MENU:
         return json.dumps({"keyboard": [[{"text": t} for t in row] for row in MENU_ROWS],
                            "resize_keyboard": True, "is_persistent": True})
-    return json.dumps({"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row] for row in buttons]})
+    return json.dumps({"inline_keyboard": [[{"text": t, **({"url": d} if str(d).startswith("https://") else {"callback_data": d})}
+                                            for t, d in row] for row in buttons]})
+
+
+def wa_link(phone: str, text: str) -> str | None:
+    """One-tap WhatsApp: opens the owner's own WhatsApp with this message ready to that number ($0, official
+    click-to-chat). He presses send himself: first contact stays his. None without a usable number."""
+    from urllib.parse import quote
+
+    digits = re.sub(r"\D", "", phone or "")
+    if len(digits) == 10:  # an Indian mobile without the country code
+        digits = "91" + digits
+    if len(digits) < 11:
+        return None
+    return f"https://wa.me/{digits}?text={quote(text[:1500])}"
 
 
 def _bad_html(e: Exception) -> bool:

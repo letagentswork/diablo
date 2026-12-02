@@ -71,7 +71,9 @@ def run(c: dict) -> dict:
     if maps_q:  # the reviews method on Google Maps: real listings, their rating, their website, the listing as proof
         from . import maps
 
-        rows = [x for x in maps.search([maps_q]) if (x.get("rating") or 5) < 4.0 or not x.get("website")][:8]
+        found = maps.search([maps_q])
+        rows = [x for x in found if (x.get("rating") or 5) < 4.0 or not x.get("website")][:8]
+        log.info("Client room Maps hunt: %d listings, %d low-rated or without a website", len(found), len(rows))
         if rows:
             blocks.append("METHOD REVIEWS ON GOOGLE MAPS (low rating or no website):\n" + "\n".join(
                 f"[{90 + i}] {x['name']} ({x.get('category', '')}, rated {x.get('rating') or '?'} from {x.get('reviews') or 0} reviews, "
@@ -109,7 +111,9 @@ def run(c: dict) -> dict:
         lines.append("\n<i>Check each lead before you write: a review or post can be old. You send them; I never do.</i>")
     else:
         lines.append(f"The door stayed shut this week: no lead got {DOOR} of 12 votes. A wider area or a sharper offer helps.")
-    telegram.send(fmt.Html("\n".join(lines)))
+    buttons = [[(f"\U0001f4ac WhatsApp {t['name'][:20]}", wa)] for t in top
+               if (wa := telegram.wa_link(t.get("contact") or "", t.get("message") or ""))]
+    telegram.send(fmt.Html("\n".join(lines)), buttons=buttons or None)
     return {"top": top, "leads": len(room.get("leads") or [])}
 
 
