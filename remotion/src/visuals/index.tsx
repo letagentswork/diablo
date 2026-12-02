@@ -201,10 +201,12 @@ const Stat: React.FC<VP> = ({ v }) => {
   const shown = target % 1 ? n.toFixed(1) : Math.round(n).toLocaleString("en-US");
   const p = enter(f, fps, 0, "bouncy");
   const land = enter(f, fps, 40, "bouncy");
+  const chars = (str(v.prefix) + Math.round(target).toLocaleString("en-US") + str(v.suffix)).length;
+  const size = Math.min(230, Math.floor(1500 / Math.max(1, chars)));  // long values ("$0/month") shrink to fit
   return (
     <Stage style={{ flexDirection: "column", gap: 30 }}>
       <Card style={{ padding: "40px 70px", textAlign: "center", ...pop(p, 60) }}>
-        <div style={{ fontFamily: display, fontWeight: 700, fontSize: 230, lineHeight: 1, color: C.ink, letterSpacing: -6,
+        <div style={{ fontFamily: display, fontWeight: 700, fontSize: size, lineHeight: 1, color: C.ink, letterSpacing: -6,
           transform: `scale(${1 + (1 - land) * 0.08})` }}>
           {str(v.prefix)}{shown}<span style={{ color: C.hero }}>{str(v.suffix)}</span>
         </div>

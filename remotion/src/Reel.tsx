@@ -80,7 +80,7 @@ export const Reel: React.FC<ReelProps> = (props) => {
           volume={(fr) => {
             // music bed: full between lines, dipped under the voice, faded in and out
             const s = fr / fps;
-            const talking = props.words.some((w) => s >= w.start - 0.15 && s <= w.end + 0.3);
+            const talking = props.words.some((w) => s >= w.s - 0.15 && s <= w.e + 0.3);
             const edge = Math.min(1, fr / (fps * 0.6), (durationInFrames - fr) / (fps * 1.2));
             return Math.max(0, edge) * (talking ? 0.07 : 0.22);
           }}

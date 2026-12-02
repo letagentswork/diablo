@@ -644,6 +644,10 @@ def handle_action(a: dict, done: list) -> None:
         from . import voices
 
         telegram.send(voices.send_samples(str(a.get("arg") or "")))
+    elif t == "style":  # "Use this style" button under a style test reel
+        from .production import style_test
+
+        telegram.send(style_test.pick(str(a.get("arg") or "")))
     elif t == "vo":  # "Use this voice" button
         from . import voices
 

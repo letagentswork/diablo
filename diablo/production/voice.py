@@ -162,4 +162,4 @@ def voice_scenes(scenes: list[dict], out_dir: Path, voice: str | None = None) ->
     pad = np.zeros(int(sr * settings()["production"]["end_pad_seconds"]), dtype=chunks[0].dtype)
     full = out_dir / "voice.wav"
     sf.write(full, np.concatenate(chunks + [pad]), sr)
-    return {"path": str(full), "durations": durations, "words": words, "total": round(t + len(pad) / sr, 3)}
+    return {"path": str(full), "durations": durations, "words": words, "total": round(t + len(pad) / sr, 3), "voice": voice}

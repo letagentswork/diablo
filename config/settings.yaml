@@ -58,6 +58,7 @@ production:
   image_model: "@cf/black-forest-labs/flux-1-schnell"   # Cloudflare Workers AI free tier
   image_steps: 6            # 4-8; more = sharper, uses more of the free daily allowance
   max_redraws: 2            # frame check retries per scene
+  reel_style: explainer     # explainer | pipeline (the owner picks with the "Use this style" tap)
   voice: am_michael         # Kokoro voice (am_adam, am_onyx, bm_george, ...)
   voice_speed: 1.08
   kokoro_model: kokoro-v1.0.int8.onnx

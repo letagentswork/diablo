@@ -70,13 +70,14 @@ def build_props(script: dict, voiced: dict, keyword: str, audio_name: str, theme
             "counter": str(scene.get("counter") or f"STEP {i + 1}/{len(scenes)}")[:16],
             "first": idx[0] if idx else -1, "last": idx[-1] if idx else -2,
             "visual": clean_visual(scene.get("visual"), keyword, i == len(scenes) - 1),
+            "label": str(scene.get("on_screen_text") or scene.get("section") or "")[:26],
         })
         t += dur
     for w in words:
         w.pop("scene", None)
     return {"fps": s["production"].get("fps", 30), "audio": audio_name, "duration": voiced["total"], "words": words,
             "beats": beats, "keyword": keyword, "handle": "@" + s["brand"]["instagram"], "sfx": True, "music": pick_music(),
-            "theme": theme if theme in ("light", "dark") else "light"}
+            "theme": theme if theme in ("light", "dark") else "light", "title": str(script.get("title") or script.get("hook") or "")[:70]}
 
 
 def pick_music() -> str | None:
@@ -123,7 +124,37 @@ def ensure_deps() -> None:
         subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], cwd=REMOTION, check=True)
 
 
-def render(script: dict, voiced: dict, keyword: str, work: Path, tag: str, theme: str = "light") -> tuple[Path, Path, dict]:
+STYLES = {"explainer": "Reel", "pipeline": "Pipeline"}  # reel style -> Remotion composition
+
+
+def reel_style() -> str:
+    """The owner's pick (kv reel_style, set by the "Use this style" tap), else settings production.reel_style."""
+    try:
+        from ..db import connect, kv_get
+
+        with connect() as db:
+            picked = kv_get(db, "reel_style")
+        if picked in STYLES:
+            return picked
+    except Exception:  # noqa: BLE001 - no memory (tests): the default
+        pass
+    return settings()["production"].get("reel_style", "explainer")
+
+
+def loudnorm(video: Path) -> None:
+    """Master the sound like the reference reels (about -14 LUFS, peaks under -1 dB); video stream untouched."""
+    out = video.with_name(video.stem + "-ln.mp4")
+    r = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(video), "-c:v", "copy", "-af",
+                        "loudnorm=I=-14:TP=-1.0:LRA=11", "-c:a", "aac", "-b:a", "192k", str(out)],
+                       capture_output=True, text=True)
+    if r.returncode == 0 and out.exists():
+        out.replace(video)
+    else:
+        log.warning("loudnorm skipped: %s", (r.stderr or "")[-200:])
+
+
+def render(script: dict, voiced: dict, keyword: str, work: Path, tag: str, theme: str = "light",
+           style: str | None = None) -> tuple[Path, Path, dict]:
     ensure_deps()
     public = REMOTION / "public"
     audio_name = f"voice-{tag}.wav"
@@ -135,11 +166,14 @@ def render(script: dict, voiced: dict, keyword: str, work: Path, tag: str, theme
     video = (work / "reel.mp4").resolve()
     cover = (work / "cover.jpg").resolve()
     try:
-        _npx("render", "src/index.ts", "Reel", str(video), f"--props={props_path}", "--codec=h264", "--crf=21")  # keeps reels small enough for Telegram previews
+        comp = STYLES.get(style or reel_style(), "Reel")
+        props["style"] = comp
+        _npx("render", "src/index.ts", comp, str(video), f"--props={props_path}", "--codec=h264", "--crf=21")  # keeps reels small enough for Telegram previews
+        loudnorm(video)
         # Cover: the hook headline fully on screen, just before the first scene ends.
         first = props["beats"][0]
         cover_t = max(0.5, first["end"] - 0.35)
-        _npx("still", "src/index.ts", "Reel", str(cover), f"--props={props_path}", f"--frame={int(cover_t * props['fps'])}",
+        _npx("still", "src/index.ts", comp, str(cover), f"--props={props_path}", f"--frame={int(cover_t * props['fps'])}",
              "--image-format=jpeg", "--overwrite", timeout=300)
     finally:
         (public / audio_name).unlink(missing_ok=True)

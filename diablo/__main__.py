@@ -71,6 +71,7 @@ def main(argv: list[str] | None = None) -> int:
     fp = sub.add_parser("fix-prompt"); fp.add_argument("--topic", required=True, help="engineer job id")
     ff = sub.add_parser("fix-finish"); ff.add_argument("--topic", required=True, help="engineer job id")
     sub.add_parser("engineer-audit")
+    stt = sub.add_parser("style-test"); stt.add_argument("--topic", default="", help="reel id (default: the next unposted reel)")
     vc = sub.add_parser("voices"); vc.add_argument("--topic", default="", help="which voices, e.g. gemini")
     sub.add_parser("company-check")
     sub.add_parser("agency-run")
@@ -313,6 +314,9 @@ def main(argv: list[str] | None = None) -> int:
             ran = [officers.run(c, r, day) for r in officers.active(c["id"])]
             ran += [officers.run_specialist(c, k, j) for k, j in officers.queued_jobs(c["id"])]
             out = {"officers": ran, "ceo": companies.run_ceo(c, day)}
+    elif args.cmd == "style-test":
+        from .production import style_test
+        out = {"style_test": style_test.run(args.topic)}
     elif args.cmd == "voices":
         from . import telegram, voices
         msg = voices.send_samples(args.topic)

@@ -177,3 +177,23 @@ def test_reel_keeps_one_voice_when_gemini_drops_midway(monkeypatch, tmp_path):
     out = pvoice.voice_scenes([{"narration": "one"}, {"narration": "two"}, {"narration": "three"}], tmp_path,
                               voice="gemini:Puck")
     assert len(used) == 3 and len(out["durations"]) == 3  # all three scenes in Kokoro, not a mix
+
+
+def test_style_tap_only_switches_the_reel_style(monkeypatch):
+    from diablo.production import motion, style_test
+
+    assert motion.reel_style() == "explainer"  # default until the owner taps
+    assert "Pipeline" in style_test.pick("pipeline")
+    assert motion.reel_style() == "pipeline" and motion.STYLES["pipeline"] == "Pipeline"
+    assert "don't know" in style_test.pick("nope")
+
+
+def test_props_carry_title_and_node_labels():
+    from diablo.production import motion
+
+    script = {"title": "24/7 Content Factory", "scenes": [{"narration": "a b", "on_screen_text": "Make.com"},
+                                                          {"narration": "c", "on_screen_text": "Done"}]}
+    voiced = {"words": [{"word": "a", "start": 0, "end": .2, "scene": 0}, {"word": "b", "start": .2, "end": .4, "scene": 0},
+                        {"word": "c", "start": .5, "end": .7, "scene": 1}], "durations": [.5, .5], "total": 1.5}
+    p = motion.build_props(script, voiced, "WORKFLOW", "v.wav")
+    assert p["title"] == "24/7 Content Factory" and p["beats"][0]["label"] == "Make.com"
