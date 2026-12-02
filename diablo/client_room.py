@@ -27,7 +27,7 @@ METHODS = {
     "hiring": "companies hiring for a role we could fill as a contractor instead",
 }
 
-CASE = """From this company's knowledge, write the client-room case. JSON only:
+CASE = """From this company's knowledge (and its CFO/CRO's latest work), write the client-room case. JSON only:
 {{"sells": "what it sells, one line", "where": "city/area or 'remote'", "price": "its usual price or 'not set'",
 "searches": {{"reviews": ["2 web searches"], "jobs": ["2"], "new": ["2"], "hiring": ["2"]}}}}
 COMPANY: {name}. KNOWLEDGE: {kb}"""
@@ -39,11 +39,13 @@ THE HUNT (web results by method; numbered sources):
 {research}
 
 Step 1, the hunters: from the results ONLY, list real businesses or people who plausibly need this and could pay.
-Every lead must have a source number proving the need (the review, the post, the announcement). Never invent one.
+Every lead must have its OWN source number proving the need (the review, the post, the announcement) and the page
+must be about that lead. Never invent one. A business that sells the same thing we sell is a competitor, not a client.
 Step 2, the secret vote: 12 voters, each alone, each votes yes on at most 5 leads (a real need we fix, able to pay,
 reachable). Count the yes votes per lead honestly.
 Step 3: for the leads with {door}+ votes (max 3), a first message under 80 words that quotes the exact problem from
-the proof, says in one line what we'd do and roughly what it costs, and ends with one easy question. No flattery.
+the proof, says in one line what we'd do at OUR price ({price}; never invent another), and ends with one easy question.
+No flattery.
 JSON only: {{"leads": [{{"n": 1, "name": "...", "need": "...", "source": n, "contact": "public route or ''"}}],
 "votes": {{"<lead n>": yes_count}}, "messages": {{"<lead n>": "first message"}}}}"""
 
@@ -56,7 +58,9 @@ def run(c: dict) -> dict:
     """One client room for a company. Returns {"top": [...], "leads": n} and tells the owner."""
     from . import companies, officers, webtools
 
-    case = llm.ask_json(CASE.format(name=c["name"], kb=companies._kb(c)[:2500]), max_tokens=900)
+    work = "; ".join(f"{w['role'].upper()}: {w['title']}: {w['output'][:300]}" for w in officers.work_log(c["id"], 12)
+                     if w["role"] in ("cfo", "cro", "cpo"))[:1500]
+    case = llm.ask_json(CASE.format(name=c["name"], kb=companies._kb(c)[:2500] + "\nLATEST WORK: " + work), max_tokens=900)
     blocks = []
     for method, searches in (case.get("searches") or {}).items():
         if method in METHODS and searches:
@@ -67,11 +71,12 @@ def run(c: dict) -> dict:
                                     price=case.get("price", ""), research=research[:12000], door=DOOR), max_tokens=3000)
     votes = {str(k): int(v) for k, v in (room.get("votes") or {}).items() if str(v).isdigit()}
     msgs = {str(k): v for k, v in (room.get("messages") or {}).items()}
-    top = []
-    for lead in room.get("leads") or []:
+    top, used = [], set()
+    for lead in sorted(room.get("leads") or [], key=lambda x: -votes.get(str(x.get("n")), 0)):
         n, src = str(lead.get("n")), str(lead.get("source"))
-        if src not in urls or votes.get(n, 0) < DOOR:  # no proof link or not enough votes: stays in the room
+        if src not in urls or src in used or votes.get(n, 0) < DOOR:  # no proof of its own, or not enough votes
             continue
+        used.add(src)
         top.append({**lead, "proof": urls[src], "votes": votes[n], "message": msgs.get(n, "")})
     top = sorted(top, key=lambda x: -x["votes"])[:3]
     body = "\n\n".join(f"{i}. {t['name']} ({t['votes']}/12): {t['need']}\nProof: {t['proof']}\nFirst message: {t['message']}"
