@@ -110,6 +110,7 @@ def test_client_room_needs_proof_and_7_of_12_votes(monkeypatch, setup):
                           {"n": 3, "name": "Few Votes", "need": "y", "source": 2}],
                 "votes": {"1": 9, "2": 12, "3": 8}, "messages": {"1": "Hi, a guest wrote your photos look old..."}}
     monkeypatch.setattr(llm, "ask_json", brain)
+    monkeypatch.setattr(maps, "search", lambda qs, **k: [])
     c = companies.find("stay")
     out = client_room.run(c)
     assert [t["name"] for t in out["top"]] == ["Hill View Stay"] and out["top"][0]["proof"] == "https://maps.example/a"

@@ -67,6 +67,15 @@ def run(c: dict) -> dict:
     for method, searches in (case.get("searches") or {}).items():
         if method in METHODS and searches:
             blocks.append(f"METHOD {method.upper()} ({METHODS[method]}):\n" + webtools.research([str(q) for q in searches][:2], read_top=1, page_chars=1500))
+    maps_q = ((case.get("searches") or {}).get("reviews") or [""])[0]
+    if maps_q:  # the reviews method on Google Maps: real listings, their rating, their website, the listing as proof
+        from . import maps
+
+        rows = [x for x in maps.search([maps_q]) if (x.get("rating") or 5) < 4.0 or not x.get("website")][:8]
+        if rows:
+            blocks.append("METHOD REVIEWS ON GOOGLE MAPS (low rating or no website):\n" + "\n".join(
+                f"[{90 + i}] {x['name']} ({x.get('category', '')}, rated {x.get('rating') or '?'} from {x.get('reviews') or 0} reviews, "
+                f"website: {x.get('website') or 'none'}) - {x['link']}" for i, x in enumerate(rows)))
     research = "\n\n".join(blocks)
     urls = dict(re.findall(r"^\[(\d+)\] .*? - (https?://\S+)", research, re.M))
     seen_text = {n: research[m.start():m.start() + 600].lower()  # the source's title + snippet (+ page text)
