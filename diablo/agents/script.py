@@ -188,6 +188,18 @@ def _top_hooks(db, preferred: str, n: int = 8) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def _as_check(raw) -> dict:
+    """The fact-check answer as {"passed": bool, "issues": [...]}, whatever shape the model returned (a list of
+    issues, a list holding the object, or nothing). Not passed unless it plainly says so."""
+    if isinstance(raw, list):
+        obj = next((x for x in raw if isinstance(x, dict) and "passed" in x), None)
+        raw = obj if obj is not None else {"passed": False, "issues": [x for x in raw if isinstance(x, dict)]}
+    if not isinstance(raw, dict):
+        return {"passed": False, "issues": []}
+    issues = raw.get("issues")
+    return {**raw, "passed": raw.get("passed") is True, "issues": issues if isinstance(issues, list) else []}
+
+
 def write(reel_id: int) -> dict:
     s = settings()
     c = s["content"]
@@ -231,6 +243,7 @@ def write(reel_id: int) -> dict:
                 tier="smart",
                 max_tokens=2500,
             )
+            check = _as_check(check)
             too_long = words > c["max_words"] * 1.15
             too_short = words < c.get("min_words", 0) * 0.85
             few_scenes = len(script.get("scenes", [])) < min_scenes
@@ -243,7 +256,8 @@ def write(reel_id: int) -> dict:
             log.info("Reel %d attempt %d: %d words, fact-check passed=%s", reel_id, attempt, words, check.get("passed"))
             if check.get("passed") and not too_long and not too_short and not few_scenes and not weak_hook:
                 break
-            problems = [f"- {i['claim']}: {i['problem']} -> {i['fix']}" for i in check.get("issues", [])]
+            problems = [f"- {i.get('claim', '')}: {i.get('problem', '')} -> {i.get('fix', '')}" for i in check.get("issues", [])
+                        if isinstance(i, dict)]
             if too_long:
                 problems.append(f"- The narration is {words} words; cut it to {c['max_words']} or fewer.")
             if too_short:

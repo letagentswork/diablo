@@ -196,3 +196,11 @@ def test_old_calendar_days_get_their_series_without_a_replan():
         assert got[("2026-12-03", "10:00")] == "tools" and got[("2026-12-04", "09:00")] == "repo"
         assert got[("2026-12-04", "18:00")] is None and got[("2026-12-05", "09:00")] is None  # Saturday: none
         assert planner.tag_series(db, date(2026, 12, 3)) == 0  # done once
+
+
+def test_fact_check_answer_in_any_shape_never_crashes_the_script():
+    from diablo.agents.script import _as_check
+
+    assert _as_check([{"claim": "x", "problem": "y", "fix": "z"}]) == {"passed": False, "issues": [{"claim": "x", "problem": "y", "fix": "z"}]}
+    assert _as_check([{"passed": True, "issues": []}])["passed"] is True
+    assert _as_check(None) == {"passed": False, "issues": []} and _as_check({"passed": "yes"})["passed"] is False
