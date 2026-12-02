@@ -31,6 +31,7 @@ METHODS = {
 
 CASE = """From this company's knowledge (and its CFO/CRO's latest work), write the client-room case. JSON only:
 {{"sells": "what it sells, one line", "where": "city/area or 'remote'", "price": "its usual price or 'not set'",
+"maps_query": "the Google Maps search for its likely clients, e.g. 'homestay in Tirupati' or 'dentist in Chennai'",
 "searches": {{"reviews": ["2 web searches"], "jobs": ["2"], "new": ["2"], "hiring": ["2"]}}}}
 COMPANY: {name}. KNOWLEDGE: {kb}"""
 
@@ -67,17 +68,17 @@ def run(c: dict) -> dict:
     for method, searches in (case.get("searches") or {}).items():
         if method in METHODS and searches:
             blocks.append(f"METHOD {method.upper()} ({METHODS[method]}):\n" + webtools.research([str(q) for q in searches][:2], read_top=1, page_chars=1500))
-    maps_q = ((case.get("searches") or {}).get("reviews") or [""])[0]
+    maps_q = str(case.get("maps_query") or ((case.get("searches") or {}).get("reviews") or [""])[0])
     if maps_q:  # the reviews method on Google Maps: real listings, their rating, their website, the listing as proof
         from . import maps
 
-        found = maps.search([maps_q])
+        found = maps.search([maps_q], timeout=420)  # inside the 30-minute check (40-min limit)
         rows = [x for x in found if (x.get("rating") or 5) < 4.0 or not x.get("website")][:8]
         log.info("Client room Maps hunt: %d listings, %d low-rated or without a website", len(found), len(rows))
         if rows:
             blocks.append("METHOD REVIEWS ON GOOGLE MAPS (low rating or no website):\n" + "\n".join(
                 f"[{90 + i}] {x['name']} ({x.get('category', '')}, rated {x.get('rating') or '?'} from {x.get('reviews') or 0} reviews, "
-                f"website: {x.get('website') or 'none'}) - {x['link']}" for i, x in enumerate(rows)))
+                f"website: {x.get('website') or 'none'}, phone: {x.get('phone') or 'none'}) - {x['link']}" for i, x in enumerate(rows)))
     research = "\n\n".join(blocks)
     urls = dict(re.findall(r"^\[(\d+)\] .*? - (https?://\S+)", research, re.M))
     seen_text = {n: research[m.start():m.start() + 600].lower()  # the source's title + snippet (+ page text)
@@ -111,8 +112,14 @@ def run(c: dict) -> dict:
         lines.append("\n<i>Check each lead before you write: a review or post can be old. You send them; I never do.</i>")
     else:
         lines.append(f"The door stayed shut this week: no lead got {DOOR} of 12 votes. A wider area or a sharper offer helps.")
+    digits_seen = re.sub(r"\D", "", research)
+
+    def checked_phone(t):  # only a number that really is in the sources (a Maps listing), never one the model wrote
+        d = re.sub(r"\D", "", t.get("contact") or "").lstrip("0")
+        return t.get("contact") if len(d) >= 10 and d[-10:] in digits_seen else ""
+
     buttons = [[(f"\U0001f4ac WhatsApp {t['name'][:20]}", wa)] for t in top
-               if (wa := telegram.wa_link(t.get("contact") or "", t.get("message") or ""))]
+               if (wa := telegram.wa_link(checked_phone(t), t.get("message") or ""))]
     telegram.send(fmt.Html("\n".join(lines)), buttons=buttons or None)
     return {"top": top, "leads": len(room.get("leads") or [])}
 

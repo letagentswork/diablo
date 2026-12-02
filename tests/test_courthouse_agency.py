@@ -127,3 +127,25 @@ def test_whatsapp_one_tap_links_and_url_buttons():
     assert telegram.wa_link("123", "x") is None
     kb = json.loads(telegram._keyboard([[("Send", "https://wa.me/91987"), ("Ok", "ap:1")]]))["inline_keyboard"][0]
     assert kb[0] == {"text": "Send", "url": "https://wa.me/91987"} and kb[1]["callback_data"] == "ap:1"
+
+
+def test_client_room_whatsapp_button_only_for_a_number_in_the_sources(monkeypatch, setup):
+    from diablo import client_room
+
+    monkeypatch.setattr(webtools, "research", lambda qs, **k: "")
+    monkeypatch.setattr(maps, "search", lambda qs, **k: [
+        {"name": "Hill View Stay", "category": "Homestay", "rating": 3.1, "reviews": 40, "website": "",
+         "phone": "+91 98765 43210", "link": "https://maps.example/hv"}])
+
+    def brain(p, **k):
+        if p.startswith("From this company's knowledge"):
+            return {"sells": "listing audits", "where": "Tirupati", "price": "Rs 4,999", "maps_query": "homestay in Tirupati",
+                    "searches": {"reviews": ["x"]}}
+        return {"leads": [{"n": 1, "name": "Hill View Stay", "need": "3.1 rating", "source": 90, "contact": "+91 98765 43210"},
+                          {"n": 2, "name": "Made Up Lodge", "need": "x", "source": 90, "contact": "+91 99999 11111"}],
+                "votes": {"1": 9, "2": 9}, "messages": {"1": "Hi", "2": "Hi"}}
+    monkeypatch.setattr(llm, "ask_json", brain)
+    out = client_room.run(companies.find("stay"))
+    assert [t["name"] for t in out["top"]] == ["Hill View Stay"]  # the second reused lead 1's proof: stays in the room
+    kb = [d.get("reply_markup", "") for m, d in setup if m == "sendMessage" and "Client room" in d.get("text", "")][0]
+    assert "wa.me/919876543210" in kb and "9999911111" not in kb

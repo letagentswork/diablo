@@ -117,11 +117,11 @@ def wa_link(phone: str, text: str) -> str | None:
     click-to-chat). He presses send himself: first contact stays his. None without a usable number."""
     from urllib.parse import quote
 
-    digits = re.sub(r"\D", "", phone or "")
-    if len(digits) == 10:  # an Indian mobile without the country code
+    digits = re.sub(r"\D", "", phone or "").lstrip("0")
+    if len(digits) == 10 and digits[0] in "6789":  # an Indian mobile without the country code
         digits = "91" + digits
-    if len(digits) < 11:
-        return None
+    if not (len(digits) == 12 and digits.startswith("91") and digits[2] in "6789"):
+        return None  # landlines and anything odd: no button (WhatsApp needs a mobile)
     return f"https://wa.me/{digits}?text={quote(text[:1500])}"
 
 

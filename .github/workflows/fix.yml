@@ -82,7 +82,7 @@ jobs:
         timeout-minutes: 6
         run: |
           [ "$WORKDIR" = "$GITHUB_WORKSPACE" ] || exit 0
-          pip install -q graphifyy && graphify update . > /dev/null 2>&1 || true
+          pipx install -q graphifyy > /dev/null 2>&1 && graphify update . > /dev/null 2>&1 || true  # own venv: never touches the test deps
       - name: Coding agent (free models first; the owner's Claude subscription only on a retry, capped per day)
         # Only the coder's own key is visible here: no Telegram, Instagram, GitHub or money secrets.
         timeout-minutes: 25
