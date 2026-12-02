@@ -73,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("engineer-audit")
     sub.add_parser("voices")
     sub.add_parser("company-check")
+    sub.add_parser("agency-run")  # Offdefault's website agency now: Maps prospecting + demo sites
     wt = sub.add_parser("watch"); wt.add_argument("--topic", required=True, help="a video link: see and hear it")
     br = sub.add_parser("board-report"); br.add_argument("--topic", required=True, help="company id or name")
     cr = sub.add_parser("ceo-run"); cr.add_argument("--topic", required=True, help="company id or name")
@@ -281,6 +282,9 @@ def main(argv: list[str] | None = None) -> int:
             out = {"frames": len(watch.frames(vid)) if vid else 0,
                    "seen": watch.see(vid, 'Describe this video. JSON: {"summary": "...", "on_screen_text": "...", '
                                           '"what_is_said": "...", "how_it_is_made": "..."}') if vid else "couldn't download"}
+    elif args.cmd == "agency-run":
+        from . import website_agency
+        out = {"agency": website_agency.tick(force=True), "leads": len(website_agency.leads())}
     elif args.cmd == "company-check":  # can Diablo read each company's repos (COMPANY_GH_TOKEN)? refreshes context
         from . import companies
         out = {"code_access": companies.code_access(), "repos": {}}
