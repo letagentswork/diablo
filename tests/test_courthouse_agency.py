@@ -99,7 +99,7 @@ def test_no_website_filter():
 def test_client_room_needs_proof_and_7_of_12_votes(monkeypatch, setup):
     from diablo import client_room
 
-    monkeypatch.setattr(webtools, "research", lambda qs, **k: "SEARCH: x\n[1] Bad reviews - https://maps.example/a\n[2] Job - https://jobs.example/b\n")
+    monkeypatch.setattr(webtools, "research", lambda qs, **k: "SEARCH: x\n[1] Hill View Stay - Google reviews - https://maps.example/a\n[2] Weather in Tirupati - https://jobs.example/b\n")
 
     def brain(p, **k):
         if p.startswith("From this company's knowledge"):
@@ -108,7 +108,7 @@ def test_client_room_needs_proof_and_7_of_12_votes(monkeypatch, setup):
         return {"leads": [{"n": 1, "name": "Hill View Stay", "need": "guests say photos look old", "source": 1},
                           {"n": 2, "name": "No Proof Inn", "need": "x", "source": 9},
                           {"n": 3, "name": "Few Votes", "need": "y", "source": 2}],
-                "votes": {"1": 9, "2": 12, "3": 4}, "messages": {"1": "Hi, a guest wrote your photos look old..."}}
+                "votes": {"1": 9, "2": 12, "3": 8}, "messages": {"1": "Hi, a guest wrote your photos look old..."}}
     monkeypatch.setattr(llm, "ask_json", brain)
     c = companies.find("stay")
     out = client_room.run(c)

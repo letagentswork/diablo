@@ -23,7 +23,8 @@ def test_digest_and_taps(tmp_path, monkeypatch):
     assert team.handle_tap("dg", "all").startswith("✅ Approved 1") and ran == [2]
 
 
-def test_broken_agent_does_not_stop_others(monkeypatch):
+def test_broken_agent_does_not_stop_others(monkeypatch, tmp_path):
+    monkeypatch.setattr(dbmod, "DB_PATH", tmp_path / "t.db")  # never the real memory (its watchdog notes leak in)
     good = types.SimpleNamespace(tick=lambda: ["ok"], morning=lambda: "Good: fine",
                                  sheet_tab=lambda: ("T", ["A"], [[1], [None]]))
     bad = types.SimpleNamespace(tick=lambda: 1 / 0, morning=lambda: 1 / 0)

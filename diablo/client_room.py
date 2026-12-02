@@ -20,6 +20,8 @@ from .config import ROOT
 
 log = logging.getLogger("diablo.client_room")
 DOOR = 7
+GENERIC = {"hotel", "hotels", "stay", "stays", "home", "homes", "tirupati", "chennai", "services", "solutions", "india",
+           "private", "limited", "clinic", "studio", "the", "and"}
 METHODS = {
     "reviews": "bad Google reviews complaining about something we fix, or an old website (no mobile site, broken booking)",
     "jobs": "job board and freelance posts asking for exactly what we sell",
@@ -67,6 +69,8 @@ def run(c: dict) -> dict:
             blocks.append(f"METHOD {method.upper()} ({METHODS[method]}):\n" + webtools.research([str(q) for q in searches][:2], read_top=1, page_chars=1500))
     research = "\n\n".join(blocks)
     urls = dict(re.findall(r"^\[(\d+)\] .*? - (https?://\S+)", research, re.M))
+    seen_text = {n: research[m.start():m.start() + 600].lower()  # the source's title + snippet (+ page text)
+                 for m in re.finditer(r"^\[(\d+)\] ", research, re.M) for n in [m.group(1)]}
     room = llm.ask_json(ROOM.format(name=c["name"], sells=case.get("sells", ""), where=case.get("where", ""),
                                     price=case.get("price", ""), research=research[:12000], door=DOOR), max_tokens=3000)
     votes = {str(k): int(v) for k, v in (room.get("votes") or {}).items() if str(v).isdigit()}
@@ -75,6 +79,9 @@ def run(c: dict) -> dict:
     for lead in sorted(room.get("leads") or [], key=lambda x: -votes.get(str(x.get("n")), 0)):
         n, src = str(lead.get("n")), str(lead.get("source"))
         if src not in urls or src in used or votes.get(n, 0) < DOOR:  # no proof of its own, or not enough votes
+            continue
+        words = [w for w in re.findall(r"[a-z0-9]{4,}", str(lead.get("name", "")).lower()) if w not in GENERIC]
+        if words and not any(w in seen_text.get(src, "") for w in words):  # the proof page isn't about this lead
             continue
         used.add(src)
         top.append({**lead, "proof": urls[src], "votes": votes[n], "message": msgs.get(n, "")})
