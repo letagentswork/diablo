@@ -237,8 +237,14 @@ un` and
   style, "Part N" is counted when posted (Instagram caption, same number in the YouTube title).
 - **Veyron long videos also go to the Instagram feed** (`veyron.instagram` on; re-encoded under 290 MB; owner told
   on Telegram either way).
-- Reference formats still to build as styles: info (kinetic word-by-word type, selection-box keywords, one clean UI
-  card, dark/light alternating), website showcase (screen recording of a demo site in a monitor frame), AI-systems
+- **Info style** (`Info.tsx`, built 2 Dec for Free Repo Friday): words blur in at the top, accent words in blue
+  selection boxes (every 2nd in italic serif), numbered part pill, one card (`repo` visual = repo card, `stat` = star
+  ring, else the catalogue visual), canvas flips dark/light per story part, series name as eyebrow. Repo facts are
+  never the model's: `series.pick_repo()` picks a real repo (kv `repo_done`, `repo_turn`) into the plan, and
+  `motion.fill_repo` fills repo cards from it or the live GitHub API. Series style tests: manual job `style-test`
+  with topic `repo` writes a throwaway sample reel (status `style_test`) and the tap (`style:info:repo`) sets only
+  kv `style:repo`.
+- Reference formats still to build as styles: website showcase (screen recording of a demo site in a monitor frame), AI-systems
   (company map dive / presenter + diagram), carousels (numbered tool slides with screenshots; editorial cover).
 
 ## Google logins (two, because Google won't mix YouTube with Drive/Gmail)

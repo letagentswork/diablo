@@ -41,6 +41,8 @@ def daily(topic: str | None = None, skip_research: bool = False, render: bool = 
         with connect() as db:
             plan = json.loads(db.execute("SELECT plan_json FROM reels WHERE id=?", (reel_id,)).fetchone()[0] or "{}")
             plan.update(series=series, angle=_series.angle(series, plan.get("angle")))
+            if series == "repo" and (repo := _series.pick_repo()):
+                plan.update(repo=repo, angle=f"{plan['angle']} {_series.repo_angle(repo)}")
             db.execute("UPDATE reels SET plan_json=? WHERE id=?", (json.dumps(plan), reel_id))
     result = script.write(reel_id)
     report["guide_url"] = _publish_guide(reel_id)

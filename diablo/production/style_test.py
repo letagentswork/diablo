@@ -1,5 +1,8 @@
 """A style test: re-render a real reel in a new look and send it to the owner as a PREVIEW (never the posting
-approval). His "Use this style" tap only switches kv reel_style; reels after that are made in the new look."""
+approval). His "Use this style" tap only switches kv reel_style; reels after that are made in the new look.
+
+Series looks (`style-test repo`): a fresh sample reel of that series is written (status style_test, never posted)
+and rendered in the series' new look; the tap sets kv style:<series> for that series only."""
 from __future__ import annotations
 
 import json
@@ -12,7 +15,9 @@ from . import motion, voice
 
 log = logging.getLogger("diablo.style_test")
 NAMES = {"pipeline": "Pipeline (agent nodes on a dark canvas, camera glides node to node)",
-         "explainer": "Explainer (the current light/dark cards)"}
+         "explainer": "Explainer (the current light/dark cards)",
+         "info": "Info (words type in at the top, blue selection boxes, one clean card, dark/light flips)"}
+SERIES_LOOK = {"repo": "info"}  # the look built for each series
 
 
 def _reel(reel_id: int | None) -> dict | None:
@@ -23,11 +28,38 @@ def _reel(reel_id: int | None) -> dict | None:
     return dict(row) if row else None
 
 
-def run(arg: str = "", style: str = "pipeline", gemini_voice: str = "gemini:Puck") -> str:
-    reel = _reel(int(arg) if arg.strip().isdigit() else None)
+def sample(sid: str) -> dict | None:
+    """A throwaway reel of one series, scripted like the real thing (status style_test: nothing picks it up)."""
+    from .. import series
+    from ..agents import script as script_agent
+
+    s = series.SERIES[sid]
+    plan = {"series": sid, "topic": s["name"], "angle": series.angle(sid, None), "preferred_hook_type": ""}
+    if sid == "repo":
+        repo = series.pick_repo()
+        if not repo:
+            return None
+        plan.update(repo=repo, topic=f"{repo['name']}: a free GitHub repo", angle=f"{plan['angle']} {series.repo_angle(repo)}")
+    with connect() as db:
+        rid = db.execute("INSERT INTO reels (keyword, status, plan_json) VALUES (?, 'style_test', ?)",
+                         ("REPO" if sid == "repo" else "GUIDE", json.dumps(plan))).lastrowid
+    script_agent.write(rid)
+    with connect() as db:
+        db.execute("UPDATE reels SET status='style_test' WHERE id=?", (rid,))
+    return _reel(rid)
+
+
+def run(arg: str = "", style: str | None = None, gemini_voice: str = "gemini:Charon") -> str:
+    from .. import series
+
+    words = arg.split()
+    sid = next((w for w in words if w in series.SERIES), None)
+    rid = next((int(w) for w in words if w.isdigit()), None)
+    style = style or SERIES_LOOK.get(sid or "", "pipeline")
+    reel = _reel(rid) if rid or not sid else sample(sid)
     if not reel:
         return "No scripted reel to test the style on."
-    script = json.loads(reel["script_json"])
+    script = {**json.loads(reel["script_json"]), **series.render_extras(reel)}
     work = ROOT / "renders" / f"style-test-{reel['id']:04d}"
     work.mkdir(parents=True, exist_ok=True)
     v = voice.voice_scenes(script["scenes"], work, voice=gemini_voice)
@@ -47,7 +79,19 @@ def run(arg: str = "", style: str = "pipeline", gemini_voice: str = "gemini:Puck
     return f"Sent the {style} test of reel {reel['id']} ({v['total']:.0f}s, {used})."
 
 
-def pick(style: str) -> str:
+def pick(arg: str) -> str:
+    from .. import series
+
+    style, _, sid = arg.partition(":")
+    if sid in series.SERIES:
+        name = series.SERIES[sid]["name"]
+        if style == "keep":
+            return f"👍 OK, {name} keeps its current look."
+        if style not in motion.STYLES:
+            return "I don't know that style."
+        with connect() as db:
+            kv_set(db, f"style:{sid}", style)
+        return f"✅ Done. {name} reels will be made in the {NAMES.get(style, style).split(' (')[0]} style."
     if style not in motion.STYLES:
         return "I don't know that style."
     with connect() as db:

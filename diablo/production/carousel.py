@@ -323,7 +323,9 @@ def github_tools(query: str, n: int = 25) -> list[dict]:
     r = requests.get("https://api.github.com/search/repositories", headers=h, timeout=30,
                      params={"q": f"{query} stars:>300 archived:false", "sort": "stars", "per_page": 25})
     r.raise_for_status()
-    out = [{"repo": x["full_name"], "name": x["name"], "stars": x["stargazers_count"], "about": (x.get("description") or "")[:240]}
+    out = [{"repo": x["full_name"], "name": x["name"], "stars": x["stargazers_count"], "about": (x.get("description") or "")[:240],
+            "lang": x.get("language") or "", "topics": (x.get("topics") or [])[:4],
+            "license": ((x.get("license") or {}).get("spdx_id") or "").replace("NOASSERTION", "")}
            for x in r.json().get("items", []) if x.get("description")]
     return out[:n]
 

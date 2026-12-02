@@ -71,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
     fp = sub.add_parser("fix-prompt"); fp.add_argument("--topic", required=True, help="engineer job id")
     ff = sub.add_parser("fix-finish"); ff.add_argument("--topic", required=True, help="engineer job id")
     sub.add_parser("engineer-audit")
-    stt = sub.add_parser("style-test"); stt.add_argument("--topic", default="", help="reel id (default: the next unposted reel)")
+    stt = sub.add_parser("style-test"); stt.add_argument("--topic", default="", help="reel id, or a series id (repo) for a fresh sample of that series in its new look")
     vc = sub.add_parser("voices"); vc.add_argument("--topic", default="", help="which voices, e.g. gemini")
     sub.add_parser("company-check")
     sub.add_parser("agency-run")

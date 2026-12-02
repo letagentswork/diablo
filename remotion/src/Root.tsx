@@ -1,4 +1,5 @@
 import { Composition } from "remotion";
+import { Info } from "./Info";
 import { Pipeline } from "./Pipeline";
 import { Reel } from "./Reel";
 import type { ReelProps } from "./types";
@@ -24,6 +25,16 @@ export const Root: React.FC = () => (
     fps={30}
     durationInFrames={120}
     defaultProps={{ ...demo, title: "Your agents work while you sleep" }}
+    calculateMetadata={meta}
+  />
+  <Composition
+    id="Info"
+    component={Info as any}
+    width={1080}
+    height={1920}
+    fps={30}
+    durationInFrames={120}
+    defaultProps={{ ...demo, eyebrow: "Free Repo Friday" }}
     calculateMetadata={meta}
   />
   <Composition

@@ -54,6 +54,50 @@ def of_reel(reel) -> str | None:
         return None
 
 
+REPO_SEARCHES = ["ai agents", "automation", "self-hosted", "llm tools", "workflow automation", "developer tools",
+                 "no-code", "productivity", "web scraping", "chatbot", "voice ai", "document ai"]
+
+
+def pick_repo() -> dict | None:
+    """Free Repo Friday: one real, popular GitHub repo we haven't covered (facts straight from GitHub)."""
+    from .production import carousel
+
+    with connect() as db:
+        done = set(json.loads(kv_get(db, "repo_done") or "[]"))
+        turn = int(kv_get(db, "repo_turn", "0"))
+        for k in range(len(REPO_SEARCHES)):
+            q = REPO_SEARCHES[(turn + k) % len(REPO_SEARCHES)]
+            try:
+                repos = carousel.github_tools(q)
+            except Exception:  # noqa: BLE001
+                continue
+            pick = next((r for r in repos if r["repo"].lower() not in done and r["stars"] >= 1000), None)
+            if pick:
+                kv_set(db, "repo_turn", str(turn + k + 1))
+                kv_set(db, "repo_done", json.dumps(sorted(done | {pick["repo"].lower()})))
+                return pick
+    return None
+
+
+def repo_angle(repo: dict) -> str:
+    return (f"The repo is {repo['repo']} ({repo['stars']:,} GitHub stars, real number from GitHub today): {repo['about']}. "
+            f"Show it with the visual {{\"type\":\"repo\",\"repo\":\"{repo['repo']}\"}} early, and a stat scene with its real "
+            f"star count. Only say what the description supports; no invented features.")
+
+
+def render_extras(reel) -> dict:
+    """What a series reel's render needs besides the script: the series name and, for repo reels, the real repo."""
+    try:
+        plan = json.loads(reel["plan_json"] or "{}")
+    except (TypeError, ValueError, KeyError, IndexError):
+        return {}
+    s = SERIES.get(plan.get("series") or "")
+    out = {"eyebrow": s["name"]} if s else {}
+    if isinstance(plan.get("repo"), dict):
+        out["repo"] = plan["repo"]
+    return out
+
+
 def part_label(reel_id: int, count: bool = True) -> str:
     """'Agent Pipelines · Part 3' for a series reel ('' otherwise). count=True takes the next number (call it when
     the reel is posted); the number is kept on the reel, so YouTube and Instagram show the same one."""

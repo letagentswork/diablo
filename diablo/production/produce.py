@@ -110,8 +110,10 @@ def produce_motion(reel_id: int, voice_fn=None) -> dict:
     v = voice_fn(script["scenes"], work, voice=reel_voice)
     from .. import series as _series
 
+    sid = _series.of_reel(reel)
+    script = {**script, **_series.render_extras(reel)}  # series name above the words, the real repo for repo cards
     video, cover, props = motion.render(script, v, reel["keyword"] or "", work, f"{reel_id:04d}", theme,
-                                        style=_series.style_for(_series.of_reel(reel)))
+                                        style=_series.style_for(sid))
     visuals = [b["visual"]["type"] for b in props["beats"]]
     from . import music
 

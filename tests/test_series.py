@@ -80,3 +80,35 @@ def test_small_long_video_goes_to_instagram_as_is(tmp_path):
     v = tmp_path / "long.mp4"
     v.write_bytes(b"x" * 1000)
     assert veyron.fit_for_instagram(v) == v
+
+
+def test_repo_cards_use_github_facts_never_the_script(monkeypatch):
+    from diablo.production import motion
+
+    known = {"repo": "org/tool", "stars": 4200, "about": "real", "lang": "Go", "license": "MIT", "topics": ["ai"]}
+    v = motion.fill_repo({"type": "repo", "repo": "org/tool", "stars": 999999}, known)
+    assert v["stars"] == 4200 and v["about"] == "real"
+    monkeypatch.setattr(motion, "repo_facts", lambda name: None)  # GitHub unreachable / unknown repo
+    assert motion.fill_repo({"type": "repo", "repo": "x/made-up"}, None)["type"] == "orbit"
+
+
+def test_render_extras_and_series_scoped_style_tap(monkeypatch):
+    from diablo.production import style_test
+
+    with dbmod.connect() as db:
+        db.execute("UPDATE reels SET plan_json=? WHERE id=2", (json.dumps({"series": "repo", "repo": {"repo": "a/b", "stars": 5}}),))
+        r = db.execute("SELECT * FROM reels WHERE id=2").fetchone()
+    assert series.render_extras(r) == {"eyebrow": "Free Repo Friday", "repo": {"repo": "a/b", "stars": 5}}
+    assert "Free Repo Friday" in style_test.pick("info:repo")
+    assert series.style_for("repo") == "info" and series.style_for("pipelines") is None  # only that series changed
+    assert "keeps" in style_test.pick("keep:repo") and series.style_for("repo") == "info"
+
+
+def test_pick_repo_skips_covered_and_small_repos(monkeypatch):
+    from diablo.production import carousel
+
+    monkeypatch.setattr(carousel, "github_tools", lambda q, n=25: [
+        {"repo": "a/small", "name": "small", "stars": 400, "about": "x"},
+        {"repo": "a/big", "name": "big", "stars": 9000, "about": "y"}])
+    assert series.pick_repo()["repo"] == "a/big"
+    assert series.pick_repo() is None  # covered already, the small one is too small

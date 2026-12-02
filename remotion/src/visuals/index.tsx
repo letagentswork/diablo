@@ -3,6 +3,7 @@ import { theme } from "../theme";
 import { breathe, ease, enter, pop } from "../anim";
 import { Bot, Card, Orbit } from "../components/Characters";
 import type { Visual } from "../types";
+import { RepoCard } from "./Repo";
 
 const C = theme.colors;
 type VP = { v: Visual; dur: number };
@@ -396,7 +397,13 @@ const Cta: React.FC<VP> = ({ v }) => {
   );
 };
 
+// ---- repo: a GitHub repo card with real stars (filled from the GitHub API) ------------------------
+const Repo: React.FC<VP> = ({ v }) => (
+  <Stage><div style={{ ...pop(enter(useCurrentFrame(), useVideoConfig().fps, 0, "smooth"), 50) }}><RepoCard v={v} /></div></Stage>
+);
+
 export const VISUALS: Record<string, React.FC<VP>> = {
+  repo: Repo,
   terminal: Terminal, agents: Agents, chat: Chat, price: Price, checklist: Checklist, stat: Stat,
   flipboard: Flipboard, window: Window, flow: Flow, compare: Compare, orbit: OrbitSays, cta: Cta,
 };

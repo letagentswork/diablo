@@ -11,5 +11,6 @@ export type ReelProps = {
   handle: string;
   sfx: boolean;
   theme?: "light" | "dark";
+  eyebrow?: string; // small series name above the words (Info style)
   title?: string; // the reel's hook title (Pipeline style keeps it on screen)
 };

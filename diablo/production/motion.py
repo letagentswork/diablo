@@ -19,7 +19,7 @@ from ..config import ROOT, settings
 
 log = logging.getLogger("diablo.motion")
 REMOTION = ROOT / "remotion"
-TYPES = {"terminal", "agents", "chat", "price", "checklist", "stat", "flipboard", "window", "flow", "compare", "orbit", "cta"}
+TYPES = {"terminal", "agents", "chat", "price", "checklist", "stat", "flipboard", "window", "flow", "compare", "orbit", "cta", "repo"}
 
 # What the script writer may ask for. Kept short so it fits in the prompt.
 CATALOG = """Each scene gets ONE animated visual (flat vector motion graphics, drawn by code, no images).
@@ -35,6 +35,7 @@ Pick the type that SHOWS what the line says. Vary them; never the same type twic
 - flow: {"type":"flow","nodes":[str x2-4, max 22 chars]}   (step A -> B -> C, how agents hand off)
 - compare: {"type":"compare","left":{"label":str,"value":str},"right":{"label":str,"value":str}}   (before/after)
 - orbit: {"type":"orbit","says":str (max 28 chars)}   (Orbit the owl mascot reacting; use at most twice)
+- repo: {"type":"repo","repo":"owner/name"}   (ONLY a real GitHub repo named in the angle; stars/description are filled in from GitHub)
 - cta: {"type":"cta","keyword":str}   (ONLY for the last scene)"""
 
 
@@ -46,6 +47,35 @@ def clean_visual(v, keyword: str, last: bool) -> dict:
         says = v if isinstance(v, str) else ""
         return {"type": "orbit", "says": says[:28]}
     return v
+
+
+def repo_facts(full_name: str) -> dict | None:
+    """Live GitHub facts for a repo card (never the model's numbers). None when GitHub can't be reached."""
+    import requests
+
+    h = {"Accept": "application/vnd.github+json"}
+    if os.environ.get("GITHUB_TOKEN"):
+        h["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"
+    try:
+        r = requests.get(f"https://api.github.com/repos/{full_name}", headers=h, timeout=20)
+        r.raise_for_status()
+        x = r.json()
+    except Exception as e:  # noqa: BLE001
+        log.warning("GitHub facts for %s failed: %s", full_name, e)
+        return None
+    return {"repo": x["full_name"], "stars": x.get("stargazers_count", 0), "about": (x.get("description") or "")[:240],
+            "lang": x.get("language") or "", "license": ((x.get("license") or {}).get("spdx_id") or "").replace("NOASSERTION", ""),
+            "topics": (x.get("topics") or [])[:4]}
+
+
+def fill_repo(v: dict, known: dict | None) -> dict:
+    """A repo visual gets real facts: the series' picked repo, else a live lookup; unknown repos become Orbit."""
+    name = str(v.get("repo") or (known or {}).get("repo") or "").strip().strip("/")
+    facts = known if known and (not name or name.lower() == str(known.get("repo", "")).lower()) else (
+        repo_facts(name) if re.fullmatch(r"[\w.-]+/[\w.-]+", name) else None)
+    if not facts:
+        return {"type": "orbit", "says": name.split("/")[-1][:28]}
+    return {"type": "repo", **{k: facts.get(k) for k in ("repo", "stars", "about", "lang", "license", "topics")}}
 
 
 def _norm(w: str) -> str:
@@ -63,12 +93,15 @@ def build_props(script: dict, voiced: dict, keyword: str, audio_name: str, theme
         for k in idx:
             if _norm(words[k]["w"]) in accents:
                 words[k]["accent"] = True
+        visual = clean_visual(scene.get("visual"), keyword, i == len(scenes) - 1)
+        if visual.get("type") == "repo":
+            visual = fill_repo(visual, script.get("repo"))
         beats.append({
             "start": round(t, 3), "end": round(t + dur, 3),
             "section": str(scene.get("section") or "let agents work")[:28],
             "counter": str(scene.get("counter") or f"STEP {i + 1}/{len(scenes)}")[:16],
             "first": idx[0] if idx else -1, "last": idx[-1] if idx else -2,
-            "visual": clean_visual(scene.get("visual"), keyword, i == len(scenes) - 1),
+            "visual": visual,
             "label": str(scene.get("on_screen_text") or scene.get("section") or "")[:26],
         })
         t += dur
@@ -76,7 +109,8 @@ def build_props(script: dict, voiced: dict, keyword: str, audio_name: str, theme
         w.pop("scene", None)
     return {"fps": s["production"].get("fps", 30), "audio": audio_name, "duration": voiced["total"], "words": words,
             "beats": beats, "keyword": keyword, "handle": "@" + s["brand"]["instagram"], "sfx": True,
-            "theme": theme if theme in ("light", "dark") else "light", "title": str(script.get("title") or script.get("hook") or "")[:70]}
+            "theme": theme if theme in ("light", "dark") else "light", "title": str(script.get("title") or script.get("hook") or "")[:70],
+            "eyebrow": str(script.get("eyebrow") or "")[:32]}
 
 
 def write_sfx(folder: Path) -> None:
@@ -117,7 +151,7 @@ def ensure_deps() -> None:
         subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], cwd=REMOTION, check=True)
 
 
-STYLES = {"explainer": "Reel", "pipeline": "Pipeline"}  # reel style -> Remotion composition
+STYLES = {"explainer": "Reel", "pipeline": "Pipeline", "info": "Info"}  # reel style -> Remotion composition
 
 
 def reel_style() -> str:
