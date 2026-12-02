@@ -213,6 +213,21 @@ un` and
   Luminous (Offdefault), Milim (SnoutSync), Shuna (StayEdge), Benimaru (Let Agents Work); new companies take
   the next free name from `companies.RESERVE`.
 
+## Reel look + sound upgrade (2 Dec 2026, from the owner's reference reels)
+- **Voices**: `production/tts_gemini.py` (Gemini speech, free key; models listed by the key, 429 retry). Voice ids
+  `gemini:<Name>` in `/voices` (`/voices gemini` = only those). The script writer adds `delivery` (how to say each
+  line); one voice per reel (Gemini fails on any scene -> whole reel in Kokoro).
+- **Styles**: `motion.STYLES` (explainer = `Reel.tsx`, pipeline = `Pipeline.tsx`: agent nodes on a dark canvas, camera
+  glides node to node, the scene visual as a UI card above, green finished wires, coral title + caption pills).
+  Picked by kv `reel_style` (owner's "Use this style" tap, `style_test.pick`) else settings `production.reel_style`.
+  Manual job `style-test` (topic = reel id) sends a PREVIEW, never the posting approval. Every render gets an ffmpeg
+  loudnorm pass (-14 LUFS, like the references).
+- **Music**: `remotion/public/music/*.mp3` (each with its licence file), dips under the voice; empty until the owner
+  picks a source. Reference reels are studied in the scratchpad only, never committed (public repo).
+- Reference formats still to build as styles: info (kinetic word-by-word type, selection-box keywords, one clean UI
+  card, dark/light alternating), website showcase (screen recording of a demo site in a monitor frame), AI-systems
+  (company map dive / presenter + diagram), carousels (numbered tool slides with screenshots; editorial cover).
+
 ## Google logins (two, because Google won't mix YouTube with Drive/Gmail)
 - `YT_REFRESH_TOKEN`: YouTube (working).
 - `GOOGLE_REFRESH_TOKEN`: Drive + Gmail send/read (saved 1 Dec 2026). To redo it, from this folder:
