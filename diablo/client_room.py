@@ -31,7 +31,8 @@ METHODS = {
 
 CASE = """From this company's knowledge (and its CFO/CRO's latest work), write the client-room case. JSON only:
 {{"sells": "what it sells, one line", "where": "city/area or 'remote'", "price": "its usual price or 'not set'",
-"maps_query": "the Google Maps search for its likely clients, e.g. 'homestay in Tirupati' or 'dentist in Chennai'",
+"maps_queries": ["2 Google Maps searches for its likely CLIENTS (not competitors), e.g. 'homestay in Tirupati',
+                 'guest house near Tirumala' or 'dentist in Chennai'"],
 "searches": {{"reviews": ["2 web searches"], "jobs": ["2"], "new": ["2"], "hiring": ["2"]}}}}
 COMPANY: {name}. KNOWLEDGE: {kb}"""
 
@@ -53,6 +54,65 @@ JSON only: {{"leads": [{{"n": 1, "name": "...", "need": "...", "source": n, "con
 "votes": {{"<lead n>": yes_count}}, "messages": {{"<lead n>": "first message"}}}}"""
 
 
+PANEL = """You are the client room: 12 separate judges locked in a room until they find {name} a paying client.
+WHAT WE SELL: {sells} · WHERE: {where} · PRICE: {price}
+
+THE CANDIDATES (real Google Maps listings; facts and review quotes are exactly as found):
+{cands}
+
+The secret vote: 12 voters, each alone, each votes yes on at most 5 candidates: a real need we fix (from the facts or
+the quote), able to pay our price, reachable. A business that sells what we sell is a competitor: 0 votes. Count
+honestly. For every candidate with {door}+ votes (max 3): the need in one line citing the fact or quote, and a first
+message under 80 words that quotes the review (or names the fact), says what we'd do at OUR price ({price}; never
+invent another), and ends with one easy question. No flattery. JSON only:
+{{"votes": {{"<candidate n>": yes_count}}, "needs": {{"<n>": "..."}}, "messages": {{"<n>": "..."}}}}"""
+
+
+def candidates(found: list[dict], limit: int = 14) -> list[dict]:
+    """Maps listings with a visible need: no website, a rating under 4.3, or a 1-3 star review with words in it."""
+    out = []
+    for x in found:
+        bad = [r for r in x.get("review_texts") or [] if (r.get("stars") or 5) <= 3 and len(r.get("text") or "") > 20]
+        why = (["no website"] if not x.get("website") else []) + (
+            [f"rated {x['rating']}"] if x.get("rating") and x["rating"] < 4.3 else []) + (
+            [f"a {bad[0]['stars']}-star review"] if bad else [])
+        if why:
+            out.append({**x, "why": why, "quote": bad[0] if bad else None})
+    return sorted(out, key=lambda x: (-len(x["why"]), -(x.get("reviews") or 0)))[:limit]
+
+
+def _maps_room(c: dict, case: dict) -> list[dict] | None:
+    """The main hunt: real Maps listings + their review quotes, voted on by number (proof can't be mismatched)."""
+    from . import maps
+
+    queries = [str(q) for q in (case.get("maps_queries") or [case.get("maps_query")]) if q][:2]
+    found = maps.search(queries, timeout=480) if queries else []
+    cands = candidates(found)
+    log.info("Client room Maps hunt: %d listings, %d with a visible need", len(found), len(cands))
+    if not cands:
+        return None
+    lines = []
+    for i, x in enumerate(cands, 1):
+        q = x["quote"]
+        lines.append(f"{i}. {x['name']} ({x.get('category', '')}; {x.get('address', '')[:60]}) rated {x.get('rating') or '?'} "
+                     f"from {x.get('reviews') or 0} reviews; website: {x.get('website') or 'none'}; need signs: "
+                     f"{', '.join(x['why'])}" + (f'; review ({q["stars"]}*, {q["when"]}): "{q["text"][:240]}"' if q else ""))
+    room = llm.ask_json(PANEL.format(name=c["name"], sells=case.get("sells", ""), where=case.get("where", ""),
+                                     price=case.get("price", ""), cands="\n".join(lines), door=DOOR), max_tokens=2500)
+    votes = {str(k): int(v) for k, v in (room.get("votes") or {}).items() if str(v).isdigit()}
+    top = []
+    for n, v in sorted(votes.items(), key=lambda kv: -kv[1]):
+        if v < DOOR or not n.isdigit() or not 0 < int(n) <= len(cands):
+            continue
+        x = cands[int(n) - 1]
+        q = x["quote"]
+        top.append({"name": x["name"], "need": str((room.get("needs") or {}).get(n) or ", ".join(x["why"])),
+                    "proof": x["link"] + (f' (review: "{q["text"][:160]}")' if q else ""), "votes": v,
+                    "message": str((room.get("messages") or {}).get(n) or ""), "contact": x.get("phone") or "",
+                    "phone_checked": True})
+    return top[:3]
+
+
 def _week() -> str:
     return datetime.now(timezone.utc).strftime("%G-W%V")
 
@@ -64,12 +124,17 @@ def run(c: dict) -> dict:
     work = "; ".join(f"{w['role'].upper()}: {w['title']}: {w['output'][:300]}" for w in officers.work_log(c["id"], 12)
                      if w["role"] in ("cfo", "cro", "cpo"))[:1500]
     case = llm.ask_json(CASE.format(name=c["name"], kb=companies._kb(c)[:2500] + "\nLATEST WORK: " + work), max_tokens=900)
-    blocks = []
-    for method, searches in (case.get("searches") or {}).items():
+    try:
+        maps_top = _maps_room(c, case)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Maps hunt failed: %s", e)
+        maps_top = None
+    blocks, research = [], ""
+    for method, searches in ([] if maps_top is not None else (case.get("searches") or {}).items()):
         if method in METHODS and searches:
             blocks.append(f"METHOD {method.upper()} ({METHODS[method]}):\n" + webtools.research([str(q) for q in searches][:2], read_top=1, page_chars=1500))
-    maps_q = str(case.get("maps_query") or ((case.get("searches") or {}).get("reviews") or [""])[0])
-    if maps_q:  # the reviews method on Google Maps: real listings, their rating, their website, the listing as proof
+    maps_q = ""  # (the Maps hunt above replaced the old Maps block)
+    if maps_q:
         from . import maps
 
         found = maps.search([maps_q], timeout=420)  # inside the 30-minute check (40-min limit)
@@ -83,8 +148,9 @@ def run(c: dict) -> dict:
     urls = dict(re.findall(r"^\[(\d+)\] .*? - (https?://\S+)", research, re.M))
     seen_text = {n: research[m.start():m.start() + 600].lower()  # the source's title + snippet (+ page text)
                  for m in re.finditer(r"^\[(\d+)\] ", research, re.M) for n in [m.group(1)]}
-    room = llm.ask_json(ROOM.format(name=c["name"], sells=case.get("sells", ""), where=case.get("where", ""),
-                                    price=case.get("price", ""), research=research[:12000], door=DOOR), max_tokens=3000)
+    room = {} if maps_top is not None else llm.ask_json(
+        ROOM.format(name=c["name"], sells=case.get("sells", ""), where=case.get("where", ""),
+                    price=case.get("price", ""), research=research[:12000], door=DOOR), max_tokens=3000)
     votes = {str(k): int(v) for k, v in (room.get("votes") or {}).items() if str(v).isdigit()}
     msgs = {str(k): v for k, v in (room.get("messages") or {}).items()}
     top, used = [], set()
@@ -97,7 +163,7 @@ def run(c: dict) -> dict:
             continue
         used.add(src)
         top.append({**lead, "proof": urls[src], "votes": votes[n], "message": msgs.get(n, "")})
-    top = sorted(top, key=lambda x: -x["votes"])[:3]
+    top = maps_top if maps_top is not None else sorted(top, key=lambda x: -x["votes"])[:3]
     body = "\n\n".join(f"{i}. {t['name']} ({t['votes']}/12): {t['need']}\nProof: {t['proof']}\nFirst message: {t['message']}"
                        for i, t in enumerate(top, 1)) or "The door stayed shut: no lead got 7 of 12 votes."
     officers._save_work(c["id"], "cro", f"Client room {_week()}: {len(top)} clients", body, "Client Room", [t["proof"] for t in top])
@@ -115,6 +181,8 @@ def run(c: dict) -> dict:
     digits_seen = re.sub(r"\D", "", research)
 
     def checked_phone(t):  # only a number that really is in the sources (a Maps listing), never one the model wrote
+        if t.get("phone_checked"):
+            return t.get("contact") or ""
         d = re.sub(r"\D", "", t.get("contact") or "").lstrip("0")
         return t.get("contact") if len(d) >= 10 and d[-10:] in digits_seen else ""
 

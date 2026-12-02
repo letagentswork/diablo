@@ -54,7 +54,11 @@ def search(queries: list[str], depth: int = 1, emails: bool = False, timeout: in
         leads.append({"name": r.get("title", ""), "category": r.get("category", ""), "address": r.get("address", ""),
                       "phone": r.get("phone", ""), "website": r.get("web_site", ""), "rating": r.get("review_rating"),
                       "reviews": r.get("review_count"), "link": r.get("link", ""),
-                      "emails": r.get("emails") or [], "query": r.get("input_id", "")})
+                      "emails": r.get("emails") or [], "query": r.get("input_id", ""),
+                      "review_texts": [{"stars": rv.get("Rating") or rv.get("rating"), "text": (rv.get("Description") or rv.get("description") or "")[:400],
+                                        "when": rv.get("When") or rv.get("when") or ""}
+                                       for rv in (r.get("user_reviews") or []) + (r.get("user_reviews_extended") or [])
+                                       if (rv.get("Description") or rv.get("description"))][:12]})
     return leads
 
 

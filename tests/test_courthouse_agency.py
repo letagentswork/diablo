@@ -149,3 +149,30 @@ def test_client_room_whatsapp_button_only_for_a_number_in_the_sources(monkeypatc
     assert [t["name"] for t in out["top"]] == ["Hill View Stay"]  # the second reused lead 1's proof: stays in the room
     kb = [d.get("reply_markup", "") for m, d in setup if m == "sendMessage" and "Client room" in d.get("text", "")][0]
     assert "wa.me/919876543210" in kb and "9999911111" not in kb
+
+
+def test_client_room_maps_first_with_real_review_quotes(monkeypatch, setup):
+    from diablo import client_room
+
+    monkeypatch.setattr(maps, "search", lambda qs, **k: [
+        {"name": "Hill View Stay", "category": "Homestay", "address": "Tirupati", "rating": 4.1, "reviews": 80, "website": "",
+         "phone": "+91 98765 43210", "link": "https://maps.example/hv",
+         "review_texts": [{"stars": 2, "text": "Photos online look nothing like the room, very misleading", "when": "2 weeks ago"}]},
+        {"name": "Fine Hotel", "category": "Hotel", "rating": 4.7, "reviews": 900, "website": "https://fine.in", "phone": "",
+         "link": "https://maps.example/fh", "review_texts": [{"stars": 5, "text": "Great stay overall here", "when": "1 week ago"}]}])
+    seen = {}
+
+    def brain(p, **k):
+        if p.startswith("From this company's knowledge"):
+            return {"sells": "listing audits", "where": "Tirupati", "price": "Rs 4,999", "maps_queries": ["homestay in Tirupati"]}
+        seen["p"] = p
+        return {"votes": {"1": 10}, "needs": {"1": "guests say the photos mislead"},
+                "messages": {"1": "A guest wrote your photos look nothing like the room..."}}
+    monkeypatch.setattr(llm, "ask_json", brain)
+    out = client_room.run(companies.find("stay"))
+    assert "Fine Hotel" not in seen["p"]  # no visible need: never a candidate
+    assert 'review (2*, 2 weeks ago): "Photos online look nothing like the room' in seen["p"]
+    t = out["top"][0]
+    assert t["name"] == "Hill View Stay" and "maps.example/hv" in t["proof"] and "misleading" in t["proof"]
+    kb = [d.get("reply_markup", "") for m, d in setup if m == "sendMessage" and "Client room" in d.get("text", "")][0]
+    assert "wa.me/919876543210" in kb
