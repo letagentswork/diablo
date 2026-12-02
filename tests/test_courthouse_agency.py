@@ -176,3 +176,13 @@ def test_client_room_maps_first_with_real_review_quotes(monkeypatch, setup):
     assert t["name"] == "Hill View Stay" and "maps.example/hv" in t["proof"] and "misleading" in t["proof"]
     kb = [d.get("reply_markup", "") for m, d in setup if m == "sendMessage" and "Client room" in d.get("text", "")][0]
     assert "wa.me/919876543210" in kb
+
+
+def test_client_room_price_must_come_from_the_notes():
+    from diablo import client_room
+
+    notes = "CFO: StayEdge Audit: Rs 4,999 one-time. Full Growth Engine: Rs 14,999 setup."
+    assert client_room.checked_price("Rs 4,999 audit / Rs 14,999 growth", notes) == "Rs 4,999 audit / Rs 14,999 growth"
+    assert client_room.checked_price("Rs 9,999", notes) == "not set"  # invented
+    assert client_room.checked_price("Rs 999", notes) == "not set"  # a piece of a real number isn't the number
+    assert client_room.checked_price("", notes) == "not set"

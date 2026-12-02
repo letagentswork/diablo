@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import logging
 import os
+import time
 
 import numpy as np
 import requests
@@ -15,6 +16,7 @@ import requests
 log = logging.getLogger("diablo.tts_gemini")
 API = "https://generativelanguage.googleapis.com/v1beta"
 MODELS = ["gemini-2.5-flash-preview-tts", "gemini-flash-latest-tts", "gemini-2.5-pro-preview-tts"]
+_listed: list[str] | None = None
 VOICES = ["Puck", "Charon", "Kore", "Fenrir", "Aoede", "Orus", "Zephyr", "Leda"]  # Gemini's prebuilt voices
 
 
@@ -36,10 +38,21 @@ def speak(text: str, style: str = "", voice: str = "Puck", models: list[str] | N
     body = {"contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"responseModalities": ["AUDIO"],
                                  "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}}
+    global _listed
     last = None
-    for model in models or MODELS:
+    if models is None:
+        if _listed is None:
+            _listed = [m for m in available_models() if m not in MODELS]
+        models = MODELS + _listed  # retired names hand over to whatever speech models the key really has
+    for model in models:
         try:
-            r = requests.post(f"{API}/models/{model}:generateContent", headers={"x-goog-api-key": _key()}, json=body, timeout=120)
+            r = None
+            for wait in (0, 20):  # one patient retry on a per-minute limit
+                time.sleep(wait)
+                r = requests.post(f"{API}/models/{model}:generateContent", headers={"x-goog-api-key": _key()},
+                                  json=body, timeout=120)
+                if r.status_code != 429:
+                    break
             if r.status_code != 200:
                 last = f"{model}: {r.status_code} {r.text[:160]}"
                 continue

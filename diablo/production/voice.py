@@ -127,14 +127,27 @@ def whisper_words(wav_path: Path, offset: float) -> list[dict] | None:
         return None
 
 
-def voice_scenes(scenes: list[dict], out_dir: Path) -> dict:
-    """Voice each scene, join them, return durations and word timings for the whole reel."""
+def voice_scenes(scenes: list[dict], out_dir: Path, voice: str | None = None) -> dict:
+    """Voice each scene, join them, return durations and word timings for the whole reel. One voice per reel:
+    if Gemini drops out on any scene, the whole reel is redone in Kokoro (never a voice change halfway)."""
     import soundfile as sf
+
+    voice = voice or current_voice()
+    if voice.startswith("gemini:"):
+        from .tts_gemini import speak
+
+        try:
+            lines = [speak(s["narration"], s.get("delivery") or DEFAULT_STYLE, voice.split(":", 1)[1]) for s in scenes]
+        except Exception as e:  # noqa: BLE001
+            log.warning("Gemini voice failed (%s); this reel uses Kokoro", e)
+            return voice_scenes(scenes, out_dir, settings()["production"]["voice"])
+    else:
+        lines = None
 
     out_dir.mkdir(parents=True, exist_ok=True)
     chunks, durations, words, t, sr = [], [], [], 0.0, 24000
     for i, scene in enumerate(scenes):
-        audio, sr = synthesize(scene["narration"], style=scene.get("delivery") or "")  # delivery: Gemini voices only
+        audio, sr = lines[i] if lines else synthesize(scene["narration"], voice=voice)
         audio = np.concatenate([audio, np.zeros(int(sr * 0.12), dtype=audio.dtype)])  # breath between lines
         dur = len(audio) / sr
         part = out_dir / f"scene-{i:02d}.wav"

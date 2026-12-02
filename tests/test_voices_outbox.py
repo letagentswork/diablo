@@ -148,3 +148,32 @@ def test_merge_survives_the_same_row_added_on_both_sides_under_a_unique_rule(tmp
     dbmerge.merge(str(base), str(cur), str(other))
     with sqlite3.connect(cur) as c:
         assert c.execute("SELECT status FROM crossposts").fetchall() == [("posted",)]
+
+
+def test_reel_keeps_one_voice_when_gemini_drops_midway(monkeypatch, tmp_path):
+    pytest.importorskip("soundfile")
+    import numpy as np
+
+    from diablo.production import tts_gemini
+
+    n = {"calls": 0}
+
+    def flaky(text, style="", voice="Puck"):
+        n["calls"] += 1
+        if n["calls"] == 2:
+            raise RuntimeError("429")
+        return np.zeros(2400, dtype=np.float32), 24000
+
+    used = []
+
+    class K:
+        def create(self, text, voice, speed, lang):
+            used.append(voice)
+            return np.zeros(2400, dtype=np.float32), 24000
+
+    monkeypatch.setattr(tts_gemini, "speak", flaky)
+    monkeypatch.setattr(pvoice, "_kokoro", K())
+    monkeypatch.setattr(pvoice, "whisper_words", lambda *a: None)
+    out = pvoice.voice_scenes([{"narration": "one"}, {"narration": "two"}, {"narration": "three"}], tmp_path,
+                              voice="gemini:Puck")
+    assert len(used) == 3 and len(out["durations"]) == 3  # all three scenes in Kokoro, not a mix

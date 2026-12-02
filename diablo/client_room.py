@@ -30,7 +30,7 @@ METHODS = {
 }
 
 CASE = """From this company's knowledge (and its CFO/CRO's latest work), write the client-room case. JSON only:
-{{"sells": "what it sells, one line", "where": "city/area or 'remote'", "price": "its usual price or 'not set'",
+{{"sells": "what it sells, one line", "where": "city/area or 'remote'", "price": "its price tiers copied word for word from the CFO work or knowledge (e.g. 'Rs 4,999 audit / Rs 14,999 growth'), else 'not set'; never round, average or invent",
 "maps_queries": ["2 Google Maps searches for its likely CLIENTS (not competitors), e.g. 'homestay in Tirupati',
                  'guest house near Tirumala' or 'dentist in Chennai'"],
 "searches": {{"reviews": ["2 web searches"], "jobs": ["2"], "new": ["2"], "hiring": ["2"]}}}}
@@ -48,7 +48,7 @@ must be about that lead. Never invent one. A business that sells the same thing 
 Step 2, the secret vote: 12 voters, each alone, each votes yes on at most 5 leads (a real need we fix, able to pay,
 reachable). Count the yes votes per lead honestly.
 Step 3: for the leads with {door}+ votes (max 3), a first message under 80 words that quotes the exact problem from
-the proof, says in one line what we'd do at OUR price ({price}; never invent another), and ends with one easy question.
+the proof, says in one line what we'd do at OUR price ({price}; never invent another; if 'not set', offer a free 15-minute look), and ends with one easy question.
 No flattery.
 JSON only: {{"leads": [{{"n": 1, "name": "...", "need": "...", "source": n, "contact": "public route or ''"}}],
 "votes": {{"<lead n>": yes_count}}, "messages": {{"<lead n>": "first message"}}}}"""
@@ -64,7 +64,7 @@ The secret vote: 12 voters, each alone, each votes yes on at most 5 candidates: 
 the quote), able to pay our price, reachable. A business that sells what we sell is a competitor: 0 votes. Count
 honestly. For every candidate with {door}+ votes (max 3): the need in one line citing the fact or quote, and a first
 message under 80 words that quotes the review (or names the fact), says what we'd do at OUR price ({price}; never
-invent another), and ends with one easy question. No flattery. JSON only:
+invent another; if 'not set', offer a free 15-minute look), and ends with one easy question. No flattery. JSON only:
 {{"votes": {{"<candidate n>": yes_count}}, "needs": {{"<n>": "..."}}, "messages": {{"<n>": "..."}}}}"""
 
 
@@ -113,6 +113,15 @@ def _maps_room(c: dict, case: dict) -> list[dict] | None:
     return top[:3]
 
 
+def checked_price(price: str, source: str) -> str:
+    """The price only if every amount in it really is in the company's notes/CFO work; else 'not set'."""
+    amounts = [a.replace(",", "") for a in re.findall(r"\d[\d,]*\d|\d", price)]
+    plain = re.sub(r"(?<=\d),(?=\d)", "", source)
+    if not amounts or any(not re.search(rf"(?<!\d){a}(?!\d)", plain) for a in amounts):
+        return "not set"
+    return price
+
+
 def _week() -> str:
     return datetime.now(timezone.utc).strftime("%G-W%V")
 
@@ -121,9 +130,12 @@ def run(c: dict) -> dict:
     """One client room for a company. Returns {"top": [...], "leads": n} and tells the owner."""
     from . import companies, officers, webtools
 
-    work = "; ".join(f"{w['role'].upper()}: {w['title']}: {w['output'][:300]}" for w in officers.work_log(c["id"], 12)
-                     if w["role"] in ("cfo", "cro", "cpo"))[:1500]
-    case = llm.ask_json(CASE.format(name=c["name"], kb=companies._kb(c)[:2500] + "\nLATEST WORK: " + work), max_tokens=900)
+    work = "; ".join(f"{w['role'].upper()}: {w['title']}: {w['output'][:600]}"  # the CFO's pricing first
+                     for w in sorted(officers.work_log(c["id"], 12), key=lambda w: w["role"] != "cfo")
+                     if w["role"] in ("cfo", "cro", "cpo"))[:2500]
+    source = companies._kb(c)[:2500] + "\nLATEST WORK: " + work
+    case = llm.ask_json(CASE.format(name=c["name"], kb=source), max_tokens=900)
+    case["price"] = c.get("price") or checked_price(str(case.get("price") or ""), source)
     try:
         maps_top = _maps_room(c, case)
     except Exception as e:  # noqa: BLE001
