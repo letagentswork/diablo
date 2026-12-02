@@ -296,20 +296,22 @@ ones: {recent}. Give a GitHub search query (2-4 plain words) that finds those to
 JSON: {{"job": "the job in 3-6 words, e.g. 'automate your inbox'", "query": "..."}}"""
 
 TOOLS_WRITE = """Write a 12-slide carousel "10 free tools to {job}" from these REAL GitHub repos (facts exactly as given).
-For each repo n: "body" = what it does for a non-coder, max 16 words, ONLY from its description; add "replaces <paid
+First "pick" the 10 best for our audience (non-coders who want the job done), by number. Never pick a tool for
+evading bans or limits, scraping people's personal data, mass-creating accounts, spam, or anything unrelated to the job.
+For each picked repo n: "body" = what it does for a non-coder, max 16 words, ONLY from its description; add "replaces <paid
 tool>" only if the description makes that obvious. Also a cover headline (max 9 words, says 10 free tools + the job;
 "accent" = 1 cover word) and a caption (2-3 short lines, then "Save this" and "Comment {keyword} for the setup guide").
 {humanizer}
 REPOS:
 {repos}
-JSON: {{"cover": str, "accent": [str], "bodies": {{"<n>": str}}, "caption": str}}"""
+JSON: {{"pick": [n, ...], "cover": str, "accent": [str], "bodies": {{"<n>": str}}, "caption": str}}"""
 
 
 def _stars(n: int) -> str:
     return f"{n / 1000:.1f}K".replace(".0K", "K") if n >= 1000 else str(n)
 
 
-def github_tools(query: str, n: int = 10) -> list[dict]:
+def github_tools(query: str, n: int = 25) -> list[dict]:
     """The most-starred live repos for a search: real names, stars and descriptions (never the model's)."""
     import os
 
@@ -339,11 +341,13 @@ def plan_tools(reel_id: int) -> dict:
     raw = llm.ask_json(TOOLS_WRITE.format(job=job, keyword=reel["keyword"], humanizer=HUMANIZER_RULES, repos="\n".join(
         f"{i}. {t['repo']} ({_stars(t['stars'])} stars): {t['about']}" for i, t in enumerate(tools, 1))), max_tokens=2500)
     bodies = raw.get("bodies") or {}
+    picked = [int(x) for x in (raw.get("pick") or []) if str(x).isdigit() and 1 <= int(x) <= len(tools)]
+    numbered = [(i, tools[i - 1]) for i in dict.fromkeys(picked)][:10] or list(enumerate(tools[:10], 1))
     slides = [{"headline": raw.get("cover") or f"10 free tools to {job}", "accent": raw.get("accent") or []}]
     slides += [{"headline": f"{t['name']} · {_stars(t['stars'])} stars", "body": str(bodies.get(str(i)) or t["about"]),
                 "kicker": t["repo"][:22], "visual": {"type": "stat", "value": _stars(t["stars"]), "label": "GitHub stars"}}
-               for i, t in enumerate(tools, 1)]
-    slides.append({"headline": f"Want the setup guide for all {len(tools)}?", "body": f"Comment {reel['keyword']} below."})
+               for i, t in numbered]
+    slides.append({"headline": f"Want the setup guide for all {len(numbered)}?", "body": f"Comment {reel['keyword']} below."})
     plan = clean_carousel({"slides": slides, "caption": raw.get("caption")}, reel["keyword"], max_points=10)
     plan["caption"] = plan["caption"] or f"Save this. Comment {reel['keyword']} for the setup guide."
     plan.update(reel_id=reel_id, kind="carousel", theme="dark", series="tools", job=job)

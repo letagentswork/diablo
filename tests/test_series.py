@@ -53,10 +53,11 @@ def test_tools_carousel_names_and_stars_come_from_github(monkeypatch):
     from diablo.production import carousel
 
     repos = [{"repo": f"org/tool{i}", "name": f"tool{i}", "stars": 1000 * i + 500, "about": f"does thing {i}"} for i in range(1, 11)]
-    monkeypatch.setattr(carousel, "github_tools", lambda q, n=10: repos)
+    repos.append({"repo": "x/ban-bypass", "name": "ban-bypass", "stars": 99000, "about": "evade bans"})
+    monkeypatch.setattr(carousel, "github_tools", lambda q, n=25: repos)
     monkeypatch.setattr(carousel, "_reel", lambda rid: {"keyword": "GUIDE", "theme": "dark"})
     answers = iter([{"job": "automate your inbox", "query": "email automation"},
-                    {"cover": "10 free tools to automate your inbox", "accent": ["free"],
+                    {"pick": list(range(1, 11)) + [11, 99], "cover": "10 free tools to automate your inbox", "accent": ["free"],
                      "bodies": {"1": "Sorts mail for you", "2": "INVENTED 99K stars"}, "caption": "Save this"}])
     monkeypatch.setattr(carousel.llm, "ask_json", lambda *a, **k: next(answers))
     plan = carousel.plan_tools(1)
@@ -64,6 +65,7 @@ def test_tools_carousel_names_and_stars_come_from_github(monkeypatch):
     assert len(pts) == 10 and pts[0]["headline"].startswith("tool1 · 1.5K stars") and pts[0]["kicker"] == "org/tool1"
     assert pts[0]["visual"] == {"type": "stat", "value": "1.5K", "label": "GitHub stars"}
     assert plan["slides"][-1]["kind"] == "cta" and plan["series"] == "tools"
+    assert not any("ban-bypass" in s["headline"] for s in pts)  # only the 10 picked; bad numbers ignored
 
 
 def test_no_music_track_means_no_youtube_copy(tmp_path):
