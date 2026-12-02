@@ -334,8 +334,9 @@ def tick(units: int = 3) -> list[str]:
     todo = sorted((c for c in all() if c["id"] not in NOT_RUN and not c.get("paused")),
                   key=lambda c: ORDER.index(c["id"]) if c["id"] in ORDER else len(ORDER))
     done: list[str] = []
-    for c in todo:
+    for c in todo:  # every company's team exists before anyone works (a busy company used to starve the others)
         officers.seed(c["id"])
+    for c in todo:
         for role in officers.active(c["id"]):
             if len(done) >= units:
                 return done
