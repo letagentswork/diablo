@@ -108,7 +108,17 @@ def test_pick_repo_skips_covered_and_small_repos(monkeypatch):
     from diablo.production import carousel
 
     monkeypatch.setattr(carousel, "github_tools", lambda q, n=25: [
-        {"repo": "a/small", "name": "small", "stars": 400, "about": "x"},
-        {"repo": "a/big", "name": "big", "stars": 9000, "about": "y"}])
+        {"repo": "a/small", "name": "small", "stars": 400, "about": "x", "created": "2020-01-01"},
+        {"repo": "a/big", "name": "big", "stars": 9000, "about": "y", "created": "2020-01-01"}])
     assert series.pick_repo()["repo"] == "a/big"
     assert series.pick_repo() is None  # covered already, the small one is too small
+
+
+def test_repo_filter_drops_shady_new_or_bought_star_repos():
+    ok = {"repo": "a/n8n", "name": "n8n", "about": "workflow automation", "stars": 150000, "created": "2019-06-22"}
+    assert series.repo_ok(ok, "2026-12-02")
+    assert not series.repo_ok({**ok, "about": "Reverse engineer anything"}, "2026-12-02")
+    assert not series.repo_ok({**ok, "created": "2026-10-01"}, "2026-12-02")  # too new
+    assert not series.repo_ok({**ok, "stars": 486740, "created": "2025-12-01"}, "2026-12-02")  # 1300+ stars a day
+    assert series.mentions({"scenes": [{"narration": "Meet N8N, free."}]}, ok)
+    assert not series.mentions({"scenes": [{"narration": "Browser use is great."}]}, ok)

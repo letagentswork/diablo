@@ -35,16 +35,18 @@ def daily(topic: str | None = None, skip_research: bool = False, render: bool = 
         report["outliers_found"] = len(research.run())
         report["hooks_saved"] = hooks.run()
     reel_id = strategy.run(manual_topic=topic)
+    repo = None
     if series:
         from . import series as _series
 
+        repo = _series.pick_repo() if series == "repo" else None  # before opening the memory: it saves its own rows
         with connect() as db:
             plan = json.loads(db.execute("SELECT plan_json FROM reels WHERE id=?", (reel_id,)).fetchone()[0] or "{}")
             plan.update(series=series, angle=_series.angle(series, plan.get("angle")))
-            if series == "repo" and (repo := _series.pick_repo()):
-                plan.update(repo=repo, angle=f"{plan['angle']} {_series.repo_angle(repo)}")
+            if repo:
+                plan.update(repo=repo, topic=_series.repo_topic(repo), angle=f"{plan['angle']} {_series.repo_angle(repo)}")
             db.execute("UPDATE reels SET plan_json=? WHERE id=?", (json.dumps(plan), reel_id))
-    result = script.write(reel_id)
+    result = _series.write_repo_script(reel_id, repo) if repo else script.write(reel_id)
     report["guide_url"] = _publish_guide(reel_id)
     report.update(reel_id=reel_id, status=result["status"], title=result["script"].get("title"),
                   hook=result["script"].get("hook"), guide=result["guide"])

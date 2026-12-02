@@ -325,7 +325,8 @@ def github_tools(query: str, n: int = 25) -> list[dict]:
     r.raise_for_status()
     out = [{"repo": x["full_name"], "name": x["name"], "stars": x["stargazers_count"], "about": (x.get("description") or "")[:240],
             "lang": x.get("language") or "", "topics": (x.get("topics") or [])[:4],
-            "license": ((x.get("license") or {}).get("spdx_id") or "").replace("NOASSERTION", "")}
+            "license": ((x.get("license") or {}).get("spdx_id") or "").replace("NOASSERTION", ""),
+            "created": (x.get("created_at") or "")[:10]}
            for x in r.json().get("items", []) if x.get("description")]
     return out[:n]
 

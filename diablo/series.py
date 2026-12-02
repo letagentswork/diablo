@@ -58,6 +58,32 @@ REPO_SEARCHES = ["ai agents", "automation", "self-hosted", "llm tools", "workflo
                  "no-code", "productivity", "web scraping", "chatbot", "voice ai", "document ai"]
 
 
+# Never feature these (ban evasion, cracking, spam, personal data) and never a repo whose stars look bought.
+BAD_REPO = ("reverse engineer", "crack", "bypass", "jailbreak", "spam", "mass account", "account creat", "osint",
+            "scrape personal", "keylog", "stealer", "cheat", "aimbot", "unlock", "piracy", "torrent", "evade", "evasion")
+
+
+def repo_ok(r: dict, today: str | None = None) -> bool:
+    """A repo we'd stand behind: 1K+ stars, older than 6 months, nothing shady, stars not wildly ahead of its age."""
+    from datetime import date
+
+    text = f"{r.get('repo', '')} {r.get('about', '')} {' '.join(r.get('topics') or [])}".lower()
+    if r.get("stars", 0) < 1000 or any(b in text for b in BAD_REPO):
+        return False
+    try:
+        age = (date.fromisoformat(today or date.today().isoformat()) - date.fromisoformat(r["created"])).days
+    except (KeyError, ValueError, TypeError):
+        return False
+    return age >= 180 and r["stars"] / max(age, 1) < 400  # >400 stars a day for its whole life = likely bought
+
+
+def mentions(script: dict, repo: dict) -> bool:
+    """Did the script actually talk about the picked repo (its name in the narration)?"""
+    name = repo["name"].lower().replace("-", " ")
+    text = " ".join(str(s.get("narration", "")) for s in script.get("scenes", [])).lower().replace("-", " ")
+    return name in text
+
+
 def pick_repo() -> dict | None:
     """Free Repo Friday: one real, popular GitHub repo we haven't covered (facts straight from GitHub)."""
     from .production import carousel
@@ -71,7 +97,7 @@ def pick_repo() -> dict | None:
                 repos = carousel.github_tools(q)
             except Exception:  # noqa: BLE001
                 continue
-            pick = next((r for r in repos if r["repo"].lower() not in done and r["stars"] >= 1000), None)
+            pick = next((r for r in repos if r["repo"].lower() not in done and repo_ok(r)), None)
             if pick:
                 kv_set(db, "repo_turn", str(turn + k + 1))
                 kv_set(db, "repo_done", json.dumps(sorted(done | {pick["repo"].lower()})))
@@ -80,9 +106,24 @@ def pick_repo() -> dict | None:
 
 
 def repo_angle(repo: dict) -> str:
-    return (f"The repo is {repo['repo']} ({repo['stars']:,} GitHub stars, real number from GitHub today): {repo['about']}. "
+    return (f"EVERY scene is about this one repo, say its name \"{repo['name']}\" out loud, never switch to another tool. "
+            f"The repo is {repo['repo']} ({repo['stars']:,} GitHub stars, real number from GitHub today): {repo['about']}. "
             f"Show it with the visual {{\"type\":\"repo\",\"repo\":\"{repo['repo']}\"}} early, and a stat scene with its real "
             f"star count. Only say what the description supports; no invented features.")
+
+
+def repo_topic(repo: dict) -> str:
+    return f"{repo['name']} ({repo['repo']}): {repo['about']}"[:200]
+
+
+def write_repo_script(reel_id: int, repo: dict) -> dict:
+    """Write the script; one more try if it drifted off the repo (the narration must name it)."""
+    from .agents import script
+
+    out = script.write(reel_id)
+    if not mentions(out["script"], repo):
+        out = script.write(reel_id)
+    return out
 
 
 def render_extras(reel) -> dict:

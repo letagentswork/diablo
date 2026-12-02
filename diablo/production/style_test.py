@@ -39,11 +39,11 @@ def sample(sid: str) -> dict | None:
         repo = series.pick_repo()
         if not repo:
             return None
-        plan.update(repo=repo, topic=f"{repo['name']}: a free GitHub repo", angle=f"{plan['angle']} {series.repo_angle(repo)}")
+        plan.update(repo=repo, topic=series.repo_topic(repo), angle=f"{plan['angle']} {series.repo_angle(repo)}")
     with connect() as db:
         rid = db.execute("INSERT INTO reels (keyword, status, plan_json) VALUES (?, 'style_test', ?)",
                          ("REPO" if sid == "repo" else "GUIDE", json.dumps(plan))).lastrowid
-    script_agent.write(rid)
+    series.write_repo_script(rid, plan["repo"]) if sid == "repo" else script_agent.write(rid)
     with connect() as db:
         db.execute("UPDATE reels SET status='style_test' WHERE id=?", (rid,))
     return _reel(rid)
