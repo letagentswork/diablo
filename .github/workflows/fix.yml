@@ -77,6 +77,12 @@ jobs:
         env:
           FREELLMAPI_KEYS: ${{ secrets.FREELLMAPI_KEYS }}
         run: '[ -n "$FREELLMAPI_KEYS" ] && python -m diablo backup-brain || true'
+      - name: Code map (graphify, local AST only; Diablo's own repo)
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          [ "$WORKDIR" = "$GITHUB_WORKSPACE" ] || exit 0
+          pip install -q graphifyy && graphify update . > /dev/null 2>&1 || true
       - name: Coding agent (free models first; the owner's Claude subscription only on a retry, capped per day)
         # Only the coder's own key is visible here: no Telegram, Instagram, GitHub or money secrets.
         timeout-minutes: 25
@@ -89,7 +95,7 @@ jobs:
           P="$(cat "$RUNNER_TEMP/prompt.txt")"
           CODER="$(cat "$RUNNER_TEMP/coder.txt" 2>/dev/null || echo free)"
           cd "$WORKDIR"
-          TOOLS="Read,Edit,Write,Glob,Grep,Bash(python -m pytest:*),Bash(npm test:*),Bash(npm run build:*),Bash(npm install:*),Bash(git diff:*),Bash(git status:*)"
+          TOOLS="Read,Edit,Write,Glob,Grep,Bash(graphify query:*),Bash(graphify explain:*),Bash(graphify path:*),Bash(python -m pytest:*),Bash(npm test:*),Bash(npm run build:*),Bash(npm install:*),Bash(git diff:*),Bash(git status:*)"
           FREE_POOL=""; [ -n "$LLM_FALLBACK_KEY" ] && echo "$LLM_FALLBACK_URL" | grep -q 127.0.0.1:3001 && FREE_POOL=1
           free_coder() {
             echo "coder: Claude Code on FreeLLMAPI's free models"

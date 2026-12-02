@@ -188,6 +188,15 @@ repos via engineer PRs (needs COMPANY_GH_TOKEN from the StayEdge-06 account) · 
   he sends himself -> a reel idea for Let Agents Work for his tap. Offdefault's team is switched on for it.
 - **AI Trading Lab**: company record `trading`, `paused` (no daily CEO run) until the owner sends the brief.
   Research/paper only: agents never trade, move money or give personal investment advice.
+- **WhatsApp ($0, 2 Dec)**: no unofficial gateway (OpenWA = reverse-engineered WhatsApp Web, ban risk, and agents
+  must not make first contact). Instead `telegram.wa_link()` + url buttons: "Send on WhatsApp" opens the owner's
+  own WhatsApp with the message ready (agency pitches, client-room leads). Official API/ChatDesq charge per
+  business-started message (~Rs 1.22 marketing); fine for inbound bots and client projects.
+- **graphify + ponytail (2 Dec)**: graphify CLI installed on the owner's PC (`pipx install graphifyy`; no hooks
+  installed); `.graphifyignore` keeps the graph to Diablo's own code (graphify-out/ is git-ignored, ~17 MB);
+  fix.yml builds it before the coder (AST only) and lets it run `graphify query/explain/path`. Ponytail's skills
+  (MIT, markdown only, no hooks) in `.claude/skills/ponytail*` and the owner's `~/.claude/skills`.
+  Headroom (token compressor) is NOT installed: Diablo's limit is requests per day, not tokens.
 - **claude-video (watch)**: `diablo/vendor/watch` (MIT, unchanged) + `diablo/watch.py`: key frames + Whisper ->
   Gemini looks at the frames; the reel lab uses it when every video model is busy; manual job `watch` (topic=link).
 - **Reel + instruction**: a shared reel whose text asks for something (`reel_lab.is_instruction`) is built at once

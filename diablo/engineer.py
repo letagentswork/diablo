@@ -45,7 +45,9 @@ JOB #{id}: {what}
 {detail}
 
 Rules:
-- Make the smallest change that really fixes it; keep the code style. Add or update a test in tests/.
+- Make the smallest change that really fixes it (the ponytail skill: reuse what exists before writing new code);
+  keep the code style. Add or update a test in tests/.
+- To find code, `graphify query "<question>"` (graphify-out/graph.json, built for this run) beats grepping.
 - Run `python -m pytest -q` and make sure everything passes (test_sfx_kit / test_stuck_agent_is_stopped may need
   Linux packages; they pass on this runner).
 - Never edit .github/workflows, data/, secrets or anything that spends money or posts publicly without the owner's

@@ -1,0 +1,9 @@
+# graphify: map Diablo's own code, not the bundled skills, the 3D world or video projects
+.claude/
+hq-world/
+remotion/
+guides/
+refs/
+data/
+models/
+diablo/vendor/
