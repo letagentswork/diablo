@@ -647,6 +647,14 @@ function rockColour(col, t, ny, vary) {
 }
 function makeIslandBase(R, seed) {
   const g = new THREE.Group();
+  if (LAYOUT.ground) {  // (Tempest city) on the ground: a paved campus disc, no rock, roots or floating bits under it
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(R, R, 0.3, 40, 1).translate(0, -0.15, 0), stdMat(LAYOUT.ground.campus ?? GRASS, { flat: true }));
+    top.receiveShadow = true; g.add(top);
+    const kerb = new THREE.Mesh(new THREE.TorusGeometry(R, 0.12, 4, 48).rotateX(Math.PI / 2), stdMat(LAYOUT.ground.kerb ?? 0xffffff));
+    kerb.position.y = 0.02; g.add(kerb);
+    const bits = new THREE.Group(); g.add(bits); g.userData.bits = bits;
+    return g;
+  }
   const top = new THREE.Mesh(jitter(new THREE.CylinderGeometry(R, R * 0.97, 0.8, 10, 1).translate(0, -0.4, 0), 0.25, seed), stdMat(GRASS, { flat: true }));
   top.receiveShadow = true; g.add(top);
   const r = rng(seed), rr = rng(seed + 5), earth = [];

@@ -29,8 +29,15 @@ const HQ_VARIANT_DEF = {
     blimp: 'TEMPEST',
     towerSign: 'TEMPEST',
     confetti: [0x3dffb3, 0xff7ab8, 0xf2c14e, 0xf6f4ee, 0xb98cff, 0xffd23d],
+    tilt: false,   // (city) sharp all over, no miniature blur
+    // a real city on the ground: pale, soft sky and haze (the clean low-poly city look); night stays deep blue
+    sky: {
+      day: { top: 0xd3dbe5, bottom: 0xeeede9, glow: 0xfffaf0, fog: 0xe6e5e0, fogD: 0.0012, cloud: 0xffffff, exposure: 0.84, bloom: 0.12, hemiI: 0.8, sunI: 2.3 },
+      sunset: { fog: 0xe6c9bd, fogD: 0.0022 },
+    },
   },
   LAYOUT: {
+    ground: { campus: 0xc6dcb9, kerb: 0xffffff, floor: 0xe3e1dc, road: 0xb9b7b1 },  // (city) islands sit on the ground
     ringR: 64,
     noHall: true,
     companiesTitle: 'More of Tempest',
@@ -520,13 +527,14 @@ function tempestDecorate(api) {
   const link = (fromId, toId) => {
     const A = isl(fromId), B = isl(toId), pa = posOf(A), pb = posOf(B), dir = pb.clone().sub(pa).normalize();
     const p0 = pa.clone().addScaledVector(dir, radOf(A) - 0.4).setY(0.14), p1 = pb.clone().addScaledVector(dir, -(radOf(B) - 0.4)).setY(0.14 + (B.y ?? 0) * 0);
-    const br = tempestBridge(scene, p0, p1, typeof B.hue === 'number' ? B.hue : 0xffb35c);
+    const br = LAYOUT.ground ? tempestRoad(scene, p0.setY(0.03), p1.setY(0.03)) : tempestBridge(scene, p0, p1, typeof B.hue === 'number' ? B.hue : 0xffb35c);
     TEMPEST_BRIDGES[toId] = { pts: br.pts, from: fromId };
     mergeStatic(br.g);
   };
   for (const id of ['sol', 'content', 'snout', 'stay', 'next']) link('palace', id);
-  link('sol', 'offdefault'); link('sol', 'social');
+  link('sol', 'offdefault'); link('sol', 'socialhouse');
   hall.fixedTop = true;
+  if (LAYOUT.ground) tempestCity(api);
 }
 function tempestFrame(dt) {
   const t = clockT.now;
@@ -538,5 +546,150 @@ function tempestFrame(dt) {
     tempest.starMat.emissiveIntensity = wait ? 1.6 + pulse * 2.4 : 1.2 + night.k * 1.2;
     const d = tempest.palace; if (d) { tempest.emblem.getWorldPosition(hallTop); hallTop.y += 1.2; }
   }
+  for (const m of TEMPEST_CITY.mixers) m.update(dt);
+  for (const c of TEMPEST_CITY.cars) {  // little red cars driving the roads, there and back
+    c.t += dt * c.speed / c.len; if (c.t > 1) { c.t = 0; c.dir *= -1; }
+    const k = c.dir > 0 ? c.t : 1 - c.t; c.mesh.position.lerpVectors(c.a, c.b, k);
+    c.mesh.position.addScaledVector(c.side, c.dir > 0 ? 0.6 : -0.6); c.mesh.rotation.y = c.dir > 0 ? c.yaw : c.yaw + Math.PI;
+  }
   if ((tempest.goalT -= dt) <= 0) { tempest.goalT = 1.5; for (const d of city.districts.values()) tempestDrawGoal(d); }
+}
+
+
+// =====================================================================
+// (City) Tempest on the ground: a real low-poly city round the company campuses
+// =====================================================================
+// Pale ground, roads between the campuses, blocks of dark buildings with lit windows, round white trees, red cars,
+// and the city's landmarks (modelled in Blender: hq-world/blender/city_models.py), each with an icon pin and the
+// agent who works there. Everything static is merged so the whole city is a few draw calls.
+const TEMPEST_CITY = { mixers: [], cars: [], roads: [] };
+const TEMPEST_LANDMARKS = [
+  { model: 'hospital', name: 'Hospital', who: 'Valkyrie · keeps every agent healthy', icon: '🏥', a: 14, r: 112 },
+  { model: 'bank', name: 'Bank', who: 'Senna & Monza · money', icon: '🏦', a: 92, r: 104 },
+  { model: 'courthouse', name: 'Courthouse', who: 'Legal & compliance', icon: '⚖️', a: 162, r: 112 },
+  { model: 'police', name: 'Police station', who: 'Security · Strix', icon: '🚓', a: -162, r: 110 },
+  { model: 'workshop', name: "Engineer's workshop", who: "Diablo's engineer · builds and fixes", icon: '🛠️', a: -8, r: 100 },
+];
+const TEMPEST_HOMES = [[30, 158], [38, 160], [46, 158], [54, 160], [132, 152], [140, 154], [148, 152], [-150, 154], [-142, 156], [-112, 168], [-104, 170]];
+
+function tempestRoad(scene, p0, p1) {
+  const G = LAYOUT.ground, len = p0.distanceTo(p1), mid = p0.clone().add(p1).multiplyScalar(0.5), yaw = Math.atan2(p1.x - p0.x, p1.z - p0.z);
+  const g = new THREE.Group();
+  const road = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.06, len), stdMat(G.road)); road.position.copy(mid); road.rotation.y = yaw; road.receiveShadow = true; g.add(road);
+  for (let d = 1; d < len - 1; d += 2.4) {  // the dashed centre line
+    const dash = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.07, 1.1), stdMat(0xffffff)); dash.position.lerpVectors(p0, p1, d / len).setY(0.04); dash.rotation.y = yaw; g.add(dash);
+  }
+  scene.add(g);
+  const pts = []; for (let i = 0, n = Math.max(2, Math.ceil(len)); i <= n; i++) pts.push(new THREE.Vector3().lerpVectors(p0, p1, i / n).setY(0.12));
+  TEMPEST_CITY.roads.push({ a: p0.clone(), b: p1.clone() });
+  return { g, pts, at: null };
+}
+
+function tempestWindowTex(seed) {
+  return canvasTex(64, 64, (g, w, h) => {
+    g.fillStyle = '#34363d'; g.fillRect(0, 0, w, h);
+    const r = rng(seed);
+    for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+      const lit = r() < 0.55; g.fillStyle = lit ? (r() < 0.8 ? '#ffd98a' : '#bfe6ff') : '#4a4e58';
+      g.fillRect(x * 16 + 4, y * 16 + 4, 8, 9);
+    }
+  });
+}
+
+function tempestCity(api) {
+  const { scene } = api, G = LAYOUT.ground;
+  // clouds and the cloud sea belong to the sky world; the city stands on the ground
+  try { for (const c of clouds) c.visible = false; cloudSea.visible = false; } catch (e) { /* older engine */ }
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(300, 72).rotateX(-Math.PI / 2), stdMat(G.floor));
+  floor.position.y = -0.3; floor.receiveShadow = true; scene.add(floor);
+
+  // what to keep clear: campuses, the palace, roads, landmarks, homes
+  const keep = [];
+  for (const isl of [...LAYOUT.islands, ...LAYOUT.companies]) {
+    const a = isl.a * Math.PI / 180, R = isl.r ?? LAYOUT.ringR, rad = (isl.outer || 16 * (isl.scale || 1)) + 6;
+    keep.push({ x: Math.sin(a) * R, z: Math.cos(a) * R, r: isl.id === 'palace' ? TEMPEST_PALACE_R + 14 : rad + 6 });
+  }
+  const at = (a, r) => ({ x: Math.sin(a * Math.PI / 180) * r, z: Math.cos(a * Math.PI / 180) * r });
+  for (const L of TEMPEST_LANDMARKS) keep.push({ ...at(L.a, L.r), r: 11 });
+  for (const [a, r] of TEMPEST_HOMES) keep.push({ ...at(a, r), r: 4.5 });
+  const nearRoad = (x, z, m) => TEMPEST_CITY.roads.some(({ a, b }) => {
+    const abx = b.x - a.x, abz = b.z - a.z, t = clamp(((x - a.x) * abx + (z - a.z) * abz) / (abx * abx + abz * abz || 1), 0, 1);
+    return Math.hypot(a.x + abx * t - x, a.z + abz * t - z) < m;
+  });
+  const free = (x, z, m) => !keep.some((k) => Math.hypot(k.x - x, k.z - z) < k.r + m) && !nearRoad(x, z, m + 2);
+
+  // city blocks: dark towers with lit windows (UVs scaled so every window is the same size), merged per texture
+  const r = rng(4242), towers = [[], [], []], trees = [], trunks = [];
+  for (let gx = -250; gx <= 250; gx += 13) for (let gz = -250; gz <= 250; gz += 13) {
+    const x = gx + (r() - 0.5) * 3, z = gz + (r() - 0.5) * 3, d = Math.hypot(x, z);
+    if (d > 270 || d < 30) continue;
+    if (!free(x, z, 3)) { if (free(x, z, 0.5) && r() < 0.5) trees.push([x, z, 0.8 + r() * 0.7]); continue; }
+    if (r() < 0.3) { trees.push([x, z, 1 + r() * 0.9], [x + 2.5, z - 1.5, 0.8 + r() * 0.6]); continue; } // a little park
+    // low near the campuses so the offices stay in view, a taller skyline on the outer ring
+    const w = 4 + r() * 3.5, dd = 4 + r() * 3.5, h = d < 150 ? 2.5 + Math.pow(r(), 1.4) * 6 : 5 + Math.pow(r(), 1.5) * 22;
+    const geo = new THREE.BoxGeometry(w, h, dd).translate(x, h / 2 - 0.3, z);
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) {
+      const face = Math.floor(i / 4);  // +x -x +y -y +z -z
+      if (face === 2 || face === 3) { uv.setXY(i, 0.02, 0.02); continue; }
+      const span = face < 2 ? dd : w;
+      uv.setXY(i, uv.getX(i) * span / 2.2, uv.getY(i) * h / 2.2);
+    }
+    towers[Math.floor(r() * 3)].push(geo);
+    if (r() < 0.35) { const rh = 0.6 + r(); towers[0].push(new THREE.BoxGeometry(w * 0.4, rh, dd * 0.4).translate(x, h - 0.3 + rh / 2, z)); } // roof box
+  }
+  towers.forEach((list, i) => {
+    if (!list.length) return;
+    const tex = tempestWindowTex(11 + i); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.magFilter = THREE.NearestFilter;
+    const m = new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.35, roughness: 0.85 });
+    const mesh = new THREE.Mesh(mergeGeometries(list, false), m); mesh.castShadow = true; mesh.receiveShadow = true; scene.add(mesh);
+    list.forEach((g) => g.dispose());
+  });
+  // round white trees along the roads and in the parks
+  for (const { a, b } of TEMPEST_CITY.roads) {
+    const len = a.distanceTo(b), side = new THREE.Vector3(b.z - a.z, 0, -(b.x - a.x)).normalize();
+    for (let d = 3; d < len - 3; d += 4.5) for (const s of [-1, 1]) { const p = new THREE.Vector3().lerpVectors(a, b, d / len).addScaledVector(side, s * 3.2); trees.push([p.x, p.z, 0.75]); }
+  }
+  for (const [x, z, k] of trees) {
+    trees.geos = trees.geos || [];
+    trees.geos.push(new THREE.IcosahedronGeometry(1.05 * k, 1).translate(x, 1.5 * k + 0.2, z));
+    trunks.push(new THREE.CylinderGeometry(0.1 * k, 0.12 * k, 1.0 * k, 5).translate(x, 0.5 * k - 0.3, z));
+  }
+  if (trees.geos?.length) { const t = new THREE.Mesh(mergeGeometries(trees.geos, false), stdMat(0xfbfaf6, { flat: true })); t.castShadow = true; scene.add(t); }
+  if (trunks.length) scene.add(new THREE.Mesh(mergeGeometries(trunks, false), stdMat(0x55575e)));
+
+  // little red cars on every road
+  const carMat = stdMat(0xe0394f), glass = stdMat(0x2b2d33);
+  TEMPEST_CITY.roads.forEach(({ a, b }, i) => {
+    for (let k = 0; k < 2; k++) {
+      const car = new THREE.Group();
+      const body = new THREE.Mesh(new RoundedBoxGeometry(0.9, 0.42, 1.7, 2, 0.12), k ? stdMat(0xf4f2ec) : carMat); body.position.y = 0.34; body.castShadow = true; car.add(body);
+      const top = new THREE.Mesh(new RoundedBoxGeometry(0.75, 0.32, 0.9, 2, 0.1), glass); top.position.set(0, 0.68, -0.1); car.add(top);
+      scene.add(car);
+      const len = a.distanceTo(b);
+      TEMPEST_CITY.cars.push({ mesh: car, a, b, len, t: (i * 0.37 + k * 0.5) % 1, dir: k ? -1 : 1, speed: 6 + k * 2,
+        side: new THREE.Vector3(b.z - a.z, 0, -(b.x - a.x)).normalize(), yaw: Math.atan2(b.x - a.x, b.z - a.z) });
+    }
+  });
+
+  // the landmarks (Blender models, animated) with their icon pins
+  const place = (name, x, z, scale, pin) => hqModel(name).then((gltf) => {
+    const o = gltf.scene; o.position.set(x, -0.3, z); o.scale.setScalar(scale); o.rotation.y = Math.atan2(-x, -z);
+    o.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
+    scene.add(o);
+    if (gltf.animations?.length) { const mx = new THREE.AnimationMixer(o); for (const c of gltf.animations) mx.clipAction(c).play(); TEMPEST_CITY.mixers.push(mx); }
+    if (pin) {
+      const el = document.createElement('div'); el.className = 'dtag landmark';
+      el.innerHTML = `<b>${pin.icon} ${pin.name}</b><span>${pin.who}</span>`;
+      const tag = new CSS2DObject(el); tag.position.set(x, 11 * scale, z); scene.add(tag);
+    }
+  }).catch((e) => console.warn('landmark', name, e));
+  for (const L of TEMPEST_LANDMARKS) { const { x, z } = at(L.a, L.r); place(L.model, x, z, 1.25, L); }
+  for (const [a, rr] of TEMPEST_HOMES) { const { x, z } = at(a, rr); place('house', x, z, 1.0, null); }
+  const homes = at(42, 166), el = document.createElement('div'); el.className = 'dtag landmark';
+  el.innerHTML = '<b>🏠 Homes</b><span>where the team lives</span>';
+  const tag = new CSS2DObject(el); tag.position.set(homes.x, 6, homes.z); scene.add(tag);
+  const css = document.createElement('style');
+  css.textContent = '.dtag.landmark b{ background:#2b2d33; color:#fff; } .dtag.landmark span{ background:#ffffffee; color:#2b2d33; }';
+  document.head.appendChild(css);
 }

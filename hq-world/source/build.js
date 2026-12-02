@@ -21,7 +21,7 @@ const OUT = path.resolve(outAt > -1 ? args[outAt + 1] : variant ? here('..', var
 if ([here(), here('src'), here('..')].includes(OUT) || fs.existsSync(path.join(OUT, 'build.js'))) throw new Error(`refusing to write into ${OUT}: it holds sources`);
 
 // order matters: later files use what earlier ones define
-const ORDER = ['00-config.js', '01-core.js', '02-world.js', '03a-blocks.js', '03-district.js', '03b-transit.js', '04-robot.js', '05-city.js', '05b-detail.js', '06-ui.js', '07-diablo.js'];
+const ORDER = ['00-config.js', '01-core.js', '02-world.js', '02c-models.js', '03a-blocks.js', '03-district.js', '03b-transit.js', '04-robot.js', '05-city.js', '05b-detail.js', '06-ui.js', '07-diablo.js'];
 const FONTS = [
   { family: 'Space Grotesk', pkg: 'space-grotesk', file: 'space-grotesk' },
   { family: 'JetBrains Mono', pkg: 'jetbrains-mono', file: 'jetbrains-mono' },

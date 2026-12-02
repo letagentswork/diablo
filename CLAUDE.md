@@ -166,6 +166,14 @@ repos via engineer PRs (needs COMPANY_GH_TOKEN from the StayEdge-06 account) · 
   (`variants/tempest.js` islands/desks/looks `role:<role>`, `src/07-diablo.js` adapter); build with
   `cd hq-world/source && node build.js tempest`, copy `hq-world/tempest/index.html` to `hq-world/built/`,
   then manual job `relay-setup` uploads it. HQ page: "Company teams" + "Work done today" (`pa.work_today()`).
+- **Tempest is a city on the ground (2 Dec)**: `LAYOUT.ground` in `variants/tempest.js` (campus discs instead of
+  floating rocks, no clouds, roads instead of bridges, pale sky, no tilt blur) and `tempestCity()` (city blocks with
+  lit windows, white trees, red cars, landmarks with icon pins). Landmarks are Blender models:
+  `hq-world/blender/city_models.py` (run headless: `blender -b -P city_models.py -- hq-world/blender/out`), then
+  `python hq-world/blender/embed.py` writes `source/src/02c-models.js` (base64 GLBs, GLTFLoader, animations via
+  AnimationMixer in tempestFrame). Blender 5.3 is installed on the owner's PC (winget).
+- **claude-video (watch)**: `diablo/vendor/watch` (MIT, unchanged) + `diablo/watch.py`: key frames + Whisper ->
+  Gemini looks at the frames; the reel lab uses it when every video model is busy; manual job `watch` (topic=link).
 - **Reel + instruction**: a shared reel whose text asks for something (`reel_lab.is_instruction`) is built at once
   (engineer jobs), no questions; a bare link still gets the learn-and-ask plan.
 - Engineer job statuses: queued, working, review, merged, failed, cancelled, **parked** (waiting on the owner).
