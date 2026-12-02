@@ -98,7 +98,9 @@ PROMPT = """You are the {title} of {company}, working for its AI CEO {ceo} in Te
 companies, led by Diablo). Budget: $0 (free tools only). Today is {today}.
 
 YOU OWN: {owns}. YOU ARE JUDGED ON: {judged}.
-YOUR SPECIALISTS (you do their jobs yourself for now): {specialists}.
+YOUR SPECIALISTS: {specialists}.
+YOUR PLAYBOOKS (Tempest's shared skills; follow their method):
+{playbooks}
 
 WHAT THE COMPANY KNOWS:
 {kb}
@@ -235,7 +237,7 @@ def due(company: str, role: str, today: str, weekday: int) -> bool:
 
 def run(c: dict, role: str, today: str) -> str:
     """One officer's working session for today."""
-    from . import companies, pa, strategist
+    from . import companies, knowledge, pa, strategist
 
     spec = CATALOG[role]
     o = get(c["id"], role)
@@ -248,6 +250,7 @@ def run(c: dict, role: str, today: str) -> str:
                    if companies.code_access() and c.get("repos") else "")
     out = llm.ask_json(PROMPT.format(
         title=spec["title"], company=c["name"], ceo=c.get("ceo", "the CEO"), today=today, owns=spec["owns"],
+        playbooks=knowledge.for_role(role),
         judged=spec["judged"], specialists=", ".join(spec["specialists"]), kb=companies._kb(c),
         goal=c.get("goal", "?"), week=o.get("week") or "not set yet", projects=projects,
         last=o.get("status") or "first day", inbox="; ".join(f"{m['from']}: {m['what']}" for m in o.get("inbox") or [])

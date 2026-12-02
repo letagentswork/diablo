@@ -331,7 +331,7 @@ def tick(units: int = 3) -> list[str]:
     if now.hour < 6:
         return []
     today, weekday = now.date().isoformat(), now.weekday()
-    todo = sorted((c for c in all() if c["id"] not in NOT_RUN),
+    todo = sorted((c for c in all() if c["id"] not in NOT_RUN and not c.get("paused")),
                   key=lambda c: ORDER.index(c["id"]) if c["id"] in ORDER else len(ORDER))
     done: list[str] = []
     for c in todo:

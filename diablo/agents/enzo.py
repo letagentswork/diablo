@@ -37,7 +37,8 @@ DEFAULTS = {"every_days": 7, "min_stars": 20, "max_age_months": 12, "score_top":
 SCORE_PROMPT = """You are Enzo, the skills scout for Diablo: a $0 bot that makes faceless Instagram Reels and YouTube
 Shorts about AI agents. Stack: Python on GitHub Actions, Gemini free tier, Kokoro TTS voice, Remotion (React)
 motion graphics with captions, FFmpeg, Instagram Graph API, ReplyKaro for comment DMs.
-Score how much each open-source project would improve Diablo (better visuals, voice, sound, captions,
+Score how much each open-source project would improve Diablo or Tempest's companies (better visuals, voice, sound, captions,
+business skills (founder, sales, LinkedIn, website design), lead finding, video making,
 growth, reliability) at $0. Be strict: generic or unrelated projects get 1-3.
 
 Candidates:

@@ -198,8 +198,15 @@ enzo:
   min_score: 7
   queries: ["remotion skill", "remotion 3d", "remotion transitions", "remotion captions", "remotion sound design",
             "open source text to speech voice", "kokoro tts alternative", "cc0 sound effects", "free sound effects library",
-            "open source ai model video", "motion graphics react", "instagram growth automation"]
-  code_queries: ["filename:SKILL.md remotion", "filename:SKILL.md video", "filename:SKILL.md instagram"]
+            "open source ai model video", "motion graphics react", "instagram growth automation",
+            # like the owner's 2 Dec installs (founder-skill, linkedin-agent-skill, superpowers, taste-skill,
+            # ui-ux-pro-max, design-motion-principles, hyperframes, OpenMontage, google-maps-scraper, check-if-email-exists)
+            "claude skills business", "claude code skills marketing", "agent skills sales outreach", "claude design skill",
+            "website design skill ai agent", "lead generation scraper open source", "email verification open source",
+            "ai video editor agents open source", "html to video", "claude code plugin methodology"]
+  code_queries: ["filename:SKILL.md remotion", "filename:SKILL.md video", "filename:SKILL.md instagram",
+                 "filename:SKILL.md founder", "filename:SKILL.md linkedin", "filename:SKILL.md website design",
+                 "filename:SKILL.md lead generation", "filename:SKILL.md sales"]
 testarossa:
   pricing_url: "https://www.offdefault.in"   # no public price list: pricing depends on the project
   website: "https://www.offdefault.in"

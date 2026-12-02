@@ -172,6 +172,22 @@ repos via engineer PRs (needs COMPANY_GH_TOKEN from the StayEdge-06 account) · 
   `hq-world/blender/city_models.py` (run headless: `blender -b -P city_models.py -- hq-world/blender/out`), then
   `python hq-world/blender/embed.py` writes `source/src/02c-models.js` (base64 GLBs, GLTFLoader, animations via
   AnimationMixer in tempestFrame). Blender 5.3 is installed on the owner's PC (winget).
+- **Shared knowledge (2 Dec, owner's installs)**: `.claude/skills/` now also holds founder-* (founder-skill), li-*
+  (linkedin-agent-skill), sp-* (obra/superpowers, for the engineer), trader-* (day-trader-skill), taste-skill,
+  ui-ux-pro-max, design-motion-principles, design-md-library (awesome-claude-design), hf-* (hyperframes); each keeps
+  its LICENSE. `diablo/knowledge.py`: ROLE_SKILLS puts each officer's playbooks into its prompt; `/skills`.
+  Tools: `diablo/maps.py` (gosom/google-maps-scraper Docker image, small polite runs), `diablo/emailcheck.py`
+  (reacherhq Docker when port 25 works, else syntax + MX + throwaway), yt-dlp, claude-video, hyperframes (npx),
+  OpenMontage (AGPL: only ever cloned at run time, never vendored). Enzo's queries cover similar skills/tools.
+- **Courthouse** (`diablo/courthouse.py`): `/brief <idea>` -> idea file, competitor scout (web research), board of
+  three lenses (founder-board/lenses.md), CFO, 12-buyer panel -> rule-based verdict (2+ backers, avg >= 6.5,
+  panel >= 30%, margin > 0). GO opens the company (CEO + cro/cmo/cco/cfo/customer, first project: 10 customers);
+  else kv `idea:<n>` vault; `/ideas`, `/ideas <n> rejudge`. 3D world: "Founder's Court".
+- **Offdefault AI website agency** (`diablo/website_agency.py`): Mondays (or `/agency run`): Maps prospecting
+  (no-website businesses) -> kv `agency_lead:*` -> 2 demo homepages (website skills) sent to the owner with a pitch
+  he sends himself -> a reel idea for Let Agents Work for his tap. Offdefault's team is switched on for it.
+- **AI Trading Lab**: company record `trading`, `paused` (no daily CEO run) until the owner sends the brief.
+  Research/paper only: agents never trade, move money or give personal investment advice.
 - **claude-video (watch)**: `diablo/vendor/watch` (MIT, unchanged) + `diablo/watch.py`: key frames + Whisper ->
   Gemini looks at the frames; the reel lab uses it when every video model is busy; manual job `watch` (topic=link).
 - **Reel + instruction**: a shared reel whose text asks for something (`reel_lab.is_instruction`) is built at once

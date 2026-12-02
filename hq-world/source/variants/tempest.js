@@ -566,7 +566,7 @@ const TEMPEST_CITY = { mixers: [], cars: [], roads: [] };
 const TEMPEST_LANDMARKS = [
   { model: 'hospital', name: 'Hospital', who: 'Valkyrie · keeps every agent healthy', icon: '🏥', a: 14, r: 112 },
   { model: 'bank', name: 'Bank', who: 'Senna & Monza · money', icon: '🏦', a: 92, r: 104 },
-  { model: 'courthouse', name: 'Courthouse', who: 'Legal & compliance', icon: '⚖️', a: 162, r: 112 },
+  { model: 'courthouse', name: "Founder's Court", who: 'judges your company ideas · /brief', icon: '⚖️', a: 162, r: 112 },
   { model: 'police', name: 'Police station', who: 'Security · Strix', icon: '🚓', a: -162, r: 110 },
   { model: 'workshop', name: "Engineer's workshop", who: "Diablo's engineer · builds and fixes", icon: '🛠️', a: -8, r: 100 },
 ];

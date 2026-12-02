@@ -1,0 +1,96 @@
+"""Courthouse (founder-skill judges company briefs), Offdefault's AI website agency, shared knowledge, lead tools."""
+import json
+
+import pytest
+
+from diablo import companies, courthouse, emailcheck, knowledge, llm, maps, officers, telegram, webtools, website_agency
+from diablo import db as dbmod
+
+
+@pytest.fixture(autouse=True)
+def setup(tmp_path, monkeypatch):
+    monkeypatch.setattr(dbmod, "DB_PATH", tmp_path / "t.db")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "111")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "x")
+    sent = []
+    monkeypatch.setattr(telegram, "_call", lambda method, data, files=None: sent.append((method, data)) or {"ok": True})
+    monkeypatch.setattr(webtools, "research", lambda qs, **k: "SEARCH: x\n[1] Rival - https://rival.example\n")
+    return sent
+
+
+def court(monkeypatch, votes, scores, buys, margin=60):
+    def brain(p, **k):
+        if p.startswith("You are the clerk"):
+            return {"name": "PawWalk", "what": "dog walking app", "who": "busy pet parents in Chennai",
+                    "sells": "Rs 299/walk", "where": "Chennai", "budget": "Rs 0", "searches": ["dog walking app Chennai"]}
+        if "Competitor Scout" in p:
+            return {"direct": [{"name": "Rival", "price": "Rs 350", "source": 1}], "gap": "verified walkers"}
+        if "board of directors" in p:
+            lens = next(l for l in ("Offers", "Monopoly", "Product") if f"ONLY the {l} lens" in p)
+            i = ("Offers", "Monopoly", "Product").index(lens)
+            return {"score": scores[i], "vote": votes[i], "kill": [f"{lens} risk"], "conditions": [f"{lens} condition"]}
+        if "CFO" in p:
+            return {"gross_margin_pct": margin, "verdict": "makes money from walk 3"}
+        if "consumer panel" in p:
+            return {"buyers": [{"who": f"b{i}", "buys": i < buys} for i in range(12)], "top_objections": ["trust"],
+                    "best_segment": "working couples"}
+        raise AssertionError(p[:80])
+    monkeypatch.setattr(llm, "ask_json", brain)
+
+
+def test_good_idea_is_opened_as_a_company_with_a_team(monkeypatch, setup):
+    court(monkeypatch, ["FUND", "FUND IF", "PASS"], [8, 7, 6], buys=6)
+    out = courthouse.hear("PawWalk: a dog walking app for busy pet parents in Chennai at Rs 299 a walk")
+    c = companies.find("PawWalk")
+    assert "GO" in out and c and c["ceo"] and c["goal"] == "First 10 paying customers"
+    assert set(officers.active(c["id"])) == set(courthouse.STARTING_TEAM)
+    assert officers.get(c["id"], "cro")["inbox"]
+    assert any("Board:" in d.get("text", "") for m, d in setup if m == "sendMessage")
+    assert courthouse.ideas()[0]["company"] == c["id"]
+
+
+def test_weak_idea_goes_to_the_vault_with_reasons(monkeypatch):
+    court(monkeypatch, ["PASS", "PASS", "FUND IF"], [4, 5, 6], buys=2)
+    out = courthouse.hear("PawWalk: a dog walking app for busy pet parents in Chennai at Rs 299 a walk")
+    assert "Not yet" in out and "#1" in out and companies.find("PawWalk") is None
+    assert "the board did not back it" in courthouse.ideas()[0]["why"][0]
+    assert "#1 PawWalk: not yet" in courthouse.vault("")
+    assert "Tell me the idea" in courthouse.hear("a shop")
+
+
+def test_website_agency_finds_no_website_businesses_and_sends_demos(monkeypatch, setup):
+    monkeypatch.setattr(maps, "search", lambda qs, **k: [
+        {"name": "Smile Dental", "category": "Dentist", "address": "T Nagar, Chennai", "phone": "+91 1", "website": "",
+         "rating": 4.8, "reviews": 120, "link": "x"},
+        {"name": "Has Site", "category": "Dentist", "address": "Chennai", "phone": "", "website": "https://x.in",
+         "rating": 4.1, "reviews": 50, "link": "y"},
+        {"name": "Insta Only", "category": "Salon", "address": "Chennai", "phone": "", "website": "https://instagram.com/a",
+         "rating": 4.0, "reviews": 3, "link": "z"}])
+    monkeypatch.setattr(llm, "ask", lambda p, **k: "<!doctype html><html><body>Smile Dental</body></html>"
+                        if "web designer" in p else "Hi Smile Dental, we made you a free demo site.")
+    assert website_agency.prospect() == 1 and website_agency.prospect() == 0  # deduplicated
+    assert website_agency.make_demos() == ["Smile Dental"]
+    assert any(m == "sendDocument" for m, d in setup)
+    assert website_agency.leads("demo_sent_to_owner")[0]["name"] == "Smile Dental"
+    assert "Leads found: 1" in website_agency.command("")
+
+
+def test_officers_get_their_role_playbooks():
+    assert knowledge.for_role("cro").startswith("- founder-offer")
+    assert "taste-skill" in knowledge.for_role("cto")
+    assert "<b>Founder (the courthouse)</b> (11)" in knowledge.catalog()
+
+
+def test_email_check_without_the_mail_server(monkeypatch):
+    monkeypatch.setattr(emailcheck, "_reacher", lambda e: None)
+    monkeypatch.setattr(emailcheck, "_mx", lambda d: ["10 mx.example."] if d == "good.in" else [])
+    assert emailcheck.check("nope")["verdict"] == "invalid"
+    assert emailcheck.check("a@mailinator.com")["verdict"] == "invalid"
+    assert emailcheck.check("a@nomx.in")["verdict"] == "invalid"
+    assert emailcheck.check("a@good.in")["verdict"] == "risky"
+
+
+def test_no_website_filter():
+    rows = [{"website": "", "reviews": 9}, {"website": "https://facebook.com/x", "reviews": 9},
+            {"website": "https://real.in", "reviews": 9}, {"website": "", "reviews": 1}]
+    assert len(maps.without_website(rows)) == 2

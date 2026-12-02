@@ -620,6 +620,22 @@ def handle_action(a: dict, done: list) -> None:
         arg = str(a.get("arg") or "")
         telegram.send({"company": companies.command, "project": companies.add_project, "ceo": companies.ask,
                        "officer": officers.command}[t](arg))
+    elif t == "brief":  # the courthouse: founder-skill judges a company idea; GO opens the company
+        from . import courthouse
+
+        telegram.send(courthouse.hear(str(a.get("arg") or "")))
+    elif t == "ideas":
+        from . import courthouse
+
+        telegram.send(courthouse.vault(str(a.get("arg") or "")))
+    elif t == "agency":  # Offdefault's AI website agency
+        from . import website_agency
+
+        telegram.send(website_agency.command(str(a.get("arg") or "")))
+    elif t == "skills":
+        from . import knowledge
+
+        telegram.send(fmt.Html(knowledge.catalog()))
     elif t == "voices":  # hear the reel voices, tap one to use it
         from . import voices
 
@@ -773,6 +789,14 @@ def hourly() -> dict:
         done += companies.tick()
     except Exception as e:  # noqa: BLE001
         log.warning("Company CEOs failed: %s", e)
+    try:  # Offdefault's AI website agency: Monday prospecting + demo sites
+        from . import website_agency
+
+        line = website_agency.tick()
+        if line:
+            done.append(line)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Website agency failed: %s", e)
     try:  # Diablo's daily growth moves for Tempest, each waiting for the owner's tap
         from . import strategist
 

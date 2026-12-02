@@ -48,6 +48,13 @@ ACTIONS = [
     {"cmd": "/ceo", "arg": "<company>: <his question or instruction>", "does": "pass it to that company's AI CEO, "
      "who answers with the company's knowledge (use for anything about SOL Ventures, Social House, Offdefault, "
      "SnoutSync, StayEdge or a newly added company)"},
+    {"cmd": "/brief", "arg": "<the company idea in his words>", "does": "the courthouse judges a NEW company idea "
+     "(competitors, board of three frameworks, CFO, buyer panel); a good one is opened as a company, otherwise it is "
+     "kept in the idea vault. Use whenever he describes a new business idea or hands over a company brief"},
+    {"cmd": "/ideas", "arg": "<'' | number | number rejudge>", "does": "the idea vault: judged ideas and why"},
+    {"cmd": "/agency", "arg": "<'' | run>", "does": "Offdefault's AI website agency: status, or find businesses "
+     "without websites and build them demo sites now"},
+    {"cmd": "/skills", "arg": "", "does": "list Tempest's shared skills and tools"},
     {"cmd": "/officer", "arg": "<company> [on|off <role>] or <company> <role>: <task>", "does": "show a company's "
      "officer team (CMO, CRO, CFO, ...), switch an officer on/off, or give one officer a task"},
     {"cmd": "/project", "arg": "<company>: <the work>", "does": "give a company's CEO a project to plan and run"},
@@ -88,6 +95,12 @@ def notes_text() -> str:
 
 SYSTEMS = "\n".join([
     "- Reel factory: research -> hooks -> script -> fact-check -> render -> owner approval -> post (faceless reels).",
+    "- Courthouse (founder-skill): judges new company ideas; good ones become companies with a CEO + team.",
+    "- Shared skills for every agent: founder pack, LinkedIn pack, website design (taste-skill, ui-ux-pro-max, "
+    "design-motion-principles, DESIGN.md library), hyperframes video, superpowers (engineer), day-trader research.",
+    "- Tools: Google Maps business leads (google-maps-scraper), email checker (check-if-email-exists), claude-video "
+    "(see + hear any video), yt-dlp, hyperframes HTML-to-MP4, OpenMontage (AGPL, separate tool), Blender (owner PC).",
+    "- Offdefault AI website agency: finds businesses with no website, builds free demo homepages, owner sends pitch.",
     "- Voice: Kokoro open-source TTS (free, local on CPU) for every voiceover; Whisper speech-to-text (free, local).",
     "- Comment keyword -> DM link replies on Instagram (BUILT; sending DMs waits on Meta App Review).",
     "- Hook A/B trial reels; competitor and trend research; news radar (Miura); skills/tools scout (Enzo).",
