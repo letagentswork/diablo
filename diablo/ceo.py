@@ -754,6 +754,11 @@ def handle_action(a: dict, done: list) -> None:
         from . import courthouse
 
         telegram.send(courthouse.vault(str(a.get("arg") or "")))
+    elif t == "leads":  # /leads <city> [100] [: types], or the "Make the 100 CSV" button (leads:full:<city>)
+        from . import leadlist
+
+        arg = str(a.get("arg") or "")
+        telegram.send(leadlist.start(arg[5:] + " 100" if arg.startswith("full:") else arg))
     elif t == "agency":  # Offdefault's AI website agency
         from . import website_agency
 

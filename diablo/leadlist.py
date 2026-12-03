@@ -1,0 +1,246 @@
+"""Sales lead lists for Offdefault (websites, CRMs, automations) from Google Maps, for the owner only.
+
+/leads Tirupati            -> 10 sample leads on Telegram, each with why it was picked and what to sell
+/leads Tirupati 100        -> the best 100 as a CSV file on Telegram (also the "Make the 100 CSV" button)
+/leads Tirupati: dentist, gym, hotel   -> only those business types
+
+Runs as the manual job `leads` (the Maps scraper needs Docker, a few minutes per batch). Polite volumes: small
+batches by business type, never one big sweep. Lead data (names, phones) lives only in the encrypted memory and
+the owner's Telegram: never in logs (the repo and its run logs are public). Diablo never contacts a lead: the
+first message is always the owner's.
+"""
+from __future__ import annotations
+
+import csv
+import json
+import logging
+import re
+import tempfile
+import time
+from pathlib import Path
+
+from . import db, fmt, telegram
+
+log = logging.getLogger("diablo.leadlist")
+
+TYPES = ["dentist", "hospital", "diagnostic centre", "physiotherapy clinic", "beauty salon", "gym",
+         "coaching centre", "hotel", "lodge", "travel agency", "real estate agent", "restaurant",
+         "function hall", "photography studio", "interior designer", "boutique", "car rental", "sweet shop"]
+BOOKING = ("dent", "clinic", "hospital", "diagnos", "physio", "salon", "spa", "gym", "fitness", "coaching",
+           "academy", "hotel", "lodge", "resort", "travel", "tour", "photo", "studio", "function", "hall",
+           "convention", "car rental", "taxi", "school")
+COMPLAINTS = ("not answer", "no answer", "no response", "not respond", "didn't pick", "not picking", "never pick",
+              "not reachable", "couldn't reach", "call", "booking", "appointment", "wait", "reply", "whatsapp",
+              "online", "website")
+CHAINS = ("apollo", "reliance", "domino", "kfc", "mcdonald", "pizza hut", "trends", "lenskart", "tanishq",
+          "more supermarket", "dmart", "d-mart", "zudio", "max fashion", "cafe coffee day", "starbucks", "oyo",
+          "treebo", "fabhotel", "kalyan", "lakme", "naturals", "green trends", "cult.fit", "fitness first")
+SOCIAL = ("facebook.com", "instagram.com", "linktr.ee", "wa.me", "justdial.com", "sulekha.com", "business.site")
+BATCH = 6          # Maps queries per scraper run
+SAMPLE_BATCHES = 1
+FULL_BUDGET_S = 25 * 60
+
+
+def parse(arg: str) -> dict:
+    """'Tirupati 100: dentist, gym' -> {"city": "Tirupati", "full": True, "types": ["dentist", "gym"]}."""
+    head, _, types = (arg or "").partition(":")
+    words = head.split()
+    full = any(w.isdigit() for w in words) or any(w.lower() in ("full", "csv") for w in words)
+    city = " ".join(w for w in words if not w.isdigit() and w.lower() not in ("full", "csv", "sample")) or "Tirupati"
+    picked = [t.strip().lower() for t in types.split(",") if t.strip()]
+    return {"city": city.title(), "full": full, "types": picked or None}
+
+
+def _key(city: str) -> str:
+    return "leadlist:" + re.sub(r"[^a-z0-9]+", "-", city.lower()).strip("-")
+
+
+def _load(city: str) -> dict:
+    with db.connect() as conn:
+        raw = db.kv_get(conn, _key(city))
+    return json.loads(raw) if raw else {"done_types": [], "leads": {}}
+
+
+def _save(city: str, state: dict) -> None:
+    with db.connect() as conn:
+        db.kv_set(conn, _key(city), json.dumps(state, ensure_ascii=False))
+
+
+def score(x: dict) -> dict:
+    """Points and plain reasons, only from the listing's own facts."""
+    web = (x.get("website") or "").lower()
+    social = bool(web) and any(s in web for s in SOCIAL)
+    reviews = int(x.get("reviews") or 0)
+    rating = float(x.get("rating") or 0)
+    cat = (x.get("category") or "").lower()
+    texts = " ".join(str(r.get("text") or "") for r in x.get("review_texts") or []).lower()
+    hits = [k for k in COMPLAINTS if k in texts]
+    booking = any(b in cat for b in BOOKING)
+    pts, why, sell = 0, [], []
+    if not web:
+        pts += 4
+        why.append("no website")
+    elif social:
+        pts += 3
+        why.append("only a social/listing page, no own website")
+    if reviews >= 200:
+        pts += 3
+        why.append(f"very busy ({reviews} reviews)")
+    elif reviews >= 50:
+        pts += 2
+        why.append(f"busy ({reviews} reviews)")
+    elif reviews >= 15:
+        pts += 1
+    if booking:
+        pts += 1
+    if hits:
+        pts += min(2, len(hits))
+        why.append("reviews mention " + ", ".join(f'"{h}"' for h in hits[:3]))
+    if rating and rating < 4.0 and reviews >= 50:
+        pts += 1
+        why.append(f"rating {rating:.1f}: service gaps a CRM can fix")
+    if x.get("phone"):
+        pts += 1
+    else:
+        pts -= 3
+        why.append("no phone listed")
+    if not web or social:
+        sell.append("website")
+    if booking or any(h in hits for h in ("booking", "appointment", "wait", "whatsapp")):
+        sell.append("WhatsApp booking + reminders")
+    if reviews >= 50 or any(h in hits for h in ("not answer", "no answer", "no response", "not respond",
+                                                 "didn't pick", "not picking", "never pick", "call", "reply")):
+        sell.append("CRM + auto-replies")
+    if not sell:
+        sell.append("Google profile + website refresh")
+    return {"score": pts, "why": "; ".join(why) or "steady local business", "sell": ", ".join(sell)}
+
+
+def _ok(x: dict) -> bool:
+    name = (x.get("name") or "").lower()
+    return bool(name) and int(x.get("reviews") or 0) >= 5 and not any(c in name for c in CHAINS)
+
+
+def gather(city: str, types: list[str] | None, batches: int, budget_s: int = FULL_BUDGET_S) -> dict:
+    """Run Maps for business types not searched yet (a few at a time); keep every usable listing."""
+    from . import maps
+
+    state = _load(city)
+    todo = [t for t in (types or TYPES) if t not in state["done_types"]]
+    start = time.time()
+    for i in range(batches):
+        batch = todo[i * BATCH:(i + 1) * BATCH]
+        if not batch or time.time() - start > budget_s:
+            break
+        found = maps.search([f"{t} in {city}" for t in batch], timeout=900)
+        for x in found:
+            if _ok(x):
+                k = x.get("link") or f"{x['name']}|{x.get('address', '')}"
+                state["leads"][k] = {**{f: x.get(f) for f in ("name", "category", "address", "phone", "website",
+                                                              "rating", "reviews", "link")},
+                                     "query": x.get("query") or "", **score(x)}
+        state["done_types"] += batch
+        _save(city, state)
+        log.info("Lead search: batch %d done, %d usable listings so far", i + 1, len(state["leads"]))
+    return state
+
+
+def ranked(state: dict, types: list[str] | None = None) -> list[dict]:
+    out = sorted(state["leads"].values(), key=lambda x: (-x["score"], -(x.get("reviews") or 0)))
+    if types:
+        out = [x for x in out if any(t.split()[0] in f"{x.get('category', '')} {x.get('query', '')}".lower() for t in types)]
+    return out
+
+
+def diverse(leads: list[dict], k: int, per_type: int = 2) -> list[dict]:
+    seen: dict[str, int] = {}
+    out = []
+    for x in leads:
+        t = (x.get("category") or "other").lower()
+        if seen.get(t, 0) < per_type:
+            out.append(x)
+            seen[t] = seen.get(t, 0) + 1
+        if len(out) == k:
+            break
+    return out
+
+
+def send_sample(city: str, leads: list[dict], total: int) -> None:
+    lines = [f"<b>🎯 10 sample leads · {fmt.esc(city)}</b> (from {total} businesses checked on Google Maps)\n"]
+    for i, x in enumerate(leads, 1):
+        stars = f"{x['rating']}★ · {x.get('reviews') or 0} reviews" if x.get("rating") else f"{x.get('reviews') or 0} reviews"
+        link = f' · <a href="{fmt.esc(x["link"])}">map</a>' if x.get("link") else ""
+        lines.append(f"<b>{i}. {fmt.esc(x['name'])}</b> · {fmt.esc(x.get('category') or '')} · {stars}{link}\n"
+                     f"📞 {fmt.esc(x.get('phone') or 'no phone')}\n"
+                     f"Why: {fmt.esc(x['why'])}\nSell: {fmt.esc(x['sell'])}\n")
+    lines.append(f"<i>Picked by: no website or only a social page, how busy they are (reviews), and reviews that "
+                 f"complain about calls or bookings. Max 2 per business type. To change types send "
+                 f"/leads {fmt.esc(city)}: dentist, gym, hotel</i>")
+    telegram.send(fmt.Html("\n".join(lines)), buttons=[[("✅ Make the 100 CSV", f"leads:full:{city}"[:64])]])
+
+
+def send_csv(city: str, leads: list[dict]) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        f = Path(tmp) / f"{city.lower().replace(' ', '-')}-leads.csv"
+        with open(f, "w", newline="", encoding="utf-8-sig") as h:  # -sig: Excel opens Telugu/₹ correctly
+            w = csv.writer(h)
+            w.writerow(["rank", "name", "type", "phone", "rating", "reviews", "website", "score", "sell", "why",
+                        "address", "maps_link"])
+            for i, x in enumerate(leads, 1):
+                w.writerow([i, x["name"], x.get("category") or "", x.get("phone") or "", x.get("rating") or "",
+                            x.get("reviews") or 0, x.get("website") or "none", x["score"], x["sell"], x["why"],
+                            x.get("address") or "", x.get("link") or ""])
+        telegram.send_document(str(f), f"📋 {len(leads)} leads in {city}, best first (websites, CRMs, automations). "
+                                       f"First contact is yours; tell me who replies and I'll help with the pitch.")
+
+
+def run(arg: str = "") -> str:
+    p = parse(arg)
+    city, types = p["city"], p["types"]
+    if p["full"]:
+        state = _load(city)
+        if len(ranked(state, types)) < 130:  # not enough yet: search the remaining business types
+            state = gather(city, types, batches=3)
+        leads = ranked(state, types)[:100]
+        if not leads:
+            telegram.send(f"🎯 I couldn't find usable businesses in {city} on Google Maps right now. I'll try again "
+                          f"if you send /leads {city} 100 later.")
+            return "no leads"
+        send_csv(city, leads)
+        return f"csv sent ({len(leads)} leads)"
+    state = gather(city, types, batches=SAMPLE_BATCHES)
+    pool = ranked(state, types)
+    if len(pool) < 10:  # too few from the first batch: one more
+        state = gather(city, types, batches=1)
+        pool = ranked(state, types)
+    picks = diverse(pool, 10)
+    if not picks:
+        telegram.send(f"🎯 Google Maps gave me nothing usable for {city} right now (the scraper may be blocked). "
+                      f"Send /leads {city} again in an hour.")
+        return "no leads"
+    send_sample(city, picks, len(state["leads"]))
+    return f"sample sent ({len(picks)} of {len(pool)})"
+
+
+def start(arg: str) -> str:
+    """From Telegram (a command or the CSV button): start the manual `leads` job; the scraper needs a few minutes."""
+    import os
+
+    import requests
+
+    p = parse(arg)
+    topic = f"{p['city']}{' 100' if p['full'] else ''}{': ' + ', '.join(p['types']) if p['types'] else ''}"
+    tok, repo = os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
+    ok = False
+    if tok and repo:
+        try:
+            r = requests.post(f"https://api.github.com/repos/{repo}/actions/workflows/manual.yml/dispatches", timeout=30,
+                              headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"},
+                              json={"ref": "main", "inputs": {"job": "leads", "topic": topic[:200]}})
+            ok = r.status_code == 204
+        except Exception as e:  # noqa: BLE001
+            log.warning("Couldn't start the leads job: %s", e)
+    if not ok:
+        return "⚠️ I couldn't start the lead search just now. Try /leads again in a few minutes."
+    what = f"the best 100 in {p['city']} as a CSV" if p["full"] else f"10 sample leads in {p['city']} with reasons"
+    return f"🎯 Searching Google Maps for {what}. It takes about 10 to 20 minutes; I'll send it here."
