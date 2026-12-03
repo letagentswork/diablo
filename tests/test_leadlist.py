@@ -78,3 +78,58 @@ def test_button_starts_the_full_job(monkeypatch):
     monkeypatch.setattr(requests, "post", lambda url, **k: calls.append(k["json"]) or R())
     assert "CSV" in leadlist.start("Tirupati 100")
     assert calls[0]["inputs"] == {"job": "leads", "topic": "Tirupati 100"}
+
+
+class Page:
+    def __init__(self, html, url="http://old.example", status=200):
+        self.text, self.url, self.status_code = html, url, status
+
+
+def test_audit_flags_an_old_site(monkeypatch):
+    import requests
+
+    old = "<html><body>Welcome <a href='mailto:info@old.example'>mail</a> Copyright 2015</body></html>"
+    monkeypatch.setattr(requests, "get", lambda url, **k: Page(old))
+    a = leadlist.audit("old.example", year=2026)
+    assert a["status"] == "weak" and a["emails"] == ["info@old.example"]
+    assert {"not mobile-friendly", "no WhatsApp button"} <= set(a["issues"])
+    assert any("2015" in i for i in a["issues"])
+
+    def boom(url, **k):
+        raise requests.ConnectionError()
+
+    monkeypatch.setattr(requests, "get", boom)
+    assert leadlist.audit("gone.example")["status"] == "down"
+
+
+def test_old_site_sells_a_redesign_with_contact():
+    x = biz(5, web="http://old.example", phone="090000 12345")
+    x["site"] = {"status": "weak", "issues": ["not mobile-friendly", "no https (browsers say 'not secure')",
+                                              "no WhatsApp button"], "emails": ["a@old.example"]}
+    s = leadlist.score(x)
+    assert "website redesign" in s["sell"] and "old website" in s["why"]
+    assert s["score"] > leadlist.score(biz(5, web="http://old.example"))["score"]
+    assert "needs a redesign" in leadlist.site_line(x)
+    assert "https://wa.me/919000012345" in leadlist.contact(x) and "a@old.example" in leadlist.contact(x)
+
+
+def test_csv_has_website_and_contact_columns(monkeypatch):
+    import requests
+    from diablo import maps
+
+    found = [biz(i, cat=f"Type{i % 9}", web="http://site.example" if i % 2 else "", reviews=10 + i) for i in range(140)]
+    monkeypatch.setattr(maps, "search", lambda q, timeout=900: found)
+    monkeypatch.setattr(requests, "get", lambda url, **k: Page("<p>hi</p>"))
+    got = {}
+
+    def doc(path, caption=""):
+        with open(path, encoding="utf-8-sig") as h:
+            got["rows"] = list(csv.DictReader(h))
+
+    monkeypatch.setattr(leadlist.telegram, "send_document", doc)
+    leadlist.run("Tirupati 100")
+    rows = got["rows"]
+    assert set(rows[0]) >= {"whatsapp", "email", "website", "website_check", "sell"}
+    with_site = [r for r in rows if r["website"] != "none"]
+    assert with_site and all("redesign" in r["website_check"] for r in with_site)
+    assert all(r["whatsapp"].startswith("https://wa.me/91") for r in rows)

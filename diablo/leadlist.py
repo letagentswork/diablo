@@ -66,6 +66,65 @@ def _save(city: str, state: dict) -> None:
         db.kv_set(conn, _key(city), json.dumps(state, ensure_ascii=False))
 
 
+BUILDERS = ("wix", "blogspot", "business.site", "weebly", "godaddysites", "wordpress.com", "webnode", "jimdo",
+            "sites.google")
+UA = {"User-Agent": "Mozilla/5.0 (compatible; site-check)"}
+
+
+def audit(url: str, year: int | None = None) -> dict:
+    """One look at a lead's own website: does it load, is it mobile-ready, secure, current, easy to contact and
+    book from? Returns {"status", "issues": [...], "emails": [...]} (status: ok | weak | down)."""
+    import requests
+    from datetime import date
+
+    year = year or date.today().year
+    if not url.startswith("http"):
+        url = "http://" + url
+    t = time.time()
+    try:
+        r = requests.get(url, headers=UA, timeout=12, allow_redirects=True)
+    except requests.RequestException:
+        return {"status": "down", "issues": ["website doesn't open"], "emails": []}
+    secs = time.time() - t
+    if r.status_code >= 400:
+        return {"status": "down", "issues": [f"website shows an error ({r.status_code})"], "emails": []}
+    html = (r.text or "")[:400_000].lower()
+    issues = []
+    if not r.url.startswith("https://"):
+        issues.append("no https (browsers say 'not secure')")
+    if 'name="viewport"' not in html and "name='viewport'" not in html and "name=viewport" not in html:
+        issues.append("not mobile-friendly")
+    years = [int(y) for y in re.findall(r"(?:©|&copy;|copyright)[^<]{0,40}?((?:19|20)\d\d)", html)]
+    if years and max(years) < year - 2:
+        issues.append(f"looks outdated (© {max(years)})")
+    if any(b in r.url.lower() or b in html[:5000] for b in BUILDERS):
+        issues.append("free site-builder page")
+    if "wa.me" not in html and "whatsapp" not in html:
+        issues.append("no WhatsApp button")
+    if not any(k in html for k in ("book", "appointment", "reserve", "enquir", "<form")):
+        issues.append("no booking or enquiry form")
+    if secs > 5:
+        issues.append(f"slow ({secs:.0f}s to load)")
+    if len(re.sub(r"<[^>]+>", " ", html).split()) < 120:
+        issues.append("almost no content")
+    emails = sorted({e for e in re.findall(r"mailto:([\w.+-]+@[\w-]+\.[\w.]+)", html)})[:2]
+    return {"status": "weak" if len(issues) >= 2 else "ok", "issues": issues, "emails": emails}
+
+
+def audit_all(leads: list[dict], limit: int) -> None:
+    """Check the websites of the top `limit` leads once (cached on the lead), a few at a time."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    todo = [x for x in leads[:limit] if "site" not in x]
+    web = [x for x in todo if x.get("website") and not any(so in x["website"].lower() for so in SOCIAL)]
+    with ThreadPoolExecutor(8) as pool:
+        for x, a in zip(web, pool.map(lambda y: audit(y["website"]), web)):
+            x["site"] = a
+    for x in todo:
+        x.setdefault("site", None)
+        x.update(score(x))
+
+
 def score(x: dict) -> dict:
     """Points and plain reasons, only from the listing's own facts."""
     web = (x.get("website") or "").lower()
@@ -74,7 +133,7 @@ def score(x: dict) -> dict:
     rating = float(x.get("rating") or 0)
     cat = (x.get("category") or "").lower()
     texts = " ".join(str(r.get("text") or "") for r in x.get("review_texts") or []).lower()
-    hits = [k for k in COMPLAINTS if k in texts]
+    hits = [k for k in COMPLAINTS if k in texts] if texts else list(x.get("hits") or [])
     booking = any(b in cat for b in BOOKING)
     pts, why, sell = 0, [], []
     if not web:
@@ -96,6 +155,14 @@ def score(x: dict) -> dict:
     if hits:
         pts += min(2, len(hits))
         why.append("reviews mention " + ", ".join(f'"{h}"' for h in hits[:3]))
+    site = x.get("site") or None
+    if web and not social and site:
+        if site["status"] == "down":
+            pts += 4
+            why.append("their website doesn't open")
+        elif site["status"] == "weak":
+            pts += 2 + min(2, len(site["issues"]) - 2)
+            why.append("old website: " + ", ".join(site["issues"][:3]))
     if rating and rating < 4.0 and reviews >= 50:
         pts += 1
         why.append(f"rating {rating:.1f}: service gaps a CRM can fix")
@@ -105,12 +172,16 @@ def score(x: dict) -> dict:
         pts -= 3
         why.append("no phone listed")
     if not web or social:
-        sell.append("website")
+        sell.append("new website")
+    elif site and site["status"] in ("down", "weak"):
+        sell.append("website redesign")
     if booking or any(h in hits for h in ("booking", "appointment", "wait", "whatsapp")):
         sell.append("WhatsApp booking + reminders")
     if reviews >= 50 or any(h in hits for h in ("not answer", "no answer", "no response", "not respond",
                                                  "didn't pick", "not picking", "never pick", "call", "reply")):
         sell.append("CRM + auto-replies")
+    if site and "no WhatsApp button" in site["issues"] and "WhatsApp booking + reminders" not in sell:
+        sell.append("WhatsApp button + auto-replies")
     if not sell:
         sell.append("Google profile + website refresh")
     return {"score": pts, "why": "; ".join(why) or "steady local business", "sell": ", ".join(sell)}
@@ -138,15 +209,21 @@ def gather(city: str, types: list[str] | None, batches: int, budget_s: int = FUL
                 k = x.get("link") or f"{x['name']}|{x.get('address', '')}"
                 state["leads"][k] = {**{f: x.get(f) for f in ("name", "category", "address", "phone", "website",
                                                               "rating", "reviews", "link")},
-                                     "query": x.get("query") or "", **score(x)}
+                                     "query": x.get("query") or "", **score(x),
+                                     "hits": [k for k in COMPLAINTS if k in " ".join(str(r.get("text") or "") for r in x.get("review_texts") or []).lower()]}
         state["done_types"] += batch
         _save(city, state)
         log.info("Lead search: batch %d done, %d usable listings so far", i + 1, len(state["leads"]))
     return state
 
 
-def ranked(state: dict, types: list[str] | None = None) -> list[dict]:
-    out = sorted(state["leads"].values(), key=lambda x: (-x["score"], -(x.get("reviews") or 0)))
+def ranked(state: dict, types: list[str] | None = None, check: int = 0) -> list[dict]:
+    """Best first. check=N: open the websites of the top N first (their score changes with what we find)."""
+    key = lambda x: (-x["score"], -(x.get("reviews") or 0))  # noqa: E731
+    out = sorted(state["leads"].values(), key=key)
+    if check:
+        audit_all(out, check)
+        out.sort(key=key)
     if types:
         out = [x for x in out if any(t.split()[0] in f"{x.get('category', '')} {x.get('query', '')}".lower() for t in types)]
     return out
@@ -165,16 +242,46 @@ def diverse(leads: list[dict], k: int, per_type: int = 2) -> list[dict]:
     return out
 
 
+def wa(phone: str) -> str:
+    d = re.sub(r"\D", "", phone or "")
+    d = d.lstrip("0")
+    if len(d) == 10:
+        d = "91" + d
+    return f"https://wa.me/{d}" if len(d) >= 11 else ""
+
+
+def site_line(x: dict) -> str:
+    web, site = x.get("website") or "", x.get("site")
+    if not web:
+        return "none"
+    if any(so in web.lower() for so in SOCIAL):
+        return f"{web} (social/listing page only)"
+    if not site:
+        return web
+    verdict = {"down": "doesn't open", "weak": "needs a redesign", "ok": "decent"}[site["status"]]
+    return f"{web} ({verdict}{': ' + ', '.join(site['issues'][:3]) if site['issues'] else ''})"
+
+
+def contact(x: dict) -> str:
+    parts = [x.get("phone") or "no phone"]
+    if wa(x.get("phone") or ""):
+        parts.append(wa(x["phone"]))
+    parts += (x.get("site") or {}).get("emails") or []
+    return " · ".join(parts)
+
+
 def send_sample(city: str, leads: list[dict], total: int) -> None:
     lines = [f"<b>🎯 10 sample leads · {fmt.esc(city)}</b> (from {total} businesses checked on Google Maps)\n"]
     for i, x in enumerate(leads, 1):
         stars = f"{x['rating']}★ · {x.get('reviews') or 0} reviews" if x.get("rating") else f"{x.get('reviews') or 0} reviews"
         link = f' · <a href="{fmt.esc(x["link"])}">map</a>' if x.get("link") else ""
         lines.append(f"<b>{i}. {fmt.esc(x['name'])}</b> · {fmt.esc(x.get('category') or '')} · {stars}{link}\n"
-                     f"📞 {fmt.esc(x.get('phone') or 'no phone')}\n"
+                     f"🌐 {fmt.esc(site_line(x))}\n"
+                     f"📞 {fmt.esc(contact(x))}\n"
                      f"Why: {fmt.esc(x['why'])}\nSell: {fmt.esc(x['sell'])}\n")
-    lines.append(f"<i>Picked by: no website or only a social page, how busy they are (reviews), and reviews that "
-                 f"complain about calls or bookings. Max 2 per business type. To change types send "
+    lines.append(f"<i>Picked by: no website, only a social page, or an old website (I opened each one: mobile, "
+                 f"https, year, WhatsApp, booking form, speed), how busy they are (reviews), and reviews that complain "
+                 f"about calls or bookings. Max 2 per business type. To change types send "
                  f"/leads {fmt.esc(city)}: dentist, gym, hotel</i>")
     telegram.send(fmt.Html("\n".join(lines)), buttons=[[("✅ Make the 100 CSV", f"leads:full:{city}"[:64])]])
 
@@ -184,12 +291,15 @@ def send_csv(city: str, leads: list[dict]) -> None:
         f = Path(tmp) / f"{city.lower().replace(' ', '-')}-leads.csv"
         with open(f, "w", newline="", encoding="utf-8-sig") as h:  # -sig: Excel opens Telugu/₹ correctly
             w = csv.writer(h)
-            w.writerow(["rank", "name", "type", "phone", "rating", "reviews", "website", "score", "sell", "why",
-                        "address", "maps_link"])
+            w.writerow(["rank", "name", "type", "phone", "whatsapp", "email", "website", "website_check", "sell",
+                        "why", "rating", "reviews", "score", "address", "maps_link"])
             for i, x in enumerate(leads, 1):
-                w.writerow([i, x["name"], x.get("category") or "", x.get("phone") or "", x.get("rating") or "",
-                            x.get("reviews") or 0, x.get("website") or "none", x["score"], x["sell"], x["why"],
-                            x.get("address") or "", x.get("link") or ""])
+                site = x.get("site") or {}
+                check = site_line(x).partition(" (")[2].rstrip(")") or ("no website" if not x.get("website") else "")
+                w.writerow([i, x["name"], x.get("category") or "", x.get("phone") or "", wa(x.get("phone") or ""),
+                            ", ".join(site.get("emails") or []), x.get("website") or "none", check, x["sell"], x["why"],
+                            x.get("rating") or "", x.get("reviews") or 0, x["score"], x.get("address") or "",
+                            x.get("link") or ""])
         telegram.send_document(str(f), f"📋 {len(leads)} leads in {city}, best first (websites, CRMs, automations). "
                                        f"First contact is yours; tell me who replies and I'll help with the pitch.")
 
@@ -201,7 +311,8 @@ def run(arg: str = "") -> str:
         state = _load(city)
         if len(ranked(state, types)) < 130:  # not enough yet: search the remaining business types
             state = gather(city, types, batches=3)
-        leads = ranked(state, types)[:100]
+        leads = ranked(state, types, check=160)[:100]
+        _save(city, state)
         if not leads:
             telegram.send(f"🎯 I couldn't find usable businesses in {city} on Google Maps right now. I'll try again "
                           f"if you send /leads {city} 100 later.")
@@ -209,10 +320,10 @@ def run(arg: str = "") -> str:
         send_csv(city, leads)
         return f"csv sent ({len(leads)} leads)"
     state = gather(city, types, batches=SAMPLE_BATCHES)
-    pool = ranked(state, types)
-    if len(pool) < 10:  # too few from the first batch: one more
+    if len(ranked(state, types)) < 10:  # too few from the first batch: one more
         state = gather(city, types, batches=1)
-        pool = ranked(state, types)
+    pool = ranked(state, types, check=60)
+    _save(city, state)
     picks = diverse(pool, 10)
     if not picks:
         telegram.send(f"🎯 Google Maps gave me nothing usable for {city} right now (the scraper may be blocked). "
