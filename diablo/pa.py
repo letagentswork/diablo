@@ -55,6 +55,8 @@ ACTIONS = [
     {"cmd": "/agency", "arg": "<'' | run>", "does": "Offdefault's AI website agency: status, or find businesses "
      "without websites and build them demo sites now"},
     {"cmd": "/skills", "arg": "", "does": "list Tempest's shared skills and tools"},
+    {"cmd": "/paper", "arg": "<'' | backtest>", "does": "AI Trading Lab (NSE, fake money only, never real orders or "
+     "advice): the paper account's scorecard, or test the rule on ~5 past years vs Nifty"},
     {"cmd": "/clients", "arg": "<company>", "does": "run the client room for a company now: find its top 3 paying "
      "clients with proof and a first message (client-room-skill; runs weekly anyway)"},
     {"cmd": "/officer", "arg": "<company> [on|off <role>] or <company> <role>: <task>", "does": "show a company's "

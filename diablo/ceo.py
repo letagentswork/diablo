@@ -759,6 +759,10 @@ def handle_action(a: dict, done: list) -> None:
 
         arg = str(a.get("arg") or "")
         telegram.send(leadlist.start(arg[5:] + " 100" if arg.startswith("full:") else arg))
+    elif t == "paper":  # AI Trading Lab: /paper (scorecard) or /paper backtest
+        from . import paperlab
+
+        telegram.send(paperlab.command(str(a.get("arg") or "")))
     elif t == "agency":  # Offdefault's AI website agency
         from . import website_agency
 
@@ -939,6 +943,14 @@ def hourly() -> dict:
             done.append(line)
     except Exception as e:  # noqa: BLE001
         log.warning("Website agency failed: %s", e)
+    try:  # AI Trading Lab: paper trading (fake money) after each NSE close, Saturday scorecard
+        from . import paperlab
+
+        line = paperlab.tick()
+        if line:
+            done.append(line)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Paper lab failed: %s", e)
     try:  # Diablo's daily growth moves for Tempest, each waiting for the owner's tap
         from . import strategist
 

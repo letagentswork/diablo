@@ -23,3 +23,9 @@ def _no_live_keys(monkeypatch):
 def _no_settings_relay(monkeypatch, request):
     if request.node.name != "test_settings_url_used_when_nothing_saved":
         monkeypatch.setattr("diablo.relay._settings_url", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_market_data(monkeypatch):
+    """The paper trading lab never downloads real prices in tests (its own tests pass in made-up bars)."""
+    monkeypatch.setattr("diablo.paperlab.fetch_all", lambda rng="2y": {})

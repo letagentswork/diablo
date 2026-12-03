@@ -196,6 +196,14 @@ repos via engineer PRs (needs COMPANY_GH_TOKEN from the StayEdge-06 account) · 
   he sends himself -> a reel idea for Let Agents Work for his tap. Offdefault's team is switched on for it.
 - **AI Trading Lab**: company record `trading`, `paused` (no daily CEO run) until the owner sends the brief.
   Research/paper only: agents never trade, move money or give personal investment advice.
+- **Paper trading lab (built 4 Dec, owner picked NSE)**: `diablo/paperlab.py`. Nifty 50, daily Yahoo chart API (no
+  yfinance), written rules only (200-day trend + 20-day breakout, next-day-open fill, 3/6 ATR stop/target, 40 days
+  max, 1% risk, 5 positions, Indian delivery charges + slippage as constants). `ceo.hourly` -> `paperlab.tick()`
+  replays every closed bar since kv `paper:state.last_day` (today only after 16:00 IST), Telegram note on buys/sells,
+  Saturday scorecard with the "before any real money" gate. `/paper`, `/paper backtest` (manual job `paper`, topic
+  backtest). Backtest Oct 2021-Dec 2026: every rule tried lost to Nifty buy-and-hold (chosen rule: earlier years
+  +5% vs Nifty +30%, later -0% vs +9%). Don't tune rules on the whole history (data snooping): pick on the earlier
+  60%, judge on the later 40%. Never real orders; real trades only ever placed by the owner.
 - **WhatsApp ($0, 2 Dec)**: no unofficial gateway (OpenWA = reverse-engineered WhatsApp Web, ban risk, and agents
   must not make first contact). Instead `telegram.wa_link()` + url buttons: "Send on WhatsApp" opens the owner's
   own WhatsApp with the message ready (agency pitches, client-room leads). Official API/ChatDesq charge per

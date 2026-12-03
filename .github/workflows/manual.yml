@@ -6,7 +6,7 @@ on:
       job:
         description: What to run
         type: choice
-        options: [setup-telegram, orbit-sheet-telegram, run-daily, hourly, status, refs, telegram-check, approve, youtube, research, meta-check, calendar, telegram-test, sheet-sync, listen, comments-check, legal-pages, drive-pdfs, team, health, site-files, longform, approve-later, relay-setup, relay-off, crosspost-retry, gmail-check, make-next, backlog, pa-test, reel-lab, engineer-audit, fix, voices, ceo-run, board-report, company-check, claude-check, watch, agency-run, client-room, style-test, leads]
+        options: [setup-telegram, orbit-sheet-telegram, run-daily, hourly, status, refs, telegram-check, approve, youtube, research, meta-check, calendar, telegram-test, sheet-sync, listen, comments-check, legal-pages, drive-pdfs, team, health, site-files, longform, approve-later, relay-setup, relay-off, crosspost-retry, gmail-check, make-next, backlog, pa-test, reel-lab, engineer-audit, fix, voices, ceo-run, board-report, company-check, claude-check, watch, agency-run, client-room, style-test, leads, paper]
         default: setup-telegram
       topic:
         description: Topic (run-daily), reel link (reel-lab), reel ids (approve)
@@ -163,7 +163,7 @@ jobs:
           JOB: ${{ inputs.job }}
           TOPIC: ${{ inputs.topic }}
         run: |
-          if [ "$JOB" = "approve" ] || [ "$JOB" = "approve-later" ] || [ "$JOB" = "youtube" ] || [ "$JOB" = "comments-check" ] || [ "$JOB" = "reel-lab" ] || [ "$JOB" = "fix" ] || [ "$JOB" = "ceo-run" ] || [ "$JOB" = "board-report" ] || [ "$JOB" = "watch" ] || [ "$JOB" = "client-room" ] || [ "$JOB" = "voices" ] || [ "$JOB" = "style-test" ] || [ "$JOB" = "leads" ]; then
+          if [ "$JOB" = "approve" ] || [ "$JOB" = "approve-later" ] || [ "$JOB" = "youtube" ] || [ "$JOB" = "comments-check" ] || [ "$JOB" = "reel-lab" ] || [ "$JOB" = "fix" ] || [ "$JOB" = "ceo-run" ] || [ "$JOB" = "board-report" ] || [ "$JOB" = "watch" ] || [ "$JOB" = "client-room" ] || [ "$JOB" = "voices" ] || [ "$JOB" = "style-test" ] || [ "$JOB" = "leads" ] || [ "$JOB" = "paper" ]; then
             python -m diablo "$JOB" --topic "$TOPIC"
           elif [ "$JOB" = "research" ]; then
             python -m diablo research $TOPIC
