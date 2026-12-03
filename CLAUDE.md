@@ -204,6 +204,14 @@ repos via engineer PRs (needs COMPANY_GH_TOKEN from the StayEdge-06 account) · 
   backtest). Backtest Oct 2021-Dec 2026: every rule tried lost to Nifty buy-and-hold (chosen rule: earlier years
   +5% vs Nifty +30%, later -0% vs +9%). Don't tune rules on the whole history (data snooping): pick on the earlier
   60%, judge on the later 40%. Never real orders; real trades only ever placed by the owner.
+  Learning (4 Dec, owner: "let Diablo handle it, learn from mistakes"): the rule lives in kv `paper:state.rule`
+  (+ `rule_id`, `rule_start`); each position keeps its own `hold`/`rule`, each trade a `tag` (mistake log on the
+  scorecard, report only). `research()` (manual job `paper` topic research, dispatched by `tick` in the first week of
+  each quarter, `/paper research`): fixed 32-rule `CANDIDATES`, choose on earlier years only, grade the one winner on
+  later years (must beat Nifty by `MARGIN`, 30+ trades, drop <= 15%); pass -> switch the paper rule (max once a
+  quarter, kv `paper:rule_switched`; gate's 63 days restart). First run (4 Dec): best earlier rule failed later years.
+  Vembit AI (owner's tool, vembit.com/mcp, key `vbk_...`): leveraged crypto/forex/CFD app with real-money AI desk, no
+  NSE; not connected (agents never trade real money).
 - **WhatsApp ($0, 2 Dec)**: no unofficial gateway (OpenWA = reverse-engineered WhatsApp Web, ban risk, and agents
   must not make first contact). Instead `telegram.wa_link()` + url buttons: "Send on WhatsApp" opens the owner's
   own WhatsApp with the message ready (agency pitches, client-room leads). Official API/ChatDesq charge per

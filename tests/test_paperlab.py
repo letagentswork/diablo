@@ -186,3 +186,71 @@ def test_command_backtest_dispatches(monkeypatch):
     assert "5 minutes" in pl.command("backtest")
     assert calls[0]["inputs"] == {"job": "paper", "topic": "backtest"}
     assert "AI Trading Lab" in pl.command("")
+
+
+def fake_bt(win_id, later_ret):
+    """Backtest stand-in: rule `win_id` is best on the earlier years; its later-years return is `later_ret`."""
+    def bt(rng="6y", data=None, rule=None, save_it=True):
+        good = pl.rule_id(rule) == win_id
+        s = lambda r: {"ret": r, "nifty": 0.05, "dd": 0.1, "trades": 40, "win": 0.5, "avg_r": 0.1}  # noqa: E731
+        return {"from": "2021-01-01", "to": "2026-12-01", "cut": "2024-06-01", "symbols": 50, "rule": pl.rule_id(rule),
+                "all": s(0.1), "earlier": s(0.4 if good else 0.0), "later": s(later_ret)}
+    return bt
+
+
+def test_research_switches_once_a_quarter_and_restarts_the_paper_count(monkeypatch, mem):
+    win = pl.CANDIDATES[5]
+    monkeypatch.setattr(pl, "backtest", fake_bt(pl.rule_id(win), 0.20))
+    data = {pl.INDEX: {"bars": []}}
+    st = pl.new_state("2026-09-01")
+    st["equity"] = [[d, pl.CAPITAL, 20000.0] for d in days(70, date(2026, 9, 1))]
+    st["last_day"] = st["equity"][-1][0]
+    st["pos"]["OLD"] = {"qty": 1, "entry": 100, "stop": 90, "target": 120, "entry_day": "2026-11-01", "days": 3,
+                        "fees": 0, "risk": 10, "last": 100, "basis": [], "hold": 40, "rule": st["rule_id"]}
+    pl.save(st)
+    assert "⬜ 3 months of paper trading on this rule (70/63" not in pl.scorecard()  # 70 days: that check passes
+    now = datetime(2026, 10, 2, 10, tzinfo=pl.IST)
+    res = pl.research(data=data, now=now)
+    assert res["tried"] == len(pl.CANDIDATES) == 32 and res["passed"] and res["switched"]
+    text = pl.research_text(res)
+    assert "Tried 32 rules" in text and "PASS" in text and "only the earlier years" in text
+    st = pl.load()
+    assert st["rule_id"] == pl.rule_id(win) and st["pos"]["OLD"]["hold"] == 40  # open trade keeps its own rule
+    assert "3 months of paper trading on this rule (1/63 days)" in pl.scorecard()  # count starts again
+    other = pl.CANDIDATES[9]
+    monkeypatch.setattr(pl, "backtest", fake_bt(pl.rule_id(other), 0.20))
+    again = pl.research(data=data, now=now + timedelta(days=20))  # same quarter: no second switch
+    assert again["passed"] and not again["switched"] and pl.load()["rule_id"] == pl.rule_id(win)
+
+
+def test_research_fail_keeps_the_rule(monkeypatch, mem):
+    monkeypatch.setattr(pl, "backtest", fake_bt(pl.rule_id(pl.CANDIDATES[3]), 0.06))  # beats Nifty by a hair only
+    pl.save(pl.new_state("2026-11-01"))
+    res = pl.research(data={pl.INDEX: {"bars": []}}, now=datetime(2026, 10, 2, tzinfo=pl.IST))
+    assert not res["passed"] and not res["switched"] and pl.load()["rule_id"] == pl.rule_id(pl.DEFAULT_RULE)
+    assert "FAIL" in pl.research_text(res)
+
+
+def test_market_filter_reads_the_signal_day():
+    closes = [100.0] * 240 + [115.0] * 20
+    ds = DAYS[:260]
+    nifty = [20000.0] * 240 + [25000.0] * 20
+    nifty[240] = 19000.0  # under its 200-day average on the signal day, far above it the day after
+    data = {pl.INDEX: pl.prep(series(nifty, ds, rng=10)), "STK": pl.prep(series(closes, ds))}
+    assert not pl.market_ok(data, DAYS[240]) and pl.market_ok(data, DAYS[241])
+    st = pl.new_state(DAYS[0], {**pl.DEFAULT_RULE, "regime": True})
+    for d in DAYS[1:241]:
+        pl.step(st, data, d)
+    assert st["pending"] == []  # no buy: the filter looked at the signal day, not tomorrow
+    plain = pl.new_state(DAYS[0])
+    for d in DAYS[1:241]:
+        pl.step(plain, data, d)
+    assert [o["sym"] for o in plain["pending"]] == ["STK"]
+
+
+def test_mistake_log_names_the_most_common_loss():
+    closed = [{"pnl": -10, "tag": "false breakout"}] * 3 + [{"pnl": -5, "tag": "gap"}, {"pnl": 20, "tag": ""}]
+    text = pl.mistakes_text(closed)
+    assert "4 losses" in text and "most common: false breakout (3)" in text
+    assert pl.mistake("stop", False, 2, -5) == "false breakout" and pl.mistake("stop", True, 2, -5) == "gap"
+    assert pl.mistake("time", False, 40, -1) == "went nowhere" and pl.mistake("target", False, 3, 50) == ""

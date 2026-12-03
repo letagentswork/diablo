@@ -5,6 +5,7 @@ Written rules, no model picks trades (Nifty 50 stocks, daily bars from Yahoo's f
            day's open (never at the signal's own close: that would be look-ahead)
   size   - risk 1% of the account between entry and stop; at most 20% of the account in one stock; 5 at a time
   exit   - stop 3 ATR below entry, target 6 ATR above, or after 40 trading days at the close.
+  (that is DEFAULT_RULE; `research()` may switch the paper rule once a quarter, see there)
            A day that touches both stop and target counts as the stop (the honest assumption).
 Costs: Indian delivery charges + slippage on every fill (constants below; verify on your broker's calculator).
 Results are before income tax. Every closed daily bar since the last run is replayed in order, so missed or
@@ -38,8 +39,20 @@ INDEX = "^NSEI"  # Nifty 50 price index (no dividends; our results are price-onl
 
 CAPITAL = 100_000.0
 RISK, MAX_POS, MAX_WEIGHT = 0.01, 5, 0.20
-TREND, BREAKOUT, ATR_N = 200, 20, 14
-STOP_ATR, TARGET_ATR, MAX_HOLD = 3.0, 6.0, 40  # picked on 2021-24 only (beat 2/4/20 and two pullback rules there)
+TREND, ATR_N, LOOKBACKS = 200, 14, (20, 55)
+WARMUP = TREND + max(LOOKBACKS)
+
+
+def rule_id(r: dict) -> str:
+    return f"b{r['breakout']}-s{r['stop']:g}-t{r['target']:g}-h{r['hold']}{'-mkt' if r['regime'] else ''}"
+
+
+# The starting rule (picked on 2021-24 only). Research may replace it once a quarter; open trades keep their own.
+DEFAULT_RULE = {"breakout": 20, "stop": 3.0, "target": 6.0, "hold": 40, "regime": False}
+# Research tries only this fixed list (32 rules) - never an open-ended search.
+CANDIDATES = [{"breakout": b, "stop": st, "target": st * m, "hold": h, "regime": g}
+              for b in LOOKBACKS for st in (2.0, 3.0) for m in (2, 3) for h in (20, 40) for g in (False, True)]
+MARGIN = 0.02  # later years must beat Nifty by 2+ points, not by a hair
 
 # Delivery charges, approximate (Dec 2026). Verify on your broker's brokerage calculator before trusting results.
 BROKERAGE = 0.0        # rupees per order; many brokers charge 0 for delivery
@@ -111,7 +124,8 @@ def prep(bars: list[dict], splits: dict | None = None) -> dict:
     """Bars + the indicators the rules need, computed once."""
     n = len(bars)
     c = [b["c"] for b in bars]
-    sma, hi, atr = [None] * n, [None] * n, [None] * n
+    sma, atr = [None] * n, [None] * n
+    hi = {k: [None] * n for k in LOOKBACKS}
     tr = [bars[0]["h"] - bars[0]["l"] if n else 0.0] + [
         max(bars[i]["h"] - bars[i]["l"], abs(bars[i]["h"] - c[i - 1]), abs(bars[i]["l"] - c[i - 1])) for i in range(1, n)]
     s = 0.0
@@ -121,17 +135,26 @@ def prep(bars: list[dict], splits: dict | None = None) -> dict:
             s -= c[i - TREND]
         if i >= TREND - 1:
             sma[i] = s / TREND
-        if i >= BREAKOUT:
-            hi[i] = max(c[i - BREAKOUT:i])
+        for k in LOOKBACKS:
+            if i >= k:
+                hi[k][i] = max(c[i - k:i])
         if i >= ATR_N:
             atr[i] = sum(tr[i - ATR_N + 1:i + 1]) / ATR_N
     return {"bars": bars, "idx": {b["d"]: i for i, b in enumerate(bars)}, "sma": sma, "hi": hi, "atr": atr,
             "splits": splits or {}}
 
 
-def signal(P: dict, i: int) -> float | None:
+def market_ok(data: dict, day: str) -> bool:
+    """Nifty above its own 200-day average on that day (the signal day, never a later one)."""
+    P = data.get(INDEX)
+    i = P["idx"].get(day) if P else None
+    return i is not None and bool(P["sma"][i]) and P["bars"][i]["c"] > P["sma"][i]
+
+
+def signal(P: dict, i: int, rule: dict | None = None) -> float | None:
     """Strength of a buy signal on bar i's close (None = no signal)."""
-    c, sma, hi, atr = P["bars"][i]["c"], P["sma"][i], P["hi"][i], P["atr"][i]
+    rule = rule or DEFAULT_RULE
+    c, sma, hi, atr = P["bars"][i]["c"], P["sma"][i], P["hi"][rule["breakout"]][i], P["atr"][i]
     if sma and hi and atr and c > sma and c > hi:
         return c / sma
     return None
@@ -139,8 +162,14 @@ def signal(P: dict, i: int) -> float | None:
 
 # ---------- the engine ----------
 
-def new_state(day: str) -> dict:
-    return {"start": day, "last_day": day, "cash": CAPITAL, "pos": {}, "pending": [], "equity": []}
+def new_state(day: str, rule: dict | None = None) -> dict:
+    rule = dict(rule or DEFAULT_RULE)
+    return {"start": day, "last_day": day, "cash": CAPITAL, "pos": {}, "pending": [], "equity": [],
+            "rule": rule, "rule_id": rule_id(rule), "rule_start": day}
+
+
+def rule_of(st: dict) -> dict:
+    return st.get("rule") or DEFAULT_RULE
 
 
 def equity(st: dict) -> float:
@@ -157,21 +186,22 @@ def step(st: dict, data: dict, day: str) -> tuple[list[dict], list[dict]]:
                 p["qty"] = round(p["qty"] * ratio)
                 for k in ("entry", "stop", "target", "last"):
                     p[k] /= ratio
-    eq = equity(st)
+    eq, rule = equity(st), rule_of(st)
     for o in st["pending"]:  # yesterday's signals fill at today's open
         sym, P = o["sym"], data.get(o["sym"])
         i = P["idx"].get(day) if P else None
         if i is None or sym in st["pos"] or len(st["pos"]) >= MAX_POS:
             continue
         px = P["bars"][i]["o"] * (1 + SLIP)
-        stop, target = px - STOP_ATR * o["atr"], px + TARGET_ATR * o["atr"]
+        stop, target = px - rule["stop"] * o["atr"], px + rule["target"] * o["atr"]
         qty = int(min(eq * RISK / (px - stop), eq * MAX_WEIGHT / px, st["cash"] / (px * 1.002)))
         if qty < 1:
             continue
         fee = costs(qty * px, "buy")
         st["cash"] -= qty * px + fee
         st["pos"][sym] = {"qty": qty, "entry": px, "stop": stop, "target": target, "entry_day": day, "days": 0,
-                          "fees": fee, "risk": (px - stop) * qty, "last": px, "basis": sorted(P["splits"])}
+                          "fees": fee, "risk": (px - stop) * qty, "last": px, "basis": sorted(P["splits"]),
+                          "hold": rule["hold"], "rule": rule_id(rule)}
         buys.append({"sym": sym, **st["pos"][sym]})
     st["pending"] = []
     for sym, p in list(st["pos"].items()):
@@ -185,25 +215,27 @@ def step(st: dict, data: dict, day: str) -> tuple[list[dict], list[dict]]:
             px, why = min(b["o"], p["stop"]), "stop"
         elif b["h"] >= p["target"]:
             px, why = max(b["o"], p["target"]), "target"
-        elif p["days"] >= MAX_HOLD:
+        elif p["days"] >= p.get("hold", DEFAULT_RULE["hold"]):  # each trade keeps the rule it was opened with
             px, why = b["c"], "time"
         else:
             p["last"] = b["c"]
             continue
+        gap = why == "stop" and b["o"] < p["stop"]
         px *= 1 - SLIP
         fee = costs(p["qty"] * px, "sell")
         st["cash"] += p["qty"] * px - fee
         pnl = p["qty"] * (px - p["entry"]) - p["fees"] - fee
         closed.append({"sym": sym, "entry_day": p["entry_day"], "exit_day": day, "entry": round(p["entry"], 2),
                        "exit": round(px, 2), "qty": p["qty"], "pnl": round(pnl, 2),
-                       "r": round(pnl / p["risk"], 2) if p["risk"] else 0.0, "why": why})
+                       "r": round(pnl / p["risk"], 2) if p["risk"] else 0.0, "why": why, "rule": p.get("rule", ""),
+                       "tag": mistake(why, gap, p["days"], pnl)})
         del st["pos"][sym]
     cands = []
-    for sym, P in data.items():
+    for sym, P in (data.items() if not rule["regime"] or market_ok(data, day) else ()):
         i = P["idx"].get(day)
         if sym == INDEX or sym in st["pos"] or i is None:
             continue
-        s = signal(P, i)
+        s = signal(P, i, rule)
         if s:
             cands.append((s, sym, P["atr"][i]))
     cands.sort(reverse=True)
@@ -212,6 +244,17 @@ def step(st: dict, data: dict, day: str) -> tuple[list[dict], list[dict]]:
     st["equity"].append([day, round(equity(st), 2), nifty])
     st["last_day"] = day
     return buys, closed
+
+
+def mistake(why: str, gap: bool, days: int, pnl: float) -> str:
+    """What went wrong on a losing trade (a report for the owner; it never picks rules)."""
+    if pnl > 0:
+        return ""
+    if gap:
+        return "gap"
+    if why == "stop" and days <= 5:
+        return "false breakout"
+    return {"stop": "slow slide to the stop", "time": "went nowhere", "target": "charges ate it"}[why]
 
 
 def closed_days(data: dict, after: str, now: datetime) -> list[str]:
@@ -275,14 +318,20 @@ def pct(x: float) -> str:
 def gate(bt: dict | None, st: dict | None) -> list[tuple[bool, str]]:
     """The test before any real money: the later backtest years must hold up, then 3 months of paper trading."""
     later = (bt or {}).get("later") or {}
-    ps = stats(st["equity"], [t for t in trades()]) if st else None
-    days = len(st["equity"]) if st else 0
+    if bt and st and bt.get("rule") and bt["rule"] != st.get("rule_id", rule_id(DEFAULT_RULE)):
+        later = {}  # that backtest was of another rule
+    ps, days = None, 0
+    if st:  # paper days count from the day the current rule took over, never the old rule's days
+        start = st.get("rule_start", st["start"])
+        curve = [e for e in st["equity"] if e[0] >= start]
+        mine = [t for t in trades() if t.get("rule", rule_id(DEFAULT_RULE)) == st.get("rule_id", rule_id(DEFAULT_RULE))]
+        ps, days = stats(curve, mine), len(curve)
     return [
-        (bool(later) and later["ret"] > later["nifty"], "backtest, later years: beat Nifty after costs"),
+        (bool(later) and later["ret"] >= later["nifty"] + MARGIN, "backtest, later years: beat Nifty after costs"),
         (later.get("trades", 0) >= GATE["bt_trades"], f"backtest, later years: {GATE['bt_trades']}+ trades"),
         (bool(later) and later["dd"] <= GATE["max_dd"], f"backtest: worst drop under {GATE['max_dd']:.0%}"),
-        (days >= GATE["paper_days"], f"3 months of paper trading ({days}/{GATE['paper_days']} days)"),
-        (bool(ps) and days >= 2 and ps["ret"] >= ps["nifty"], "paper trading: ahead of Nifty since start"),
+        (days >= GATE["paper_days"], f"3 months of paper trading on this rule ({days}/{GATE['paper_days']} days)"),
+        (bool(ps) and days >= 2 and ps["ret"] >= ps["nifty"], "paper trading: ahead of Nifty since this rule began"),
     ]
 
 
@@ -297,6 +346,7 @@ def scorecard() -> str:
     s = stats(st["equity"], trades())
     eq = equity(st)
     lines = ["📈 <b>AI Trading Lab: paper account (fake money)</b>",
+             f"Rule: {describe(rule_of(st))} (since {st.get('rule_start', st['start'])})",
              f"Since {st['start']}: ₹{eq:,.0f} ({pct(eq / CAPITAL - 1)}) vs Nifty {pct(s['nifty'])}",
              f"Closed trades {s['trades']} · wins {s['win']:.0%} · avg {s['avg_r']:+.2f}R · worst drop {s['dd']:.1%}"]
     if st["pos"]:
@@ -304,6 +354,9 @@ def scorecard() -> str:
         for sym, p in st["pos"].items():
             lines.append(f"• {fmt.esc(sym)} {p['qty']} @ ₹{p['entry']:,.1f} → now ₹{p['last']:,.1f} "
                          f"(stop ₹{p['stop']:,.1f}, target ₹{p['target']:,.1f})")
+    lessons = mistakes_text(trades())
+    if lessons:
+        lines.append(lessons)
     if st["pending"]:
         lines.append("Buying at the next open: " + ", ".join(fmt.esc(o["sym"]) for o in st["pending"]))
     if bt:
@@ -321,13 +374,114 @@ def scorecard() -> str:
     return "\n".join(lines)
 
 
+def describe(r: dict) -> str:
+    return (f"{r['breakout']}-day breakout, stop {r['stop']:g} ATR, target {r['target']:g} ATR, max {r['hold']} days"
+            + (", only when Nifty is above its 200-day average" if r["regime"] else ""))
+
+
+def mistakes_text(closed: list[dict], last: int = 30) -> str:
+    """Mistake log: why the recent losing trades lost."""
+    from collections import Counter
+
+    lost = Counter(t.get("tag") for t in closed[-last:] if t["pnl"] <= 0 and t.get("tag"))
+    if not lost:
+        return ""
+    total = sum(lost.values())
+    top, n = lost.most_common(1)[0]
+    tips = {"false breakout": "breakouts that failed within a week (the market filter in research targets these)",
+            "gap": "prices opened below the stop (overnight news)",
+            "slow slide to the stop": "trades that slowly faded to the stop",
+            "went nowhere": "trades that went nowhere until the time limit",
+            "charges ate it": "small wins eaten by charges"}
+    return (f"<b>Mistake log</b> (last {min(last, len(closed))} trades): {total} losses; most common: {top} ({n}) - "
+            f"{tips.get(top, top)}. " + ", ".join(f"{k} {v}" for k, v in lost.most_common()[1:]))
+
+
+def _quarter(now: datetime) -> str:
+    return f"{now.year}Q{(now.month - 1) // 3 + 1}"
+
+
+def research(data: dict | None = None, now: datetime | None = None) -> dict:
+    """Learning, without fooling ourselves: try the fixed CANDIDATES list, choose ONLY on the earlier 60% of the
+    years, then grade that one winner once on the later 40% (pass/fail). A pass switches the paper rule (at most once
+    a quarter; open trades keep their own rules; the 3-month paper count starts again)."""
+    now = now or datetime.now(IST)
+    data = data or fetch_all("6y")
+    if INDEX not in data:
+        return {"error": "no Nifty data"}
+    runs = [(r, backtest(data=data, rule=r, save_it=False)) for r in CANDIDATES]
+    runs = [(r, b) for r, b in runs if not b.get("error")]
+    if not runs:
+        return {"error": "not enough history"}
+    fair = [(r, b) for r, b in runs if b["earlier"]["trades"] >= GATE["bt_trades"]] or runs
+    best, bt = max(fair, key=lambda rb: rb[1]["earlier"]["ret"] - rb[1]["earlier"]["nifty"])
+    later = bt["later"]
+    passed = (later["ret"] >= later["nifty"] + MARGIN and later["trades"] >= GATE["bt_trades"]
+              and later["dd"] <= GATE["max_dd"])
+    st = load()
+    current = st.get("rule_id", rule_id(DEFAULT_RULE)) if st else rule_id(DEFAULT_RULE)
+    with db.connect() as conn:
+        switched_q = db.kv_get(conn, "paper:rule_switched")
+    switched = False
+    if passed and st and rule_id(best) != current and switched_q != _quarter(now):
+        st.update(rule=dict(best), rule_id=rule_id(best), rule_start=st["last_day"])
+        save(st)
+        switched = True
+        with db.connect() as conn:
+            db.kv_set(conn, "paper:rule_switched", _quarter(now))
+    res = {"tried": len(runs), "best": rule_id(best), "best_rule": best, "bt": bt, "passed": passed,
+           "switched": switched, "current": rule_id(best) if switched else current, "quarter": _quarter(now),
+           "ran": now.date().isoformat()}
+    with db.connect() as conn:
+        db.kv_set(conn, "paper:research", json.dumps(res))
+        db.kv_set(conn, "paper:backtest", json.dumps(bt))
+    return res
+
+
+def research_text(res: dict) -> str:
+    if res.get("error"):
+        return f"⚠️ Rule research couldn't run: {fmt.esc(res['error'])}. I'll try again next quarter (or /paper research)."
+    bt, e, la = res["bt"], res["bt"]["earlier"], res["bt"]["later"]
+    lines = [f"🔬 <b>AI Trading Lab: quarterly rule research</b> ({bt['from']} to {bt['to']})",
+             f"Tried {res['tried']} rules from a fixed list. Chose using only the earlier years (to {bt['cut']}): "
+             f"<b>{describe(res['best_rule'])}</b> ({pct(e['ret'])} vs Nifty {pct(e['nifty'])}).",
+             f"Then graded it once on the later years it never saw: {pct(la['ret'])} vs Nifty {pct(la['nifty'])}, "
+             f"{la['trades']} trades, worst drop {la['dd']:.1%} → <b>{'PASS' if res['passed'] else 'FAIL'}</b>"]
+    if res["switched"]:
+        lines.append("✅ The paper account now uses this rule. Open trades keep their old rules; the 3-month paper "
+                     "count starts again.")
+    elif res["passed"]:
+        lines.append("It already is the paper rule, or the rule changed this quarter already: no switch.")
+    else:
+        lines.append("❌ Not good enough: the best rule from the earlier years didn't beat simply holding Nifty in the "
+                     "later years. The paper rule stays as it is and real money stays off.")
+    lines.append(f"<i>Today's Nifty 50 list on past years flatters results; before income tax. {NOTE}</i>")
+    return "\n".join(lines)
+
+
+def _dispatch(topic: str) -> bool:
+    import requests
+
+    tok, repo = os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
+    if not (tok and repo):
+        return False
+    try:
+        r = requests.post(f"https://api.github.com/repos/{repo}/actions/workflows/manual.yml/dispatches",
+                          timeout=30, json={"ref": "main", "inputs": {"job": "paper", "topic": topic}},
+                          headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"})
+        return r.status_code == 204
+    except Exception as e:  # noqa: BLE001
+        log.warning("Couldn't start the paper %s job: %s", topic, e)
+        return False
+
+
 def _events_text(buys: list[dict], closed: list[dict]) -> str:
     lines = ["📈 <b>Paper trades (fake money)</b>"]
     for b in buys:
         lines.append(f"🟢 Bought {fmt.esc(b['sym'])} {b['qty']} @ ₹{b['entry']:,.1f} (stop ₹{b['stop']:,.1f}, "
                      f"target ₹{b['target']:,.1f}) on {b['entry_day']}")
     for t in closed:
-        why = {"stop": "hit the stop", "target": "hit the target", "time": f"{MAX_HOLD} days up"}[t["why"]]
+        why = {"stop": "hit the stop", "target": "hit the target", "time": "time limit"}[t["why"]]
         lines.append(f"{'✅' if t['pnl'] > 0 else '🔻'} Sold {fmt.esc(t['sym'])} @ ₹{t['exit']:,.1f}: "
                      f"₹{t['pnl']:+,.0f} ({t['r']:+.1f}R, {why})")
     lines.append(f"<i>{NOTE}</i>")
@@ -372,6 +526,14 @@ def tick(now: datetime | None = None) -> str | None:
                 if buys or closed:
                     telegram.send(_events_text(buys, closed))
                     out = "paper_trades"
+    if now.month % 3 == 1 and now.day <= 7 and now.weekday() < 5 and now.hour >= 9:  # first week of a quarter
+        q = f"paper:research_q:{_quarter(now)}"
+        with db.connect() as conn:
+            due = not db.kv_get(conn, q)
+        if due and _dispatch("research"):  # the 32-rule test needs ~6 years of data: its own job, not this check
+            with db.connect() as conn:
+                db.kv_set(conn, q, now.date().isoformat())
+            out = out or "paper_research"
     if now.weekday() == 5 and now.hour >= 10:
         week = f"paper:week:{now.isocalendar()[0]}-{now.isocalendar()[1]}"
         with db.connect() as conn:
@@ -384,15 +546,15 @@ def tick(now: datetime | None = None) -> str | None:
     return out
 
 
-def backtest(rng: str = "6y", data: dict | None = None) -> dict:
+def backtest(rng: str = "6y", data: dict | None = None, rule: dict | None = None, save_it: bool = True) -> dict:
     """Replay the same engine over past years; earlier 60% vs later 40% (the later part is the honest test)."""
     data = data or fetch_all(rng)
     if INDEX not in data:
         return {"error": "no Nifty data"}
-    days = [b["d"] for b in data[INDEX]["bars"]][TREND + BREAKOUT:]
+    days = [b["d"] for b in data[INDEX]["bars"]][WARMUP:]
     if len(days) < 50:
         return {"error": "not enough history"}
-    st = new_state(days[0])
+    st = new_state(days[0], rule)
     st["equity"].append([days[0], CAPITAL, data[INDEX]["bars"][data[INDEX]["idx"][days[0]]]["c"]])
     closed = []
     for d in days[1:]:
@@ -404,9 +566,10 @@ def backtest(rng: str = "6y", data: dict | None = None) -> dict:
            "all": stats(st["equity"], closed),
            "earlier": stats(early, [t for t in closed if t["exit_day"] <= cut]),
            "later": stats(late, [t for t in closed if t["exit_day"] > cut]),
-           "ran": date.today().isoformat()}
-    with db.connect() as conn:
-        db.kv_set(conn, "paper:backtest", json.dumps(res))
+           "ran": date.today().isoformat(), "rule": rule_id(rule or DEFAULT_RULE)}
+    if save_it:
+        with db.connect() as conn:
+            db.kv_set(conn, "paper:backtest", json.dumps(res))
     return res
 
 
@@ -424,7 +587,7 @@ def backtest_text(res: dict) -> str:
                "The later years did NOT beat simply holding Nifty: this rule isn't good enough for real money. "
                "Good to know for ₹0. Paper trading continues so we can see it live, and we can test other rules.")
     return "\n".join([
-        f"🧪 <b>Backtest: Nifty 50 breakout rule</b> ({res['from']} to {res['to']}, {res['symbols']} stocks, "
+        f"🧪 <b>Backtest: Nifty 50 rule {res.get('rule', '')}</b> ({res['from']} to {res['to']}, {res['symbols']} stocks, "
         f"fake ₹1,00,000, all charges included)",
         row("Whole period", res["all"]), row(f"Earlier years (to {res['cut']})", res["earlier"]),
         row("Later years (the honest test)", later), verdict,
@@ -433,29 +596,28 @@ def backtest_text(res: dict) -> str:
 
 
 def command(arg: str) -> str:
-    """/paper -> scorecard; /paper backtest -> start the backtest job (it needs a few minutes)."""
-    if arg.strip().lower().startswith("back"):
-        import requests
-
-        tok, repo = os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
-        try:
-            r = requests.post(f"https://api.github.com/repos/{repo}/actions/workflows/manual.yml/dispatches",
-                              timeout=30, json={"ref": "main", "inputs": {"job": "paper", "topic": "backtest"}},
-                              headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"})
-            ok = bool(tok and repo) and r.status_code == 204
-        except Exception as e:  # noqa: BLE001
-            log.warning("Couldn't start the backtest: %s", e)
-            ok = False
+    """/paper -> scorecard; /paper backtest | research -> start that job (it needs a few minutes)."""
+    a = arg.strip().lower()
+    if a.startswith("back"):
         return ("🧪 Testing the rule on the last ~5 years of Nifty 50 data. About 5 minutes; I'll send the result here."
-                if ok else "⚠️ I couldn't start the backtest just now. Try /paper backtest again in a few minutes.")
+                if _dispatch("backtest") else "⚠️ I couldn't start the backtest just now. Try again in a few minutes.")
+    if a.startswith("research") or a.startswith("learn"):
+        return (f"🔬 Testing {len(CANDIDATES)} rules on ~5 years of data (chosen on the earlier years, graded on the "
+                "later ones). About 10 minutes; I'll send the result here."
+                if _dispatch("research") else "⚠️ I couldn't start the research just now. Try again in a few minutes.")
     return scorecard()
 
 
 def run(topic: str = "") -> str:
-    """Manual job `paper`: topic backtest | tick | (empty) scorecard."""
+    """Manual job `paper`: topic backtest | research | tick | (empty) scorecard."""
     t = (topic or "").strip().lower()
+    if t.startswith("research"):
+        res = research()
+        telegram.send(research_text(res))
+        return "research sent" if not res.get("error") else "research failed"
     if t.startswith("back"):
-        res = backtest()
+        st = load()
+        res = backtest(rule=rule_of(st) if st else None)
         telegram.send(backtest_text(res))
         return "backtest sent" if not res.get("error") else "backtest failed"
     if t == "tick":
