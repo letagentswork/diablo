@@ -128,7 +128,7 @@ const calloutText = (b: Beat, i: number, n: number, biz: ReturnType<typeof bizOf
   if (b.visual?.type === "cta") return `Comment "${keyword}"`;
   const label = str(b.label);
   if (label && label.toLowerCase() !== str(b.section).toLowerCase()) return label.slice(0, 22);
-  const fallback = [biz.sections[Math.min(i, biz.sections.length - 1)], `Built in ${biz.built_in}`, biz.cost || "Mobile-ready"];
+  const fallback = [biz.sections[Math.min(n, biz.sections.length - 1)], `Built in ${biz.built_in}`, biz.cost || "Mobile-ready"];
   return (label || fallback[i % fallback.length] || "Built by us").slice(0, 22);
 };
 
@@ -145,9 +145,21 @@ export const Showcase: React.FC<ReelProps> = (props) => {
   const at = (i: number) => Math.round(beats[i].start * fps);
   const active = Math.max(0, beats.findIndex((b, i) => t >= b.start && (i === beats.length - 1 || t < beats[i + 1].start)));
 
-  // Scroll: beat i -> section i (clamped), eased glide around each beat start.
+  // Which section each beat shows: the section its words or label name, else spread evenly over the story (a script
+  // usually has more scenes than the site has sections), the closing CTA on the last section. Never scrolls back.
+  const secOf: number[] = [];
+  beats.forEach((b, i) => {
+    const said = [str(b.label), str(b.section), ...words.slice(Math.max(0, b.first), b.last + 1).map((w) => w.w)].join(" ").toLowerCase();
+    const named = biz.sections.findIndex((name) => {
+      const key = name.toLowerCase().split(/[^a-z0-9]+/).find((x) => x.length >= 4);
+      return !!key && said.includes(key);
+    });
+    const spread = beats.length > 1 ? Math.round((i * (nSec - 1)) / Math.max(1, beats.length - 1)) : 0;
+    const want = b.visual?.type === "cta" ? nSec - 1 : named >= 0 ? named : spread;
+    secOf.push(Math.max(i ? secOf[i - 1] : 0, Math.min(nSec - 1, want)));
+  });
   const maxScroll = Math.max(0, Math.min(nSec * SECTION_H, SITE_H) - VIEW_SITE_H);
-  const target = (i: number) => Math.min(maxScroll, Math.min(i, nSec - 1) * SECTION_H);
+  const target = (i: number) => Math.min(maxScroll, secOf[i] * SECTION_H);
   let scroll = target(0);
   for (let i = 1; i < beats.length; i++) scroll += (target(i) - target(i - 1)) * ease(f, [at(i) - 8, at(i) + 22], [0, 1], theme.ease.inOut);
   // Small "reading" drift inside a beat, gone again by the next glide.
@@ -221,7 +233,7 @@ export const Showcase: React.FC<ReelProps> = (props) => {
           const dur = Math.max(1, to - from);
           return (
             <Sequence key={i} from={from} durationInFrames={dur} layout="none">
-              <Callout text={calloutText(b, i, beats.length, biz, props.keyword)} i={i} dur={dur} accent={accent} hot={b.visual?.type === "cta"} />
+              <Callout text={calloutText(b, i, secOf[i], biz, props.keyword)} i={i} dur={dur} accent={accent} hot={b.visual?.type === "cta"} />
             </Sequence>
           );
         })}
