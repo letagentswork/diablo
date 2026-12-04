@@ -205,6 +205,8 @@ def gather(city: str, types: list[str] | None, batches: int, budget_s: int = FUL
             break
         found = maps.search([f"{t} in {city}" for t in batch], timeout=900)
         for x in found:
+            if re.search(r"\.(jpe?g|png|gif|webp|svg)(\?|$)", x.get("website") or "", re.I):
+                x = {**x, "website": ""}  # Maps sometimes gives a photo URL as the "website"
             if _ok(x):
                 k = x.get("link") or f"{x['name']}|{x.get('address', '')}"
                 state["leads"][k] = {**{f: x.get(f) for f in ("name", "category", "address", "phone", "website",
@@ -243,11 +245,9 @@ def diverse(leads: list[dict], k: int, per_type: int = 2) -> list[dict]:
 
 
 def wa(phone: str) -> str:
-    d = re.sub(r"\D", "", phone or "")
-    d = d.lstrip("0")
-    if len(d) == 10:
-        d = "91" + d
-    return f"https://wa.me/{d}" if len(d) >= 11 else ""
+    """WhatsApp link for an Indian mobile only (a landline or a foreign number has no WhatsApp chat to open)."""
+    link = telegram.wa_link(phone or "", "")
+    return link.split("?")[0] if link else ""
 
 
 def site_line(x: dict) -> str:
@@ -340,6 +340,12 @@ def start(arg: str) -> str:
     import requests
 
     p = parse(arg)
+    from . import companies
+
+    co = companies.find(p["city"])
+    if co:  # "/leads Offdefault" once searched Maps for a town called Offdefault (and found Seattle)
+        return (f"🎯 /leads needs a city, e.g. /leads Tirupati. For {co['name']}'s clients I run the client room "
+                f"instead: /clients {co['name']}")
     topic = f"{p['city']}{' 100' if p['full'] else ''}{': ' + ', '.join(p['types']) if p['types'] else ''}"
     tok, repo = os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
     ok = False

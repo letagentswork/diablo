@@ -104,7 +104,9 @@ SYSTEMS = "\n".join([
     "design-motion-principles, DESIGN.md library), hyperframes video, superpowers (engineer), day-trader research.",
     "- Tools: Google Maps business leads (google-maps-scraper), email checker (check-if-email-exists), claude-video "
     "(see + hear any video), yt-dlp, hyperframes HTML-to-MP4, OpenMontage (AGPL, separate tool), Blender (owner PC).",
-    "- Client room (client-room-skill) for every company, weekly: top 3 clients with proof + first message.",
+    "- Client room (client-room-skill): DAILY for StayEdge and Offdefault only (owner's choice; any company on "
+    "/clients <company>): up to 3 new clients a day with proof + a gain-first WhatsApp message (no reviews) and a "
+    "one-tap WhatsApp button per client. Businesses already sent are never repeated.",
     "- Offdefault AI website agency: finds businesses with no website, builds free demo homepages, owner sends pitch.",
     "- Voice: Kokoro open-source TTS (free, local on CPU) for every voiceover; Whisper speech-to-text (free, local).",
     "- Comment keyword -> DM link replies on Instagram (BUILT; sending DMs waits on Meta App Review).",

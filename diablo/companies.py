@@ -366,20 +366,19 @@ def tick(units: int = 3) -> list[str]:
                 log.warning("CEO of %s failed: %s", c["name"], e)
         from . import board, client_room
 
-        if len(done) < units and not due(c, today) and client_room.due(c, now):  # Tuesdays: the client room
-            try:
-                out = client_room.run(c)
-                done.append(f"{c['name']}: client room, {len(out['top'])} clients")
-            except Exception as e:  # noqa: BLE001
-                log.warning("Client room for %s failed: %s", c["name"], e)
-                with db.connect() as conn:
-                    db.kv_set(conn, f"client_room:{c['id']}", client_room._week())
         if len(done) < units and not due(c, today) and board.due(c, now.date()):  # the 1st: last month's report
             board.mark_sent(c, now.date())
             try:
                 done.append(board.report(c, (now.date().replace(day=1) - timedelta(days=1)).strftime("%Y-%m")))
             except Exception as e:  # noqa: BLE001
                 log.warning("Board report for %s failed: %s", c["name"], e)
+        if len(done) < units and not due(c, today) and client_room.due(c, now):  # daily for StayEdge + Offdefault
+            try:
+                out = client_room.run(c)
+                done.append(f"{c['name']}: client room, {len(out['top'])} clients")
+            except Exception as e:  # noqa: BLE001
+                log.warning("Client room for %s failed: %s", c["name"], e)
+                client_room.mark(c)  # not again until tomorrow (a failing hunt must not retry every 30 minutes)
     return done
 
 

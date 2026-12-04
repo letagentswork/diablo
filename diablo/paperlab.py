@@ -347,12 +347,14 @@ def scorecard() -> str:
     eq = equity(st)
     lines = ["📈 <b>AI Trading Lab: paper account (fake money)</b>",
              f"Rule: {describe(rule_of(st))} (since {st.get('rule_start', st['start'])})",
-             f"Since {st['start']}: ₹{eq:,.0f} ({pct(eq / CAPITAL - 1)}) vs Nifty {pct(s['nifty'])}",
+             f"Since {st['start']}: ₹{eq:,.0f}, profit <b>₹{eq - CAPITAL:+,.0f}</b> ({pct(eq / CAPITAL - 1)}) vs Nifty "
+             f"{pct(s['nifty'])}; closed trades ₹{sum(t['pnl'] for t in trades()):+,.0f}",
              f"Closed trades {s['trades']} · wins {s['win']:.0%} · avg {s['avg_r']:+.2f}R · worst drop {s['dd']:.1%}"]
     if st["pos"]:
         lines.append("<b>Holding</b>")
         for sym, p in st["pos"].items():
-            lines.append(f"• {fmt.esc(sym)} {p['qty']} @ ₹{p['entry']:,.1f} → now ₹{p['last']:,.1f} "
+            lines.append(f"• {fmt.esc(sym)} {p['qty']} @ ₹{p['entry']:,.1f} → now ₹{p['last']:,.1f}, "
+                         f"₹{p['qty'] * (p['last'] - p['entry']):+,.0f} so far "
                          f"(stop ₹{p['stop']:,.1f}, target ₹{p['target']:,.1f})")
     lessons = mistakes_text(trades())
     if lessons:
@@ -475,7 +477,7 @@ def _dispatch(topic: str) -> bool:
         return False
 
 
-def _events_text(buys: list[dict], closed: list[dict]) -> str:
+def _events_text(buys: list[dict], closed: list[dict], st: dict | None = None) -> str:
     lines = ["📈 <b>Paper trades (fake money)</b>"]
     for b in buys:
         lines.append(f"🟢 Bought {fmt.esc(b['sym'])} {b['qty']} @ ₹{b['entry']:,.1f} (stop ₹{b['stop']:,.1f}, "
@@ -483,7 +485,13 @@ def _events_text(buys: list[dict], closed: list[dict]) -> str:
     for t in closed:
         why = {"stop": "hit the stop", "target": "hit the target", "time": "time limit"}[t["why"]]
         lines.append(f"{'✅' if t['pnl'] > 0 else '🔻'} Sold {fmt.esc(t['sym'])} @ ₹{t['exit']:,.1f}: "
-                     f"₹{t['pnl']:+,.0f} ({t['r']:+.1f}R, {why})")
+                     f"profit ₹{t['pnl']:+,.0f} after charges ({t['r']:+.1f}R, {why})")
+    if closed:
+        lines.append(f"Profit from these sales: <b>₹{sum(t['pnl'] for t in closed):+,.0f}</b>")
+    if st:
+        eq = equity(st)
+        lines.append(f"Account now ₹{eq:,.0f}: <b>₹{eq - CAPITAL:+,.0f}</b> ({pct(eq / CAPITAL - 1)}) since the start; "
+                     f"closed trades so far ₹{sum(t['pnl'] for t in trades()):+,.0f}")
     lines.append(f"<i>{NOTE}</i>")
     return "\n".join(lines)
 
@@ -524,7 +532,7 @@ def tick(now: datetime | None = None) -> str | None:
                 save(st, closed)
                 log.info("Paper lab: %d buys, %d sells", len(buys), len(closed))
                 if buys or closed:
-                    telegram.send(_events_text(buys, closed))
+                    telegram.send(_events_text(buys, closed, st))
                     out = "paper_trades"
     if now.month % 3 == 1 and now.day <= 7 and now.weekday() < 5 and now.hour >= 9:  # first week of a quarter
         q = f"paper:research_q:{_quarter(now)}"

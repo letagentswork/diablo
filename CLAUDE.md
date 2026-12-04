@@ -295,6 +295,19 @@ un` and
 `gh` has two accounts: **letagentswork** (owns this repo, keep it active here) and StayEdge-06 (other work).
 A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
 
+## Fixed on 5 Dec 2026 (owner: "he doesn't respond well")
+- The chat brain confirmed standing changes that no code made ("client room 24/7", "paused SnoutSync", "rule
+  recorded"). worker.js now: no "I have updated/configured" without a command that does it; else remember + /fix.
+- Owner notes were saved but the client room never read them: first messages kept quoting bad reviews after 3
+  requests. `client_room`: prompts carry `pa.notes_text()`, `FIRST_MESSAGE` is gain-first with WhatsApp *bold*,
+  `clean_message()` drops any review/rating sentence. Runs DAILY for `DAILY` = stay, offdefault only (others only
+  on /clients); businesses already sent are skipped (kv `client_room_sent:<co>`); the count says candidates.
+- `/leads Offdefault` searched Maps for a town called Offdefault (got Seattle): `leadlist.start` refuses company
+  names; `leadlist.wa()` = Indian mobiles only (telegram.wa_link); photo URLs aren't websites.
+- Approved reels without a calendar slot posted one per DAY (#12, #21, #23 waited days): now one every 3 h
+  (`UNSLOTTED_GAP_H`, kv `last_post_at`) from the post time until 23:00.
+- Paper trade notes and the scorecard show profit in rupees (each sale, account total, holdings so far).
+
 ## Status on 1 Dec 2026 and what's next
 Done: all agents live, instant taps on, Calendly in, Ultima on (Gumroad), Search Console verified, affiliate
 desk built (Make, ElevenLabs, beehiiv joined; n8n, Descript, Lovable applied), plugins added (FreeLLMAPI backup

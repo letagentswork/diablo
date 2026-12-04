@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from . import fmt, telegram
@@ -538,18 +538,24 @@ def _reel_is_due(r, local, force: bool) -> bool:
         return True
     slot = _slot_for_reel(r["id"])
     if slot:
-        from datetime import timezone
-
         from .agents import planner
 
         return planner.slot_due_utc(slot) <= datetime.now(timezone.utc)
+    # No slot (a /make reel, a reel-lab build, a re-made one): from the post time on, one every 3 hours (any reel
+    # counts), until 23:00. It used to be one per DAY, so approved reels piled up for days (#12, #21, #23 in Dec).
     post_h, post_m = map(int, settings()["schedule"]["post"].split(":"))
     with connect() as db:
-        if kv_get(db, "last_post_date") == local.date().isoformat():
-            return False
-    return (local.hour, local.minute) >= (post_h, post_m)
+        last = kv_get(db, "last_post_at")
+    if last:
+        try:
+            if datetime.now(timezone.utc) - datetime.fromisoformat(last) < timedelta(hours=UNSLOTTED_GAP_H):
+                return False
+        except ValueError:
+            pass
+    return (post_h, post_m) <= (local.hour, local.minute) and local.hour < 23
 
 
+UNSLOTTED_GAP_H = 3
 POST_TRIES = 3  # Instagram rejecting the same reel this many times: give up on it so the reels behind it still go out
 
 
@@ -604,6 +610,7 @@ def _after_post(r, media_id: str, video, local) -> None:
         db.execute("UPDATE reels SET status='posted', ig_media_id=?, posted_at=?, updated_at=? WHERE id=?",
                    (media_id, now(), now(), r["id"]))
         kv_set(db, "last_post_date", local.date().isoformat())
+        kv_set(db, "last_post_at", datetime.now(timezone.utc).isoformat())
         kv_set(db, f"post_tries:{r['id']}", "0")
     telegram.send(Html(f"✅ {b('Posted')} · Reel #{r['id']}\nLive on Instagram now"))
     _post_youtube(r["id"], str(video))
