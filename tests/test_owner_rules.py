@@ -64,3 +64,10 @@ def test_unslotted_reels_post_every_three_hours(monkeypatch):
         dbmod.kv_set(conn, "last_post_at", (datetime.now(timezone.utc) - timedelta(hours=4)).isoformat())
     assert ceo._reel_is_due({"id": 21}, evening, False)
     assert not ceo._reel_is_due({"id": 21}, evening.replace(hour=23, minute=30), False)
+
+
+def test_internal_price_words_never_reach_a_client():
+    msg = ("Hi, I'm Sanjay from Offdefault. We build *custom web apps* that bring your inventory online. "
+           "Since our price is not set, we offer a *free 15-minute look*. Can we chat tomorrow?")
+    out = client_room.clean_message(msg, "Kirti Warehouse", {"price": "not set"})
+    assert "not set" not in out and "*custom web apps*" in out

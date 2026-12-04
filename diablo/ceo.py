@@ -892,7 +892,7 @@ def hourly() -> dict:
     """Every hour: handle your taps/commands, post at peak time, check trial reels."""
     done = []
     from . import relay
-    if relay.ensure():
+    if relay.ensure() and _once("relay_on_told", "1"):  # once ever, not after every redeploy of the Worker
         telegram.send("⚡ Instant taps are on: your buttons now work within about a minute.")
     for a in telegram.poll():
         handle_action(a, done)

@@ -28,8 +28,8 @@ SENT_KEEP = 300  # businesses already sent to the owner are never sent again (kv
 # The owner's rule (said 3 times): a first message never mentions reviews, ratings or anything wrong with them.
 FIRST_MESSAGE = ("a first WhatsApp message under 80 words about what THEY GAIN with us (e.g. direct bookings with no "
                  "commission, enquiries straight to WhatsApp, being found on Google), with the 2-3 main points in "
-                 "WhatsApp bold (*like this*), our price ({price}; never invent another; if 'not set', offer a free "
-                 "15-minute look), ending with one easy question. NEVER mention reviews, ratings, stars, complaints or "
+                 "WhatsApp bold (*like this*), our price ({price}; never invent another; if it says 'not set', say NOTHING about price and offer a free "
+                 "15-minute look instead), ending with one easy question. NEVER mention reviews, ratings, stars, complaints or "
                  "anything wrong with them: the need is for us, the message is about their gain")
 NEGATIVE = re.compile(r"review|rating|rated|\bstars?\b|complain|feedback|\d\s*-?\s*star|bad experience|disappoint", re.I)
 GENERIC = {"hotel", "hotels", "stay", "stays", "home", "homes", "tirupati", "chennai", "services", "solutions", "india",
@@ -93,7 +93,8 @@ def _notes() -> str:
 def clean_message(msg: str, name: str, case: dict) -> str:
     """Last guard on the owner's rule: drop any sentence about reviews/ratings/complaints; too little left -> a
     plain gain-first message."""
-    keep = [x for x in re.split(r"(?<=[.!?])\s+", msg.strip()) if x and not NEGATIVE.search(x)]
+    keep = [x for x in re.split(r"(?<=[.!?])\s+", msg.strip())
+            if x and not NEGATIVE.search(x) and "not set" not in x.lower()]  # our internal words never go out
     if len(" ".join(keep).split()) >= 15:
         return " ".join(keep)
     price = case.get("price") or "not set"
