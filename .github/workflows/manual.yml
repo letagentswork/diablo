@@ -6,7 +6,7 @@ on:
       job:
         description: What to run
         type: choice
-        options: [setup-telegram, orbit-sheet-telegram, run-daily, hourly, status, refs, telegram-check, approve, youtube, research, meta-check, calendar, telegram-test, sheet-sync, listen, comments-check, legal-pages, drive-pdfs, team, health, site-files, longform, approve-later, relay-setup, relay-off, crosspost-retry, gmail-check, make-next, backlog, pa-test, reel-lab, engineer-audit, fix, voices, ceo-run, board-report, company-check, claude-check, watch, agency-run, client-room, style-test, leads, paper]
+        options: [setup-telegram, orbit-sheet-telegram, run-daily, hourly, status, refs, telegram-check, approve, youtube, research, meta-check, calendar, telegram-test, sheet-sync, listen, comments-check, legal-pages, drive-pdfs, team, health, site-files, longform, approve-later, relay-setup, relay-off, crosspost-retry, gmail-check, make-next, backlog, pa-test, reel-lab, engineer-audit, fix, voices, ceo-run, board-report, company-check, claude-check, watch, agency-run, client-room, style-test, leads, paper, linkedin]
         default: setup-telegram
       topic:
         description: Topic (run-daily), reel link (reel-lab), reel ids (approve)
@@ -57,6 +57,7 @@ jobs:
       COMMUNITY_CHAT_ID: ${{ secrets.COMMUNITY_CHAT_ID }}
       LINKEDIN_TOKEN: ${{ secrets.LINKEDIN_TOKEN }}
       LINKEDIN_PERSON_URN: ${{ secrets.LINKEDIN_PERSON_URN }}
+      LINKEDIN_TOKEN_EXPIRES: ${{ secrets.LINKEDIN_TOKEN_EXPIRES }}
       X_ACCESS_TOKEN: ${{ secrets.X_ACCESS_TOKEN }}
       NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
       DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
@@ -163,7 +164,7 @@ jobs:
           JOB: ${{ inputs.job }}
           TOPIC: ${{ inputs.topic }}
         run: |
-          if [ "$JOB" = "approve" ] || [ "$JOB" = "approve-later" ] || [ "$JOB" = "youtube" ] || [ "$JOB" = "comments-check" ] || [ "$JOB" = "reel-lab" ] || [ "$JOB" = "fix" ] || [ "$JOB" = "ceo-run" ] || [ "$JOB" = "board-report" ] || [ "$JOB" = "watch" ] || [ "$JOB" = "client-room" ] || [ "$JOB" = "voices" ] || [ "$JOB" = "style-test" ] || [ "$JOB" = "leads" ] || [ "$JOB" = "paper" ]; then
+          if [ "$JOB" = "approve" ] || [ "$JOB" = "approve-later" ] || [ "$JOB" = "youtube" ] || [ "$JOB" = "comments-check" ] || [ "$JOB" = "reel-lab" ] || [ "$JOB" = "fix" ] || [ "$JOB" = "ceo-run" ] || [ "$JOB" = "board-report" ] || [ "$JOB" = "watch" ] || [ "$JOB" = "client-room" ] || [ "$JOB" = "voices" ] || [ "$JOB" = "style-test" ] || [ "$JOB" = "leads" ] || [ "$JOB" = "paper" ] || [ "$JOB" = "linkedin" ]; then
             python -m diablo "$JOB" --topic "$TOPIC"
           elif [ "$JOB" = "research" ]; then
             python -m diablo research $TOPIC

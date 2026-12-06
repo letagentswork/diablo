@@ -1,0 +1,823 @@
+"""LinkedIn AI Agent: Shion, Chief LinkedIn Officer (built 7 Dec 2026 from the owner's confidential brief).
+
+Six identities: the founder's own profile + OFFDEFAULT, Social House, StayEdge, SnoutSync, SOL Ventures pages.
+- plan     Sunday evening (or /li plan): a week of drafts per identity, written from the brief (encrypted in
+           config/linkedin_brief.enc, never in git as text), the owner's standing notes and the li-* playbooks.
+           Each draft is checked: numbers not in the brief, personal stories, prices, guarantees -> flagged.
+- review   drafts for today (and tomorrow after 18:00 IST) go to Telegram with Approve / Skip. Silence is never
+           approval; an edited post needs a new approval (approved_hash); /li pause stops everything.
+- publish  at the planned time: the founder's profile through the official "Share on LinkedIn" API when
+           LINKEDIN_TOKEN exists, else (and always for company pages, which need LinkedIn's reviewed Community
+           Management API) a ready-to-paste message with an Open LinkedIn button and "Posted" tap.
+- prospects Mon/Wed/Fri: public web research only (never LinkedIn scraping, no bots, no cookies) -> a company,
+           the role to find, the buying signal + source, a connection note and follow-ups. The owner finds the
+           person with the search button and sends it himself; Diablo reminds him on day 5 and day 14, then closes.
+kv: li:post:<id>, li:prospect:<id>, li:plan:<monday>, li:paused, li:prospect_for, li:token_bad, li:*:<day> flags.
+Logs carry counts only (public repo).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from urllib.parse import quote
+from zoneinfo import ZoneInfo
+
+from . import db, fmt, llm, telegram
+
+log = logging.getLogger(__name__)
+IST = ZoneInfo("Asia/Kolkata")
+BRIEF_FILE = Path(__file__).resolve().parent.parent / "config" / "linkedin_brief.enc"
+COMPANY_ID = "linkedin"
+SHARE_URL = "https://www.linkedin.com/feed/?shareActive=true"
+LIMIT = 3000  # LinkedIn's post length
+
+# Calibration volume (brief §8 targets, reduced for the first weeks: quality before quantity).
+# days: Monday = 0. sub = the identity's sub-heading in the brief; icp = its ICP section.
+IDENTITIES = {
+    "personal": {"label": "Sanjay Stephen (your profile)", "kind": "member", "code": "p", "days": (0, 1, 2, 3, 4),
+                 "time": "09:00", "sub": "Personal Brand", "icp": "11"},
+    "offdefault": {"label": "OFFDEFAULT page", "kind": "page", "code": "o", "days": (0, 2, 4), "time": "10:30",
+                   "sub": "OFFDEFAULT", "icp": "12"},
+    "socialhouse": {"label": "Social House page", "kind": "page", "code": "h", "days": (0, 2, 4), "time": "11:30",
+                    "sub": "Social House", "icp": "13"},
+    "stay": {"label": "StayEdge page", "kind": "page", "code": "s", "days": (1, 3), "time": "12:30",
+             "sub": "StayEdge", "icp": "15"},
+    "snout": {"label": "SnoutSync page", "kind": "page", "code": "n", "days": (2, 4), "time": "13:30",
+              "sub": "SnoutSync", "icp": "14"},
+    "sol": {"label": "SOL Ventures page", "kind": "page", "code": "v", "days": (0,), "time": "15:00",
+            "sub": "SOL Ventures", "icp": "16"},
+}
+PROSPECT_DEFAULT = "offdefault,stay"  # the owner's note: StayEdge and Offdefault first
+PROSPECT_QUERIES = {  # buying signals from the brief's ICPs, public web only
+    "offdefault": ["Indian startup hiring operations manager automation 2026",
+                   "SME India replacing legacy software CRM 2026", "agency India looking for white-label developers"],
+    "socialhouse": ["new D2C skincare brand launch India 2026", "Indian fashion brand rebrand 2026",
+                    "startup hiring marketing manager Bengaluru 2026"],
+    "stay": ["new homestay Tirupati", "serviced apartments Tirupati", "boutique hotel Tirupati opening"],
+    "snout": ["pet grooming Bengaluru new", "veterinary clinic Hyderabad new", "pet boarding Kochi"],
+    "sol": ["Indian startup ecosystem partnership programme 2026", "incubator India technology partners 2026",
+            "business consultancy India partnership 2026"],
+}
+FU_DAYS = (5, 14)  # follow-up reminders after the first message (brief §20: day 4-7, then 7-10 days later)
+
+WRITE = """You are Shion, Chief LinkedIn Officer for the founder Sanjay Stephen. Write {n} LinkedIn posts for: {label}.
+Dates: {dates}.
+
+THE BRIEF (follow it exactly; never invent facts beyond it):
+{brief}
+
+{notes}
+PLAYBOOKS:
+{playbook}
+
+Hooks already used (never repeat or paraphrase them): {recent}
+
+Rules:
+- Natural, human English in the voice the brief describes. No hashtag walls (0-3 hashtags), no emoji spam, no
+  "Great insights", no engagement bait, no generic motivation. Each post different in angle and format.
+- 120-300 words each. Short paragraphs, mobile first. One clear CTA that matches the brief's CTA for this account.
+- NEVER invent numbers, client names, results, testimonials, revenue or personal stories. Use only numbers from the
+  brief. Educational insight and opinion framed as a lesson are fine; a first-person story only if the brief has it.
+- SnoutSync is pre-launch: never say a feature is available. StayEdge: never guarantee bookings or revenue.
+- Plain text only (LinkedIn shows no markdown): no **bold**, no # headings.
+
+Return JSON: {{"posts": [{{"hook": "first line", "text": "the full post", "pillar": "content pillar",
+"funnel": "awareness|consideration|trust|conversion", "cta": "the CTA", "creative": "one-line image/carousel idea"}}]}}"""
+
+REWRITE = """Rewrite this LinkedIn post for {label}. The owner asks: {ask}
+
+THE BRIEF (never invent facts beyond it):
+{brief}
+
+POST:
+{text}
+
+Keep it plain text, human, under 300 words, no invented numbers or stories. Return JSON: {{"text": "the new post"}}"""
+
+PROSPECT = """You find LinkedIn prospects for {company} from PUBLIC web research (no LinkedIn scraping).
+
+WHO THEY SERVE (the brief):
+{icp}
+
+OUTREACH RULES:
+{outreach}
+
+RESEARCH (numbered sources):
+{research}
+
+Already in the pipeline (skip these): {skip}
+
+Pick up to 3 real organisations from the research that show a buying signal. For each, the ROLE to contact
+(never guess a person's name). Only use facts from the research; personalise only with what a source says.
+Return JSON: {{"prospects": [{{"company": "organisation name", "who": "role to contact, e.g. Founder",
+"signal": "the buying signal in one line", "url": "the source URL", "note": "connection note, max 200 characters,
+starts 'Hi' and never mentions price", "follow1": "short follow-up (day 5)", "follow2": "short closing follow-up"}}]}}
+Return {{"prospects": []}} if nothing in the research fits."""
+
+
+# ---------------------------------------------------------------- brief
+
+def brief() -> str:
+    """The owner's confidential brief, decrypted with the memory key. '' when the key isn't here."""
+    try:
+        from . import vault
+
+        return vault.decrypt_bytes(BRIEF_FILE.read_bytes()).decode("utf-8")
+    except Exception as e:  # noqa: BLE001 - no key in some test/CI runs
+        log.warning("LinkedIn brief unavailable: %s", type(e).__name__)
+        return ""
+
+
+def sections(text: str) -> dict[str, dict]:
+    """'# 03. IDENTITIES' -> {'03': {'title', 'body', 'subs': {'Personal Brand': '...'}}}"""
+    out, cur, sub = {}, None, None
+    for line in text.splitlines():
+        m = re.match(r"# (\d\d)\. (.+)", line)
+        if m:
+            cur, sub = out.setdefault(m.group(1), {"title": m.group(2), "body": [], "subs": {}}), None
+            continue
+        if cur is None:
+            continue
+        if line.startswith("## "):
+            sub = line[3:].strip()
+            cur["subs"][sub] = []
+            continue
+        (cur["subs"][sub] if sub else cur["body"]).append(line)
+    for s in out.values():
+        s["body"] = "\n".join(s["body"]).strip()
+        s["subs"] = {k: "\n".join(v).strip() for k, v in s["subs"].items()}
+    return out
+
+
+def _sub(sec: dict | None, name: str) -> str:
+    for k, v in (sec or {}).get("subs", {}).items():
+        if name.lower() in k.lower():
+            return v
+    return ""
+
+
+def brief_for(identity: str, text: str | None = None) -> str:
+    """The parts of the brief one account needs: founder + transparency, its identity, look, content, ICP."""
+    s, idn = sections(text if text is not None else brief()), IDENTITIES[identity]
+    parts = [s.get("02", {}).get("body", ""), s.get("06", {}).get("body", "")]
+    for no in ("03", "07", "09"):
+        parts.append(_sub(s.get(no), idn["sub"]))
+    parts.append(s.get(idn["icp"], {}).get("body", ""))
+    return "\n\n".join(p for p in parts if p)
+
+
+def ensure_company() -> None:
+    """The company record: public line in settings, private knowledge from the brief (once). Paused for the
+    generic CEO tick: this module is Shion's daily work."""
+    from . import companies
+
+    c = companies.find(COMPANY_ID)
+    if not c or (c.get("kb") and c.get("paused")):
+        return
+    s = sections(brief())
+    kb = "\n\n".join(s.get(no, {}).get("body", "") for no in ("01", "05", "25", "30"))
+    if kb:
+        c["kb"] = kb[:4000]
+    c["paused"] = True  # no generic CEO run; linkedin.tick() is the daily work
+    c.setdefault("projects", [])
+    c.setdefault("log", [])
+    companies.save(c)
+
+
+# ---------------------------------------------------------------- storage
+
+def _get(key: str, default=None):
+    with db.connect() as conn:
+        raw = db.kv_get(conn, key)
+    return json.loads(raw) if raw else default
+
+
+def _put(key: str, value) -> None:
+    with db.connect() as conn:
+        db.kv_set(conn, key, json.dumps(value, ensure_ascii=False))
+
+
+def _flag(key: str) -> bool:
+    """True the first time only (once-a-day / once-ever markers)."""
+    with db.connect() as conn:
+        if db.kv_get(conn, key):
+            return False
+        db.kv_set(conn, key, "1")
+    return True
+
+
+def _rows(prefix: str) -> list[dict]:
+    with db.connect() as conn:
+        rows = conn.execute("SELECT value FROM kv WHERE key LIKE ?", (prefix + "%",)).fetchall()
+    return [json.loads(r[0]) for r in rows]
+
+
+def posts() -> list[dict]:
+    return sorted(_rows("li:post:"), key=lambda p: (p["day"], p["time"], p["id"]))
+
+
+def save_post(p: dict) -> dict:
+    _put(f"li:post:{p['id']}", p)
+    return p
+
+
+def get_post(pid: str) -> dict | None:
+    return _get(f"li:post:{pid}")
+
+
+def _hash(text: str) -> str:
+    return hashlib.sha1(text.strip().encode()).hexdigest()[:12]
+
+
+def paused() -> bool:
+    return _get("li:paused") == 1
+
+
+# ---------------------------------------------------------------- quality check
+
+STORY = re.compile(r"\b(?:I|we)\s+(?:remember|learned|learnt|realised|realized|helped|worked with|built for|signed|"
+                   r"lost|failed|launched|closed|spoke to|met|grew|doubled|tripled)\b|\blast (?:week|month|year)\b|"
+                   r"\b(?:my|our) (?:clients?|customers?)\b", re.I)
+
+
+def check(text: str, identity: str, brief_text: str) -> list[str]:
+    """Amber flags (brief §6): the owner reads these before approving; flagged posts never go in Approve all."""
+    flags, plain = [], brief_text.replace(",", "")
+    nums = {n.rstrip(".,") for n in re.findall(r"\d[\d,]*(?:\.\d+)?%?", text)}
+    odd = [n for n in nums if n.replace(",", "").rstrip("%") not in plain
+           and not (n.isdigit() and (int(n) <= 12 or 2024 <= int(n) <= 2030))]
+    if odd:
+        flags.append("numbers not in the brief: " + ", ".join(sorted(odd)[:4]) + " (check they're true)")
+    if STORY.search(text):
+        flags.append("a personal story or client claim: approve only if it really happened")
+    if re.search(r"₹|\bRs\.?\s?\d|\bINR\b", text):
+        flags.append("mentions a price: confirm it's current")
+    if re.search(r"\bguarantee", text, re.I):
+        flags.append("says 'guarantee': the brief forbids guaranteed outcomes")
+    if identity == "snout" and re.search(r"\b(?:available now|download|now live|sign up today|is live)\b", text, re.I):
+        flags.append("SnoutSync is pre-launch: this sounds like it's available")
+    if len(text) > LIMIT:
+        flags.append(f"too long for LinkedIn ({len(text)}/{LIMIT})")
+    return flags
+
+
+def _clean(text: str) -> str:
+    text = re.sub(r"\*\*(.+?)\*\*", r"\1", str(text or "")).replace("\\n", "\n")
+    return re.sub(r"(?m)^#+\s*", "", text).strip()
+
+
+# ---------------------------------------------------------------- plan
+
+def _monday(d: date) -> date:
+    return d - timedelta(days=d.weekday())
+
+
+def slots(start: date, end: date) -> dict[str, list[date]]:
+    """Planned days per identity from start to end (inclusive)."""
+    out = {k: [] for k in IDENTITIES}
+    d = start
+    while d <= end:
+        for k, idn in IDENTITIES.items():
+            if d.weekday() in idn["days"]:
+                out[k].append(d)
+        d += timedelta(days=1)
+    return out
+
+
+def _playbook() -> str:
+    try:
+        from . import knowledge
+
+        return "\n\n".join(x for x in (knowledge.excerpt("li-post", 900), knowledge.excerpt("li-human", 600)) if x)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def plan(now: datetime | None = None, start: date | None = None) -> str:
+    """Write the week's drafts. Sunday evening plans next Monday-Sunday; otherwise the rest of this week."""
+    now = now or datetime.now(IST)
+    today = now.date()
+    if start is None:
+        start = today + timedelta(days=1) if today.weekday() == 6 else today
+    end = _monday(start) + timedelta(days=6)
+    text = brief()
+    if not text:
+        return "LinkedIn: I can't read the brief (memory key missing), so no drafts this time."
+    have = {(p["identity"], p["day"]) for p in posts()}
+    recent = [p.get("hook", "") for p in posts()[-40:]]
+    from . import pa
+
+    notes, playbook, made = pa.notes_text(), _playbook(), 0
+    for ident, days in slots(start, end).items():
+        days = [d for d in days if (ident, d.isoformat()) not in have]
+        if not days:
+            continue
+        idn = IDENTITIES[ident]
+        try:
+            out = llm.ask_json(WRITE.format(n=len(days), label=idn["label"], dates=", ".join(d.strftime("%a %d %b")
+                               for d in days), brief=brief_for(ident, text)[:6000], notes=notes, playbook=playbook,
+                               recent="; ".join(r for r in recent if r)[:1200] or "none"), max_tokens=6000)
+        except Exception as e:  # noqa: BLE001
+            log.warning("LinkedIn plan for one account failed: %s", e)
+            continue
+        for d, item in zip(days, (out or {}).get("posts") or []):
+            body = _clean(item.get("text", ""))
+            if not body:
+                continue
+            save_post({"id": f"{d:%m%d}{idn['code']}", "identity": ident, "day": d.isoformat(), "time": idn["time"],
+                       "hook": str(item.get("hook") or body.split("\n")[0])[:160], "text": body,
+                       "pillar": item.get("pillar", ""), "funnel": item.get("funnel", ""),
+                       "cta": item.get("cta", ""), "creative": item.get("creative", ""),
+                       "flags": check(body, ident, text), "status": "draft", "hash": _hash(body),
+                       "approved_hash": "", "reviewed": False})
+            made += 1
+    _put(f"li:plan:{_monday(start).isoformat()}", 1)
+    log.info("LinkedIn: %d drafts written", made)
+    return f"LinkedIn: {made} drafts written for {start:%d %b} - {end:%d %b}." if made else \
+        "LinkedIn: nothing new to write (the week is already planned, or the brain was busy)."
+
+
+# ---------------------------------------------------------------- review + approvals
+
+def _card(p: dict) -> fmt.Html:
+    idn = IDENTITIES[p["identity"]]
+    flags = "".join(f"\n⚠️ {fmt.esc(f)}" for f in p.get("flags") or [])
+    extra = f"\n🎨 {fmt.esc(p['creative'])}" if p.get("creative") else ""
+    return fmt.Html(f"🔗 <b>LinkedIn draft {p['id']}</b> · {fmt.esc(idn['label'])}\n"
+                    f"🗓 {datetime.fromisoformat(p['day']):%a %d %b} at {p['time']} IST{flags}\n\n"
+                    f"{fmt.esc(p['text'])}{extra}\n\n<i>Change it: /li rewrite {p['id']}: what to change</i>")
+
+
+def review(now: datetime | None = None) -> int:
+    """Send drafts due for the owner's eyes: today's at once, tomorrow's from 18:00 IST."""
+    now = now or datetime.now(IST)
+    today = now.date().isoformat()
+    tomorrow = (now.date() + timedelta(days=1)).isoformat()
+    due = [p for p in posts() if p["status"] == "draft" and not p.get("reviewed")
+           and (p["day"] == today or (p["day"] == tomorrow and now.hour >= 18))]
+    for p in due:
+        telegram.send(_card(p), buttons=[[("✅ Approve", f"li:ok:{p['id']}"), ("❌ Skip", f"li:skip:{p['id']}")]])
+        p["reviewed"] = True
+        save_post(p)
+    clean = [p for p in due if not p.get("flags")]
+    if len(clean) > 1:
+        day = max(p["day"] for p in clean)
+        telegram.send(f"{len(clean)} of these drafts have no warnings.",
+                      buttons=[[(f"✅ Approve all {len(clean)} clean", f"li:okall:{day.replace('-', '')}")]])
+    return len(due)
+
+
+def approve(pid: str) -> str:
+    p = get_post(pid)
+    if not p:
+        return f"I can't find LinkedIn draft {pid}."
+    if p["status"] in ("posted", "manual_sent"):
+        return f"Draft {pid} is already out."
+    p.update(status="approved", approved_hash=_hash(p["text"]))
+    save_post(p)
+    when = f"{datetime.fromisoformat(p['day']):%a %d %b} at {p['time']} IST"
+    how = "I'll post it" if _can_api(p) else "I'll send it to you ready to paste"
+    return f"✅ Approved {pid}. {how} on {when}."
+
+
+def approve_all(day: str) -> str:
+    day = f"{day[:4]}-{day[4:6]}-{day[6:]}" if len(day) == 8 else day
+    ok = [p for p in posts() if p["status"] == "draft" and p.get("reviewed") and not p.get("flags") and p["day"] <= day]
+    for p in ok:
+        p.update(status="approved", approved_hash=_hash(p["text"]))
+        save_post(p)
+    return f"✅ Approved {len(ok)} clean draft{'s' if len(ok) != 1 else ''}. Flagged ones still wait for you."
+
+
+def skip(pid: str) -> str:
+    p = get_post(pid)
+    if not p:
+        return f"I can't find LinkedIn draft {pid}."
+    p["status"] = "skipped"
+    save_post(p)
+    return f"Skipped {pid}. Nothing goes out for that slot."
+
+
+def set_text(pid: str, text: str, ask: str = "") -> str | fmt.Html:
+    """The owner's own words, or a rewrite. Either way the approval is cleared: a new tap is needed."""
+    p = get_post(pid)
+    if not p:
+        return f"I can't find LinkedIn draft {pid}."
+    if p["status"] in ("posted", "manual_sent"):
+        return f"{pid} is already out; edit it on LinkedIn."
+    if ask:
+        out = llm.ask_json(REWRITE.format(label=IDENTITIES[p["identity"]]["label"], ask=ask[:500],
+                                          brief=brief_for(p["identity"])[:5000], text=p["text"]), max_tokens=2500)
+        text = _clean((out or {}).get("text", ""))
+        if not text:
+            return "The writer didn't answer; try again in a minute."
+    p.update(text=text, hash=_hash(text), approved_hash="", status="draft", reviewed=True,
+             flags=check(text, p["identity"], brief()), hook=text.split("\n")[0][:160])
+    save_post(p)
+    telegram.send(_card(p), buttons=[[("✅ Approve", f"li:ok:{pid}"), ("❌ Skip", f"li:skip:{pid}")]])
+    return f"Updated {pid}. It needs your ✅ again."
+
+
+# ---------------------------------------------------------------- publishing
+
+def _token_days_left(now: datetime) -> int | None:
+    exp = os.environ.get("LINKEDIN_TOKEN_EXPIRES", "").strip()
+    try:
+        return (date.fromisoformat(exp[:10]) - now.date()).days
+    except ValueError:
+        return None
+
+
+def _token_ok(now: datetime | None = None) -> bool:
+    tok = os.environ.get("LINKEDIN_TOKEN", "").strip()
+    if not tok or _get("li:token_bad") == _hash(tok):
+        return False
+    left = _token_days_left(now or datetime.now(IST))
+    return left is None or left >= 0
+
+
+def _can_api(p: dict) -> bool:
+    return IDENTITIES[p["identity"]]["kind"] == "member" and _token_ok()
+
+
+def _api_post(text: str) -> dict:
+    from .growth.platforms import linkedin as li
+
+    return li.post(None, text, {})
+
+
+def _manual(p: dict, why: str = "") -> None:
+    idn = IDENTITIES[p["identity"]]
+    where = ("on your profile" if idn["kind"] == "member"
+             else f"as the {idn['label'].replace(' page', '')} page (LinkedIn → your page → Create a post)")
+    telegram.send(fmt.Html(f"📌 <b>Post {p['id']} now</b> {fmt.esc(where)}.{(' ' + fmt.esc(why)) if why else ''}\n"
+                           f"Tap the text to copy it, open LinkedIn, paste, post, then tap Posted.\n\n"
+                           f"<pre>{fmt.esc(p['text'])}</pre>"),
+                  buttons=[[("📋 Open LinkedIn", SHARE_URL)],
+                           [("✅ Posted", f"li:done:{p['id']}"), ("❌ Skip", f"li:skip:{p['id']}")]])
+    p["status"] = "manual_sent"
+    save_post(p)
+
+
+def publish(now: datetime | None = None) -> int:
+    """Approved posts whose time has come. Edited after approval -> back to draft. Missed days -> missed."""
+    now = now or datetime.now(IST)
+    if paused():
+        return 0
+    today, hm, n = now.date().isoformat(), now.strftime("%H:%M"), 0
+    for p in posts():
+        if p["status"] != "approved":
+            continue
+        if p["day"] < today:
+            p["status"] = "missed"
+            save_post(p)
+            continue
+        if p["day"] > today or p["time"] > hm or now.hour >= 22:
+            continue
+        if p.get("approved_hash") != _hash(p["text"]):  # changed after the tap: never post unapproved words
+            p.update(status="draft", reviewed=False)
+            save_post(p)
+            continue
+        if not _can_api(p):
+            _manual(p)
+            n += 1
+            continue
+        try:
+            res = _api_post(p["text"])
+            p.update(status="posted", url=res.get("url", ""), posted_at=now.isoformat(timespec="minutes"))
+            save_post(p)
+            telegram.send(fmt.Html(f"🔗 Posted {p['id']} on your LinkedIn profile."),
+                          buttons=[[("Open it", res["url"])]] if str(res.get("url", "")).startswith("https://") else None)
+        except Exception as e:  # noqa: BLE001
+            status = getattr(e, "status", 0)
+            if status == 401:
+                _put("li:token_bad", _hash(os.environ.get("LINKEDIN_TOKEN", "")))
+                telegram.send("🔑 LinkedIn signed Diablo out (the token expired or was revoked). Posts come to you "
+                              "ready to paste until you run, on your PC:  python scripts/linkedin-auth.py")
+            log.warning("LinkedIn post failed (%s)", status or type(e).__name__)
+            _manual(p, "The API refused it, so it's over to you this time.")
+        n += 1
+    return n
+
+
+def done(pid: str) -> str:
+    p = get_post(pid)
+    if not p:
+        return f"I can't find {pid}."
+    p.update(status="posted", posted_at=datetime.now(IST).isoformat(timespec="minutes"))
+    save_post(p)
+    return f"🔗 Noted: {pid} is live. Reply to every comment in the first hour if you can (it helps reach)."
+
+
+def token_reminder(now: datetime) -> None:
+    left = _token_days_left(now)
+    if left is None or not os.environ.get("LINKEDIN_TOKEN"):
+        return
+    exp = os.environ.get("LINKEDIN_TOKEN_EXPIRES", "")[:10]
+    for limit in (10, 3):
+        if left <= limit and _flag(f"li:exp{limit}:{exp}"):
+            telegram.send(f"🔑 Your LinkedIn sign-in for Diablo ends in {max(left, 0)} day(s) ({exp}). On your PC, "
+                          "run:  python scripts/linkedin-auth.py  (one click in the browser, then done).")
+            return
+
+
+# ---------------------------------------------------------------- prospects
+
+def prospect_for() -> list[str]:
+    raw = _get("li:prospect_for") or PROSPECT_DEFAULT
+    return [x for x in str(raw).split(",") if x in IDENTITIES and x != "personal"]
+
+
+def prospects() -> list[dict]:
+    return sorted(_rows("li:prospect:"), key=lambda x: x.get("found", ""))
+
+
+def _pid(company: str) -> str:
+    return hashlib.sha1(re.sub(r"[^a-z0-9]", "", company.lower()).encode()).hexdigest()[:8]
+
+
+def _known() -> set[str]:
+    seen = {re.sub(r"[^a-z0-9]", "", p["company"].lower()) for p in prospects()}
+    with db.connect() as conn:
+        for (raw,) in conn.execute("SELECT value FROM kv WHERE key LIKE 'client_room_sent:%'").fetchall():
+            seen |= {re.sub(r"[^a-z0-9]", "", n.lower()) for n in json.loads(raw or "[]")}
+    return seen
+
+
+def find_prospects(now: datetime | None = None) -> str:
+    now = now or datetime.now(IST)
+    text = brief()
+    s = sections(text)
+    from . import webtools
+
+    try:
+        from . import knowledge
+
+        dm = knowledge.excerpt("li-dm", 700)
+    except Exception:  # noqa: BLE001
+        dm = ""
+    sent = 0
+    for co in prospect_for():
+        known = _known()
+        try:
+            research = webtools.research(PROSPECT_QUERIES[co], per_query=4, read_top=1, page_chars=1800)
+            if research.startswith("(no results"):
+                continue
+            out = llm.ask_json(PROSPECT.format(company=IDENTITIES[co]["label"].replace(" page", ""),
+                                               icp=s.get(IDENTITIES[co]["icp"], {}).get("body", "")[:2500],
+                                               outreach=(s.get("19", {}).get("body", "") + "\n" + dm)[:3000],
+                                               research=research[:9000], skip=", ".join(sorted(known))[:600] or "none"),
+                               max_tokens=2500)
+        except Exception as e:  # noqa: BLE001
+            log.warning("LinkedIn prospects for one company failed: %s", type(e).__name__)
+            continue
+        for x in (out or {}).get("prospects", [])[:3]:
+            name = str(x.get("company") or "").strip()
+            key = re.sub(r"[^a-z0-9]", "", name.lower())
+            if not name or not key or key in known:
+                continue
+            known.add(key)
+            pr = {"id": _pid(name), "company": name, "who": str(x.get("who") or "Founder")[:60], "for": co,
+                  "signal": str(x.get("signal", ""))[:300], "url": str(x.get("url", ""))[:300],
+                  "note": str(x.get("note", ""))[:200], "follow1": str(x.get("follow1", ""))[:400],
+                  "follow2": str(x.get("follow2", ""))[:400], "status": "new", "found": now.date().isoformat(),
+                  "fu": 0}
+            _put(f"li:prospect:{pr['id']}", pr)
+            _send_prospect(pr)
+            sent += 1
+    log.info("LinkedIn: %d prospects found", sent)
+    return f"LinkedIn: {sent} new prospect{'s' if sent != 1 else ''} sent to you." if sent else \
+        "LinkedIn: no new prospects with a clear buying signal this time."
+
+
+def _send_prospect(pr: dict) -> None:
+    search = "https://www.linkedin.com/search/results/people/?keywords=" + quote(f"{pr['who']} {pr['company']}")
+    src = f"\n🔗 Source: {fmt.esc(pr['url'])}" if pr.get("url") else ""
+    telegram.send(fmt.Html(
+        f"🎯 <b>Prospect for {fmt.esc(IDENTITIES[pr['for']]['label'].replace(' page', ''))}</b>: "
+        f"{fmt.esc(pr['company'])}\n👤 Find: {fmt.esc(pr['who'])}\n📈 {fmt.esc(pr['signal'])}{src}\n\n"
+        f"Connection note (copy, edit, send from your own LinkedIn):\n<pre>{fmt.esc(pr['note'])}</pre>"),
+        buttons=[[("🔎 Find them on LinkedIn", search)],
+                 [("✅ I sent it", f"li:sent:{pr['id']}"), ("❌ Skip", f"li:pskip:{pr['id']}")]])
+
+
+def prospect_tap(kind: str, pid: str) -> str:
+    pr = _get(f"li:prospect:{pid}")
+    if not pr:
+        return "I can't find that prospect."
+    today = datetime.now(IST).date().isoformat()
+    if kind == "sent":
+        pr.update(status="contacted", sent_at=today)
+        msg = f"Logged. I'll remind you to follow up with {pr['company']} in {FU_DAYS[0]} days if they don't reply."
+    elif kind == "pskip":
+        pr["status"] = "skipped"
+        msg = f"Skipped {pr['company']}."
+    elif kind == "fu":
+        pr.update(fu=pr.get("fu", 0) + 1, fu_at=today)
+        if pr["fu"] >= 2:
+            pr["status"] = "closed"
+        msg = "Follow-up logged." + (" That was the last one: closed." if pr["status"] == "closed" else "")
+    elif kind == "rep":
+        pr["status"] = "responded"
+        msg = (f"🎉 {pr['company']} replied. Over to you: qualify the need (budget, who decides, timing), "
+               "and tell me /ceo linkedin: <what they said> if you want a reply drafted.")
+    else:  # close
+        pr["status"] = "closed"
+        msg = f"Closed {pr['company']}. No more follow-ups."
+    _put(f"li:prospect:{pid}", pr)
+    return msg
+
+
+def follow_ups(now: datetime) -> int:
+    n = 0
+    for pr in prospects():
+        if pr.get("status") != "contacted" or not pr.get("sent_at"):
+            continue
+        age = (now.date() - date.fromisoformat(pr["sent_at"])).days
+        step = pr.get("fu", 0)
+        if step >= len(FU_DAYS) or age < FU_DAYS[step] or not _flag(f"li:fu{step}:{pr['id']}"):
+            continue
+        text = pr.get("follow1" if step == 0 else "follow2") or ""
+        last = " (the last one; after this I close it)" if step == 1 else ""
+        telegram.send(fmt.Html(f"⏰ Follow up with {fmt.esc(pr['company'])} ({fmt.esc(pr['who'])}){last}. "
+                               f"Only if they haven't replied:\n<pre>{fmt.esc(text)}</pre>"),
+                      buttons=[[("✅ Sent it", f"li:fu:{pr['id']}"), ("💬 They replied", f"li:rep:{pr['id']}")],
+                               [("🛑 Close", f"li:close:{pr['id']}")]])
+        n += 1
+    return n
+
+
+# ---------------------------------------------------------------- jobs + status
+
+def _dispatch(topic: str) -> bool:
+    import requests
+
+    tok, repo = os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
+    if not (tok and repo):
+        return False
+    try:
+        r = requests.post(f"https://api.github.com/repos/{repo}/actions/workflows/manual.yml/dispatches",
+                          timeout=30, json={"ref": "main", "inputs": {"job": "linkedin", "topic": topic}},
+                          headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"})
+        return r.status_code == 204
+    except Exception as e:  # noqa: BLE001
+        log.warning("Couldn't start the LinkedIn %s job: %s", topic, e)
+        return False
+
+
+def _start(topic: str) -> None:
+    """Long work (writing a week, web research) runs in its own job; inline when no job can be started."""
+    if not _dispatch(topic):
+        run(topic)
+
+
+def tick(now: datetime | None = None) -> str | None:
+    """From the 30-minute check. Cheap unless something is due."""
+    now = now or datetime.now(IST)
+    ensure_company()
+    did = []
+    if _flag("li:opened"):
+        telegram.send(open_message())
+    if paused():
+        return None
+    monday = _monday(now.date())
+    if now.weekday() == 6 and now.hour >= 17:  # Sunday evening: next week
+        if _flag(f"li:plan_started:{monday + timedelta(days=7)}"):
+            _start("plan")
+            did.append("plan")
+    elif not _get(f"li:plan:{monday}") and _flag(f"li:plan_started:{monday}"):  # first run, or a missed Sunday
+        _start("plan")
+        did.append("plan")
+    if review(now):
+        did.append("review")
+    if publish(now):
+        did.append("publish")
+    if now.weekday() in (0, 2, 4) and now.hour >= 11 and _flag(f"li:prosp:{now.date()}"):
+        _start("prospects")
+        did.append("prospects")
+    if follow_ups(now):
+        did.append("follow-ups")
+    token_reminder(now)
+    if now.weekday() == 5 and now.hour >= 18 and _flag(f"li:week:{now.date()}"):
+        telegram.send(fmt.Html(status(now)))
+        _log_company(now)
+    return f"LinkedIn: {', '.join(did)}" if did else None
+
+
+def _log_company(now: datetime) -> None:
+    from . import companies
+
+    c = companies.find(COMPANY_ID)
+    if c:
+        c.setdefault("log", []).append({"day": now.date().isoformat(), "text": _summary(now)})
+        c["log"] = c["log"][-30:]
+        companies.save(c)
+
+
+def _summary(now: datetime) -> str:
+    week = (now.date() - timedelta(days=6)).isoformat()
+    ps = [p for p in posts() if p["day"] >= week and p["day"] <= now.date().isoformat()]
+    out = sum(p["status"] in ("posted", "manual_sent") for p in ps)
+    pr = prospects()
+    return (f"{out}/{len(ps)} planned posts out this week; prospects: {sum(x['status'] == 'contacted' for x in pr)} "
+            f"contacted, {sum(x['status'] == 'responded' for x in pr)} replied")
+
+
+def status(now: datetime | None = None) -> str:
+    now = now or datetime.now(IST)
+    today = now.date().isoformat()
+    ps = posts()
+    up = [p for p in ps if p["day"] >= today and p["status"] in ("draft", "approved")][:8]
+    pr = prospects()
+    conn = ("✅ your profile posts automatically" if _token_ok(now) else
+            "⏳ not connected yet: posts come to you ready to paste (run scripts/linkedin-auth.py once)")
+    left = _token_days_left(now)
+    lines = [f"🔗 <b>LinkedIn office</b> · CEO Shion{' · ⏸ PAUSED' if paused() else ''}",
+             f"Profile API: {conn}" + (f" ({left} days left)" if left is not None and _token_ok(now) else ""),
+             f"Posts: {sum(p['status'] == 'posted' for p in ps)} posted, "
+             f"{sum(p['status'] == 'manual_sent' for p in ps)} sent to you, "
+             f"{sum(p['status'] == 'approved' for p in ps)} approved, {sum(p['status'] == 'draft' for p in ps)} drafts",
+             f"Prospects ({', '.join(prospect_for())}): {sum(x['status'] == 'new' for x in pr)} new, "
+             f"{sum(x['status'] == 'contacted' for x in pr)} contacted, {sum(x['status'] == 'responded' for x in pr)} "
+             f"replied"]
+    if up:
+        lines.append("\nNext:")
+        lines += [f"• {p['id']} {datetime.fromisoformat(p['day']):%a} {p['time']} {fmt.esc(IDENTITIES[p['identity']]['label'])}"
+                  f" · {p['status']}{' ⚠️' if p.get('flags') else ''}" for p in up]
+    lines.append("\n/li plan · /li show &lt;id&gt; · /li rewrite &lt;id&gt;: … · /li edit &lt;id&gt;: text · "
+                 "/li pause · /li resume · /li prospects · /li for offdefault,stay,socialhouse")
+    return "\n".join(lines)
+
+
+def open_message() -> fmt.Html:
+    return fmt.Html(
+        "🔗 <b>New company: LinkedIn AI Agent</b>. CEO: <b>Shion</b>, Chief LinkedIn Officer.\n\n"
+        "<b>Before</b>: LinkedIn was all manual: no plan, no drafts, no prospect list.\n"
+        "<b>After</b>: every Sunday Shion writes the week's posts for you + OFFDEFAULT, Social House, StayEdge, "
+        "SnoutSync and SOL (about 16 a week to start). You tap ✅ on each. Your profile posts by itself once "
+        "you connect it; page posts come to you ready to paste (LinkedIn needs a review before apps can post "
+        "to pages). Mon/Wed/Fri: prospects for OFFDEFAULT and StayEdge from public research, with a note you "
+        "send yourself, and follow-up reminders.\n\n"
+        "Nothing goes public without your tap. /li shows the office.")
+
+
+def command(arg: str) -> str | fmt.Html:
+    arg = (arg or "").strip()
+    head, _, rest = arg.partition(":")  # button taps: ok:<id>, skip:<id>, done:<id>, okall:<day>, sent:<pid>, ...
+    if head in ("ok", "skip", "done", "okall", "sent", "pskip", "fu", "rep", "close") and rest and " " not in head:
+        return {"ok": approve, "skip": skip, "done": done, "okall": approve_all}.get(
+            head, lambda r: prospect_tap(head, r))(rest.strip())
+    word, _, rest = arg.partition(" ")
+    word = word.lower()
+    if word == "plan":
+        _start("plan")
+        return "Shion is writing the week's LinkedIn drafts. They come to you on the day (tomorrow's after 6 pm)."
+    if word in ("prospects", "prospect"):
+        _start("prospects")
+        return "Shion is researching prospects now (public web only). They'll come to you one by one."
+    if word == "pause":
+        _put("li:paused", 1)
+        return "⏸ LinkedIn paused: nothing is drafted, sent or posted until /li resume."
+    if word == "resume":
+        _put("li:paused", 0)
+        return "▶️ LinkedIn resumed."
+    if word == "for":
+        picked = [x.strip().lower() for x in rest.split(",") if x.strip().lower() in IDENTITIES and x.strip() != "personal"]
+        if not picked:
+            return "Say which companies: /li for offdefault,stay,socialhouse,snout,sol"
+        _put("li:prospect_for", ",".join(picked))
+        return f"Prospect research now covers: {', '.join(picked)}."
+    if word in ("rewrite", "edit"):
+        pid, _, body = rest.partition(":")
+        pid, body = pid.strip(), body.strip()
+        if not (pid and body):
+            return f"Use: /li {word} <id>: {'what to change' if word == 'rewrite' else 'the full new text'}"
+        return set_text(pid, "", ask=body) if word == "rewrite" else set_text(pid, body)
+    if word == "show":
+        p = get_post(rest.strip())
+        if not p:
+            return "Use: /li show <id> (ids are in /li)."
+        telegram.send(_card(p), buttons=[[("✅ Approve", f"li:ok:{p['id']}"), ("❌ Skip", f"li:skip:{p['id']}")]])
+        return f"That's {p['id']} ({p['status']})."
+    return fmt.Html(status())
+
+
+def run(topic: str = "") -> str:
+    """Manual job `linkedin` (topic plan | prospects | tick)."""
+    topic = (topic or "").strip().lower()
+    if topic == "plan":
+        msg = plan()
+        review()
+        telegram.send(msg)
+        return msg
+    if topic == "prospects":
+        msg = find_prospects()
+        if msg.startswith("LinkedIn: no"):
+            telegram.send(msg)
+        return msg
+    return tick() or "nothing due"

@@ -308,6 +308,28 @@ A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
   (`UNSLOTTED_GAP_H`, kv `last_post_at`) from the post time until 23:00.
 - Paper trade notes and the scorecard show profit in rupees (each sale, account total, holdings so far).
 
+## LinkedIn AI Agent (built 7 Dec 2026, owner's confidential brief)
+- Company `linkedin` (settings: public line only; CEO **Shion**, Chief LinkedIn Officer). The brief is encrypted with
+  the memory key in `config/linkedin_brief.enc` (`# NN.` sections, `## ` sub-headings per identity); NEVER commit it
+  as text (repo is public). The private record is `paused` so the generic CEO tick skips it: `linkedin.tick()` (in
+  `ceo.hourly`) is Shion's work.
+- `diablo/linkedin.py`: 6 identities (founder profile + OFFDEFAULT, Social House, StayEdge, SnoutSync, SOL pages),
+  calibration volume ~16/week. Sunday 17:00 IST (or `/li plan`, manual job `linkedin` topic plan): week of drafts
+  (kv `li:post:<MMDD><code>`), `check()` flags numbers not in the brief, stories, prices, guarantees, SnoutSync
+  "available". Drafts for today (+ tomorrow after 18:00) go to Telegram with `li:ok`/`li:skip`; Approve all only
+  for unflagged. Publish at the slot time: profile via `growth/platforms/linkedin.post` when `LINKEDIN_TOKEN` works,
+  else and ALWAYS for pages (Community Management API needs LinkedIn's review) a ready-to-paste message + `li:done`.
+  Text changed after approval -> back to draft (`approved_hash`). 401 -> owner told once (kv `li:token_bad`).
+  Expiry reminders from `LINKEDIN_TOKEN_EXPIRES` (10 and 3 days). `/li pause|resume` stops everything.
+- Prospects Mon/Wed/Fri 11:00 (manual job `linkedin` topic prospects): public web research only (webtools), never
+  LinkedIn scraping/bots/cookies; a company + ROLE (no guessed names), signal + source, connection note, LinkedIn
+  search button; owner sends it himself; follow-up reminders day 5 and 14, then closed. Deduped against
+  `client_room_sent:*`. `/li for offdefault,stay,socialhouse` picks companies (default offdefault,stay).
+- Owner's login: `python scripts/linkedin-auth.py` (localhost:8765 callback, scopes openid profile w_member_social,
+  sets secrets LINKEDIN_TOKEN, LINKEDIN_PERSON_URN, LINKEDIN_TOKEN_EXPIRES via gh; app id/secret only in
+  `~/.diablo/linkedin_app.json`). Tokens last 60 days, no refresh for normal apps.
+- Setup guide for the owner: `D:\Claude code\Projects\linkedin-setup-guide.md` (outside the repo: confidential).
+
 ## Status on 1 Dec 2026 and what's next
 Done: all agents live, instant taps on, Calendly in, Ultima on (Gumroad), Search Console verified, affiliate
 desk built (Make, ElevenLabs, beehiiv joined; n8n, Descript, Lovable applied), plugins added (FreeLLMAPI backup

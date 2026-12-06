@@ -390,6 +390,7 @@ tempest:
     - {id: offdefault, name: Offdefault, ceo: Luminous, goal: "first client projects", unit: clients, current: 0, target: 5, what: "technology and product engineering studio (offdefault.in)"}
     - {id: snout, name: SnoutSync, ceo: Milim, goal: "launch in 5 cities, Jan 2027", unit: verified businesses, current: 0, target: 500, what: "verified pet network, South India"}
     - {id: stay, name: StayEdge, ceo: Shuna, goal: "first 10 paying hosts", unit: customers, current: 0, target: 10, what: "Airbnb listing optimisation consultancy (www.stayedge.co.in)"}
+    - {id: linkedin, name: LinkedIn AI Agent, ceo: Shion, goal: "LinkedIn -> qualified leads and paying clients", unit: qualified opportunities, current: 0, target: 10, what: "AI-run LinkedIn department for the founder and 5 company pages (Shion, Chief LinkedIn Officer)"}
 
 engineer:
   claude_runs_per_day: 3   # the owner's Claude subscription: only for retries, at most this many runs a day

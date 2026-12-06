@@ -770,6 +770,10 @@ def handle_action(a: dict, done: list) -> None:
         from . import paperlab
 
         telegram.send(paperlab.command(str(a.get("arg") or "")))
+    elif t == "li":  # LinkedIn AI Agent (Shion): /li [plan|pause|resume|rewrite|...] and its buttons (li:ok:<id>, ...)
+        from . import linkedin
+
+        telegram.send(linkedin.command(str(a.get("arg") or "")))
     elif t == "agency":  # Offdefault's AI website agency
         from . import website_agency
 
@@ -958,6 +962,14 @@ def hourly() -> dict:
             done.append(line)
     except Exception as e:  # noqa: BLE001
         log.warning("Paper lab failed: %s", e)
+    try:  # LinkedIn AI Agent: weekly drafts, the owner's taps, posting, prospects, follow-up reminders
+        from . import linkedin
+
+        line = linkedin.tick()
+        if line:
+            done.append(line)
+    except Exception as e:  # noqa: BLE001
+        log.warning("LinkedIn office failed: %s", e)
     try:  # Diablo's daily growth moves for Tempest, each waiting for the owner's tap
         from . import strategist
 

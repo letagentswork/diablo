@@ -1,0 +1,214 @@
+"""LinkedIn AI Agent (Shion): never posts without the owner's tap, edits need a new tap, pause stops everything,
+company pages always go to the owner, no token -> ready-to-paste, 401 told once, prospects deduped, QC flags."""
+from datetime import date, datetime
+
+import pytest
+
+from diablo import db as dbmod
+from diablo import linkedin as li
+
+IST = li.IST
+BRIEF = """# 02. FOUNDER
+Sanjay Stephen. Voice: casual.
+# 03. IDENTITIES
+## Identity 03 — OFFDEFAULT
+Technology studio.
+## Identity 01 — Personal Brand
+Founder hub.
+# 06. PILLARS AND TRANSPARENCY
+GREEN routine.
+# 12. OFFDEFAULT ICP
+SMEs 10-200 staff.
+# 15. STAYEDGE ICP
+Starter Growth Rs 4,999/month.
+# 19. OUTREACH
+Hey [Name]
+"""
+
+
+@pytest.fixture(autouse=True)
+def mem(tmp_path, monkeypatch):
+    monkeypatch.setattr(dbmod, "DB_PATH", tmp_path / "t.db")
+    with dbmod.connect():
+        pass
+    sent = []
+    monkeypatch.setattr(li.telegram, "send", lambda text, buttons=None: sent.append((str(text), buttons)))
+    monkeypatch.setattr(li, "brief", lambda: BRIEF)
+    monkeypatch.setattr(li, "_dispatch", lambda topic: True)
+    return sent
+
+
+def make(pid="1208p", ident="personal", day="2026-12-08", time="09:00", text="A useful post.", **kw):
+    p = {"id": pid, "identity": ident, "day": day, "time": time, "hook": text, "text": text, "flags": [],
+         "status": "draft", "hash": li._hash(text), "approved_hash": "", "reviewed": True, **kw}
+    return li.save_post(p)
+
+
+AT = datetime(2026, 12, 8, 9, 30, tzinfo=IST)
+
+
+def test_brief_sections_pick_the_right_identity():
+    part = li.brief_for("offdefault", BRIEF)
+    assert "Technology studio" in part and "SMEs 10-200" in part and "Founder hub" not in part
+    assert "Sanjay Stephen" in part  # founder + transparency always included
+
+
+def test_nothing_is_posted_without_approval(mem, monkeypatch):
+    calls = []
+    monkeypatch.setattr(li, "_api_post", lambda text: calls.append(text) or {"url": "https://x"})
+    monkeypatch.setenv("LINKEDIN_TOKEN", "t")
+    make()
+    assert li.publish(AT) == 0 and not calls and li.get_post("1208p")["status"] == "draft"
+    li.approve("1208p")
+    assert li.publish(AT) == 1 and calls == ["A useful post."]
+    assert li.get_post("1208p")["status"] == "posted"
+
+
+def test_edit_after_approval_needs_a_new_tap(monkeypatch):
+    calls = []
+    monkeypatch.setattr(li, "_api_post", lambda text: calls.append(text) or {"url": ""})
+    monkeypatch.setenv("LINKEDIN_TOKEN", "t")
+    make()
+    li.approve("1208p")
+    li.set_text("1208p", "Owner's new words.")
+    assert li.get_post("1208p")["status"] == "draft"
+    p = li.get_post("1208p")  # even a silent change to an approved post's text is caught
+    p.update(status="approved", approved_hash=li._hash("A useful post."))
+    li.save_post(p)
+    li.publish(AT)
+    assert not calls and li.get_post("1208p")["status"] == "draft"
+
+
+def test_pause_stops_posting(monkeypatch):
+    monkeypatch.setattr(li, "_api_post", lambda text: pytest.fail("posted while paused"))
+    monkeypatch.setenv("LINKEDIN_TOKEN", "t")
+    make()
+    li.approve("1208p")
+    li.command("pause")
+    assert li.publish(AT) == 0 and li.tick(AT) is None
+    li.command("resume")
+    assert li.paused() is False
+
+
+def test_company_pages_always_go_to_the_owner(mem, monkeypatch):
+    monkeypatch.setattr(li, "_api_post", lambda text: pytest.fail("pages can't use the member API"))
+    monkeypatch.setenv("LINKEDIN_TOKEN", "t")
+    make(pid="1208o", ident="offdefault", time="09:00")
+    li.approve("1208o")
+    li.publish(AT)
+    assert li.get_post("1208o")["status"] == "manual_sent"
+    text, buttons = mem[-1]
+    assert "A useful post." in text and buttons[0][0][1].startswith("https://")
+
+
+def test_no_token_means_ready_to_paste(mem):
+    make()
+    li.approve("1208p")
+    li.publish(AT)
+    assert li.get_post("1208p")["status"] == "manual_sent"
+
+
+def test_a_401_is_told_once_and_falls_back(mem, monkeypatch):
+    from diablo.growth.platforms.base import PlatformError
+
+    def refuse(text):
+        raise PlatformError("linkedin", 401, "expired")
+
+    monkeypatch.setattr(li, "_api_post", refuse)
+    monkeypatch.setenv("LINKEDIN_TOKEN", "t")
+    make()
+    make(pid="1208x", text="Second post.")
+    li.approve("1208p")
+    li.publish(AT)
+    li.approve("1208x")
+    li.publish(AT)
+    told = [t for t, _ in mem if "signed Diablo out" in t]
+    assert len(told) == 1
+    assert li.get_post("1208p")["status"] == li.get_post("1208x")["status"] == "manual_sent"
+
+
+def test_missed_days_are_not_posted_late(monkeypatch):
+    make(day="2026-12-07")
+    li.approve("1208p")
+    li.publish(AT)
+    assert li.get_post("1208p")["status"] == "missed"
+
+
+def test_quality_check_flags_invented_numbers_and_stories():
+    f = li.check("We helped 37 hosts get 212% more bookings.", "stay", BRIEF)
+    assert any("numbers not in the brief" in x for x in f) and any("personal story" in x for x in f)
+    assert li.check("5 mistakes hosts make with listing titles.", "stay", BRIEF) == []
+    assert any("price" in x for x in li.check("Starter is Rs 4,999/month.", "stay", BRIEF))
+    assert any("pre-launch" in x for x in li.check("SnoutSync is available now!", "snout", BRIEF))
+
+
+def test_approve_all_skips_flagged_drafts():
+    make(pid="a")
+    make(pid="b", flags=["numbers not in the brief: 37"])
+    li.command("okall:20261208")
+    assert li.get_post("a")["status"] == "approved" and li.get_post("b")["status"] == "draft"
+
+
+def test_plan_writes_drafts_and_review_sends_them(mem, monkeypatch):
+    monkeypatch.setattr(li.llm, "ask_json", lambda prompt, **k: {"posts": [
+        {"hook": "Hook", "text": "**Bold** idea.\nLine two.", "pillar": "AI"} for _ in range(5)]})
+    monkeypatch.setattr("diablo.pa.notes_text", lambda: "")
+    msg = li.plan(datetime(2026, 12, 7, 8, 0, tzinfo=IST))
+    ps = li.posts()
+    assert "drafts written" in msg and ps and all(p["status"] == "draft" for p in ps)
+    assert all("**" not in p["text"] for p in ps)
+    assert {p["identity"] for p in ps} == set(li.IDENTITIES)
+    assert li.review(datetime(2026, 12, 7, 8, 0, tzinfo=IST)) == sum(p["day"] == "2026-12-07" for p in ps)
+    assert li.plan(datetime(2026, 12, 7, 9, 0, tzinfo=IST)).startswith("LinkedIn: nothing new")
+
+
+def test_prospects_are_deduped_and_followed_up(mem, monkeypatch):
+    import json
+
+    monkeypatch.setattr("diablo.webtools.research", lambda q, **k: "[1] Acme - https://acme.in\n    hiring ops")
+    monkeypatch.setattr(li.llm, "ask_json", lambda prompt, **k: {"prospects": [
+        {"company": "Acme Pvt Ltd", "who": "Founder", "signal": "hiring ops", "url": "https://acme.in",
+         "note": "Hi, saw Acme is growing.", "follow1": "Just following up.", "follow2": "Closing the loop."},
+        {"company": "Old Friend Homestay", "who": "Owner", "signal": "x", "url": "", "note": "Hi"}]})
+    with dbmod.connect() as conn:
+        dbmod.kv_set(conn, "client_room_sent:stay", json.dumps(["old friend homestay"]))
+    li.find_prospects(datetime(2026, 12, 7, 11, 0, tzinfo=IST))
+    pr = li.prospects()
+    assert [p["company"] for p in pr] == ["Acme Pvt Ltd"]  # once, and never one the client room already sent
+    pid = pr[0]["id"]
+    li.command(f"sent:{pid}")
+    p = li._get(f"li:prospect:{pid}")
+    p["sent_at"] = "2026-12-01"
+    li._put(f"li:prospect:{pid}", p)
+    assert li.follow_ups(datetime(2026, 12, 7, 12, 0, tzinfo=IST)) == 1
+    assert li.follow_ups(datetime(2026, 12, 7, 12, 30, tzinfo=IST)) == 0  # reminded once
+    li.command(f"fu:{pid}")
+    li.command(f"rep:{pid}")
+    assert li._get(f"li:prospect:{pid}")["status"] == "responded"
+
+
+def test_first_tick_opens_the_office_and_starts_a_plan(mem, monkeypatch):
+    started = []
+    monkeypatch.setattr(li, "_dispatch", lambda topic: started.append(topic) or True)
+    li.tick(datetime(2026, 12, 7, 8, 0, tzinfo=IST))
+    assert any("New company: LinkedIn AI Agent" in t for t, _ in mem)
+    assert started == ["plan"]
+    li.tick(datetime(2026, 12, 7, 8, 30, tzinfo=IST))
+    assert started == ["plan"]
+
+
+def test_token_expiry_reminders(mem, monkeypatch):
+    monkeypatch.setenv("LINKEDIN_TOKEN", "t")
+    monkeypatch.setenv("LINKEDIN_TOKEN_EXPIRES", "2026-12-15")
+    li.token_reminder(datetime(2026, 12, 7, 9, 0, tzinfo=IST))
+    li.token_reminder(datetime(2026, 12, 8, 9, 0, tzinfo=IST))
+    li.token_reminder(datetime(2026, 12, 13, 9, 0, tzinfo=IST))
+    assert sum("sign-in for Diablo ends" in t for t, _ in mem) == 2
+    assert li._token_ok(datetime(2026, 12, 16, 9, 0, tzinfo=IST)) is False
+
+
+def test_tap_routing_reaches_the_module():
+    from diablo import telegram
+
+    assert telegram.text_action("/li plan") == {"type": "li", "arg": "plan"}
+    assert date(2026, 12, 7).weekday() == 0

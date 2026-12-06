@@ -49,7 +49,7 @@ def test_office_adds_vitals_and_companies(sent):
     o = pa.office()
     senna = next(a for a in o["agents"] if a["key"] == "senna")
     assert senna["vital"] == "dying" and "boom" in senna["last_error"]
-    assert len(o["tempest"]) == 6
+    assert len(o["tempest"]) == 7
     assert pa.vital_of("working", {"fails": 1}) == "at_risk" and pa.vital_of("idle", {}) == "idle"
 
 

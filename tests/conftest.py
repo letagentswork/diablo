@@ -9,7 +9,8 @@ LIVE = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "GITHUB_TOKEN", "GITHUB_REPOSI
         "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "DIABLO_DB_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "NTFY_TOPIC",
         "DISCORD_WEBHOOK_URL", "FREELLMAPI_KEYS", "GH_GUIDES_TOKEN", "GOOGLE_SA_JSON", "GOOGLE_REFRESH_TOKEN",
         "YT_REFRESH_TOKEN", "KIT_API_KEY", "GUMROAD_TOKEN", "THREADS_TOKEN", "BSKY_APP_PASSWORD",
-        "META_PAGE_TOKEN", "META_USER_TOKEN", "META_SHORT_LIVED_TOKEN", "TAP_UPDATE", "GITHUB_WORKFLOW")
+        "META_PAGE_TOKEN", "META_USER_TOKEN", "META_SHORT_LIVED_TOKEN", "TAP_UPDATE", "GITHUB_WORKFLOW",
+        "LINKEDIN_TOKEN", "LINKEDIN_PERSON_URN", "LINKEDIN_TOKEN_EXPIRES")
 
 
 @pytest.fixture(autouse=True)
@@ -29,3 +30,10 @@ def _no_settings_relay(monkeypatch, request):
 def _no_market_data(monkeypatch):
     """The paper trading lab never downloads real prices in tests (its own tests pass in made-up bars)."""
     monkeypatch.setattr("diablo.paperlab.fetch_all", lambda rng="2y": {})
+
+
+@pytest.fixture(autouse=True)
+def _no_linkedin_office(monkeypatch, request):
+    """The LinkedIn office stays out of other tests' 30-minute checks (its own tests drive it directly)."""
+    if not request.module.__name__.endswith("test_linkedin"):
+        monkeypatch.setattr("diablo.linkedin.tick", lambda now=None: None)

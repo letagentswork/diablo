@@ -51,6 +51,7 @@ jobs:
       COMMUNITY_CHAT_ID: ${{ secrets.COMMUNITY_CHAT_ID }}
       LINKEDIN_TOKEN: ${{ secrets.LINKEDIN_TOKEN }}
       LINKEDIN_PERSON_URN: ${{ secrets.LINKEDIN_PERSON_URN }}
+      LINKEDIN_TOKEN_EXPIRES: ${{ secrets.LINKEDIN_TOKEN_EXPIRES }}
       X_ACCESS_TOKEN: ${{ secrets.X_ACCESS_TOKEN }}
       NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
       DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}

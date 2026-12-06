@@ -57,6 +57,10 @@ ACTIONS = [
     {"cmd": "/skills", "arg": "", "does": "list Tempest's shared skills and tools"},
     {"cmd": "/paper", "arg": "<'' | backtest>", "does": "AI Trading Lab (NSE, fake money only, never real orders or "
      "advice): the paper account's scorecard, or test the rule on ~5 past years vs Nifty"},
+    {"cmd": "/li", "arg": "<'' | plan | prospects | pause | resume | show <id> | rewrite <id>: <change> | edit <id>: "
+     "<text> | for <companies>>", "does": "LinkedIn AI Agent (CEO Shion): office status; write the week's drafts now; "
+     "find prospects now (public web only); pause/resume all LinkedIn work; rewrite or replace a draft (needs a new "
+     "approval). Posts only after the owner's tap; company pages are posted by the owner (ready-to-paste message)"},
     {"cmd": "/clients", "arg": "<company>", "does": "run the client room for a company now: find its top 3 paying "
      "clients with proof and a first message (client-room-skill; runs weekly anyway)"},
     {"cmd": "/officer", "arg": "<company> [on|off <role>] or <company> <role>: <task>", "does": "show a company's "

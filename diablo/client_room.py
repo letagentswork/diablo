@@ -257,14 +257,14 @@ def run(c: dict) -> dict:
     return {"top": top, "leads": case.get("_found", len(room.get("leads") or []))}
 
 
-def _stamp(c: dict) -> str:
-    return datetime.now(timezone.utc).astimezone(IST).date().isoformat() if c["id"] in DAILY else _week()
+def _stamp(c: dict, now: datetime | None = None) -> str:
+    return (now or datetime.now(timezone.utc)).astimezone(IST).date().isoformat() if c["id"] in DAILY else _week()
 
 
-def mark(c: dict) -> None:
+def mark(c: dict, now: datetime | None = None) -> None:
     """Ran (or failed) for this period: not again until the next day (DAILY) or week."""
     with db.connect() as conn:
-        db.kv_set(conn, f"client_room:{c['id']}", _stamp(c))
+        db.kv_set(conn, f"client_room:{c['id']}", _stamp(c, now))
 
 
 def due(c: dict, now: datetime) -> bool:

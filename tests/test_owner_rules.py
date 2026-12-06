@@ -31,7 +31,7 @@ def test_client_room_daily_only_for_stayedge_and_offdefault():
     now = datetime(2026, 12, 5, 12, tzinfo=IST)  # a Saturday
     assert client_room.due({"id": "stay"}, now) and client_room.due({"id": "offdefault"}, now)
     assert not client_room.due({"id": "snout"}, now) and not client_room.due({"id": "sol"}, now)
-    client_room.mark({"id": "stay"})
+    client_room.mark({"id": "stay"}, now)
     assert not client_room.due({"id": "stay"}, now)
     assert not client_room.due({"id": "offdefault"}, now.replace(hour=9))
 
