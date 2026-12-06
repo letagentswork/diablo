@@ -323,7 +323,7 @@ def plan(now: datetime | None = None, start: date | None = None) -> str:
                                for d in days), brief=brief_for(ident, text)[:6000], notes=notes, playbook=playbook,
                                recent="; ".join(r for r in recent if r)[:1200] or "none"), max_tokens=6000)
         except Exception as e:  # noqa: BLE001
-            log.warning("LinkedIn plan for one account failed: %s", e)
+            log.warning("LinkedIn plan for one account failed: %s", type(e).__name__)
             continue
         for d, item in zip(days, (out or {}).get("posts") or []):
             body = _clean(item.get("text", ""))
