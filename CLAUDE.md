@@ -328,7 +328,7 @@ A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
 - Owner's login: `python scripts/linkedin-auth.py` (localhost:8765 callback, scopes openid profile w_member_social,
   sets secrets LINKEDIN_TOKEN, LINKEDIN_PERSON_URN, LINKEDIN_TOKEN_EXPIRES via gh; app id/secret only in
   `~/.diablo/linkedin_app.json`). Tokens last 60 days, no refresh for normal apps.
-- Setup guide for the owner: `D:\Claude code\Projects\linkedin-setup-guide.md` (outside the repo: confidential).
+- Setup guide for the owner: `data/linkedin-setup-guide.md` (git-ignored: confidential).
 
 ## Status on 1 Dec 2026 and what's next
 Done: all agents live, instant taps on, Calendly in, Ultima on (Gumroad), Search Console verified, affiliate
