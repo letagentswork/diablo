@@ -51,6 +51,10 @@ assert.equal(mod.parseBrain('{"reply":"hi"}', allowed).title, null);
   assert.ok(t.persona.includes("Sanjay-san") && !t.persona.includes("Rimuru"));
   assert.equal(mod.titled(b, null), b);
 }
+assert.equal(mod.brokenPromise({reply: "Tirupati leads coming up for Offdefault.", action: null}), true);
+assert.equal(mod.brokenPromise({reply: "Here's the first lead for Offdefault: X", action: null}), true);
+assert.equal(mod.brokenPromise({reply: "Tirupati leads coming up.", action: {cmd: "/leads", arg: "Tirupati"}}), false);
+assert.equal(mod.brokenPromise({reply: "Noted, I'll keep that in mind.", action: null}), false);
 assert.equal(mod.parseBrain('```json\n{"reply":"hi","action":null}\n```', allowed).reply, "hi");
 
 // Telegram Mini App sign-in check (same algorithm Telegram documents)

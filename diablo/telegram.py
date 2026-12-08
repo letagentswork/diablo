@@ -95,7 +95,31 @@ def _url(method: str) -> str:
 
 
 def _call(method: str, data: dict | None = None, files: dict | None = None) -> dict:
-    r = requests.post(_url(method), data=data, files=files, timeout=300)
+    """Retries a dropped connection, Telegram's flood limit (429) and its 5xx hiccups: one network blip used to
+    crash a whole tap run."""
+    import time
+
+    for attempt in range(4):
+        try:
+            if files:
+                for f in files.values():  # rewind uploads for a retry
+                    fh = f[1] if isinstance(f, tuple) else f
+                    if hasattr(fh, "seek"):
+                        fh.seek(0)
+            r = requests.post(_url(method), data=data, files=files, timeout=300)
+        except (requests.ConnectionError, requests.Timeout):
+            if attempt == 3:
+                raise
+            time.sleep(2 * (attempt + 1))
+            continue
+        if (r.status_code == 429 or r.status_code >= 500) and attempt < 3:
+            try:
+                wait = int((r.json().get("parameters") or {}).get("retry_after", 0))
+            except ValueError:
+                wait = 0
+            time.sleep(min(max(wait, 2 * (attempt + 1)), 30))
+            continue
+        break
     out = r.json()
     if not out.get("ok"):
         raise RuntimeError(f"Telegram {method} failed: {out.get('description')}")

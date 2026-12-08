@@ -83,10 +83,36 @@ def wait_until_ready(container_id: str, timeout_s: int = 900, every_s: int = 10)
     raise TimeoutError("Instagram took too long to process the video.")
 
 
+def conform(video_path: str) -> str:
+    """A copy in Instagram's exact Reels spec: H.264 High yuv420p with bt709 tags, 30 fps, AAC 48 kHz stereo, moov
+    first. Our renders had 96 kHz audio (loudnorm) and sRGB colour tags: Instagram failed 11 of 20 reels with
+    'ProcessingFailedError'. Falls back to the original if ffmpeg isn't there."""
+    import subprocess
+    from pathlib import Path
+
+    src = Path(video_path)
+    out = src.with_name(src.stem + "-ig.mp4")
+    try:
+        r = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?",
+                            "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-level", "4.1",
+                            "-vf", "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709,format=yuv420p",
+                            "-r", "30", "-g", "60", "-b:v", "4M", "-maxrate", "6M", "-bufsize", "8M",
+                            "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+                            "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "128k", "-movflags", "+faststart", str(out)],
+                           capture_output=True, text=True)
+    except OSError as e:  # no ffmpeg here
+        log.warning("Couldn't conform the reel for Instagram: %s", e)
+        return str(src)
+    if r.returncode or not out.exists() or out.stat().st_size < 10_000:
+        log.warning("Couldn't conform the reel for Instagram: %s", (r.stderr or "")[-200:])
+        return str(src)
+    return str(out)
+
+
 def publish_reel(video_path: str, caption: str, trial: str | None = None, cover_offset_ms: int | None = None) -> str:
     """Upload and publish a reel. Returns the published media id."""
     container = create_reel_container(caption, trial=trial, cover_offset_ms=cover_offset_ms)
-    upload_video(container["uri"], video_path)
+    upload_video(container["uri"], conform(video_path))
     wait_until_ready(container["id"])
     media_id = _post(f"{env('IG_USER_ID')}/media_publish", {"creation_id": container["id"]})["id"]
     log.info("Published %s reel %s", "trial" if trial else "regular", media_id)

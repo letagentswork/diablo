@@ -103,6 +103,8 @@ export function buildPrompt(brief, history, notes, text) {
     "does: put his rule in remember AND use /fix with his request in his words; say it went to your engineer to build",
     "(you'll tell him when it's live), never that it's done. Running a command once is not a standing change.",
     "/leads takes a CITY (e.g. Tirupati). For a company's clients (StayEdge, Offdefault) use /clients <company>.",
+    "\"Leads for <company> in <city>\" (or just a city after you asked which city): action /leads <city>, now. Never",
+    "type lead names, numbers or messages yourself: only the command's own message has real, checked leads.",
     "If there is an OPEN REEL LAB in the facts and his message reacts to it (answers, corrections, what he wants from",
     "that reel), your action is /reelbuild with his words: that turns them into real builds.",
     "When he states a rule, preference or way of working (\"remember this\", \"always\", \"I don't want\"), put it in",
@@ -124,6 +126,14 @@ export function buildPrompt(brief, history, notes, text) {
     'Reply with JSON only: {"reply": "what you say, plain text, short like a chat, no markdown", ' +
       '"action": null or {"cmd": "/one-of-the-commands", "arg": "text"}, "remember": null or "a fact or standing instruction to keep, max 300 chars", "title": null or "what he now wants to be called, ONLY when he asks for a new name"}',
   ].join("\n");
+}
+
+// A reply that promises work ("coming up", "I'll send", "here's the first lead") with no action is a broken promise:
+// the owner waits for something that never comes (8 Dec: "Didn't get any leads").
+const PROMISE = /\b(coming up|on (its|the) way|i['’]?ll (now )?(provide|send|get|share|build|make|start|find|run|prepare|fetch|deliver)|i (will|shall) (now )?(provide|send|get|share|build|make|start|find|run|prepare|fetch|deliver)|here['’]?s the (first|next)|let me (try|get|find|send|pull|fetch)|starting (it|now)|working on it)\b/i;
+
+export function brokenPromise(out) {
+  return !!(out && !out.action && PROMISE.test(out.reply || ""));
 }
 
 export function parseBrain(raw, allowed) {
@@ -191,7 +201,13 @@ export async function chat(env, text, {updateId = null} = {}) {
   let out;
   try {
     const allowed = (brief.actions || []).map((a) => a.cmd);
-    out = parseBrain(await think(env, buildPrompt(brief, history.slice(-16), notes, text), brief), allowed);
+    const prompt = buildPrompt(brief, history.slice(-16), notes, text);
+    out = parseBrain(await think(env, prompt, brief), allowed);
+    if (brokenPromise(out)) {  // once: pick the command that does it, or say plainly it can't be done yet
+      const again = parseBrain(await think(env, prompt + "\n\nYOUR LAST DRAFT promised work but had NO action: \"" +
+        out.reply.slice(0, 300) + "\". Either set the action that does it now, or say plainly you can't yet (and /fix it).", brief), allowed);
+      out = brokenPromise(again) ? {...again, reply: again.reply + " (Nothing started yet: tell me which command to run, or send /help.)"} : again;
+    }
   } catch (e) {
     out = {reply: brief.offline_line || "My apologies, my lord. My thoughts are tangled for a moment. Try me again shortly, or use the buttons.", action: null};
     await env.TG.put("last_error", `chat: ${e}`, {expirationTtl: 604800});

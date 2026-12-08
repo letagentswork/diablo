@@ -651,7 +651,19 @@ def status_text() -> str:
 
 
 def handle_action(a: dict, done: list) -> None:
-    """One Telegram tap or command from the owner."""
+    """One Telegram tap or command from the owner. A failure is contained: the taps after it in the same batch
+    still run (poll() has already marked them read, so an exception here used to lose them)."""
+    try:
+        _handle_action(a, done)
+    except Exception as e:  # noqa: BLE001
+        log.exception("Tap %s failed", a.get("type"))
+        try:
+            telegram.send(f"⚠️ That didn't work ({type(e).__name__}). Please tap it or send it again.")
+        except Exception:  # noqa: BLE001 - Telegram itself is down; the log has it
+            pass
+
+
+def _handle_action(a: dict, done: list) -> None:
     t = a["type"]
     if t in ("approve", "reject") and a.get("reel_id"):
         with connect() as db:
@@ -770,6 +782,21 @@ def handle_action(a: dict, done: list) -> None:
         from . import paperlab
 
         telegram.send(paperlab.command(str(a.get("arg") or "")))
+    elif t == "repost":  # failed reels the owner approved earlier: back in the queue (one every 3 h)
+        arg = str(a.get("arg") or "")
+        with connect() as db:
+            ids = [r["id"] for r in db.execute("SELECT id FROM reels WHERE status='post_failed' ORDER BY id")]
+            if arg == "new3":  # Instagram's anti-spam limit (2207051) bites when many posts go out: newest few only
+                ids = ids[-3:]
+            elif arg not in ("all", ""):
+                ids = [i for i in ids if str(i) == arg]
+            for i in ids:
+                db.execute("UPDATE reels SET status='approved', updated_at=? WHERE id=?", (now(), i))
+                kv_set(db, f"post_tries:{i}", "0")
+        telegram.send(f"🔁 {len(ids)} reel{'s' if len(ids) != 1 else ''} back in the posting queue: one every 3 hours, "
+                      "newest format fix included." if ids else "No failed reels to retry.")
+    elif t == "repost_no":
+        telegram.send("OK, the failed reels stay aside.")
     elif t == "li":  # LinkedIn AI Agent (Shion): /li [plan|pause|resume|rewrite|...] and its buttons (li:ok:<id>, ...)
         from . import linkedin
 
@@ -892,6 +919,20 @@ def start_make_now() -> bool:
         return False
 
 
+def _offer_repost() -> None:
+    """Once (8 Dec 2026): reels that failed only because of the old video format get a one-tap retry."""
+    with connect() as db:
+        failed = [r["id"] for r in db.execute("SELECT id FROM reels WHERE status='post_failed' ORDER BY id")]
+    if failed and _once("repost_offer", "ig-format-8dec"):
+        telegram.send(Html(f"🔧 {b('Fixed')}: Instagram refused {len(failed)} of your approved reels "
+                           f"(#{', #'.join(map(str, failed))}), most likely because of the video format (sound at 96 kHz, "
+                           "Instagram's spec is 48 kHz). Every reel is now converted to Instagram's exact format before upload.\n"
+                           "Instagram also showed its anti-spam limit ('Action is blocked') this week, so I'd retry only the newest 3, "
+                           "one every 3 hours."),
+                      buttons=[[("🔁 Retry newest 3", "repost:new3")],
+                               [("Retry all", "repost:all"), ("Leave them", "repost_no:x")]])
+
+
 def hourly() -> dict:
     """Every hour: handle your taps/commands, post at peak time, check trial reels."""
     done = []
@@ -900,6 +941,7 @@ def hourly() -> dict:
         telegram.send("⚡ Instant taps are on: your buttons now work within about a minute.")
     for a in telegram.poll():
         handle_action(a, done)
+    _offer_repost()
 
     if paused():
         _pause_reminder()

@@ -37,3 +37,10 @@ def _no_linkedin_office(monkeypatch, request):
     """The LinkedIn office stays out of other tests' 30-minute checks (its own tests drive it directly)."""
     if not request.module.__name__.endswith("test_linkedin"):
         monkeypatch.setattr("diablo.linkedin.tick", lambda now=None: None)
+
+
+@pytest.fixture(autouse=True)
+def _scratch_memory(monkeypatch, tmp_path):
+    """Every test writes to a scratch database. fix.yml opens Diablo's real memory, runs the suite and saves the
+    memory, so a test that forgot this used to leave fake agents ("a", "b", "slow") in the live watchdog."""
+    monkeypatch.setattr("diablo.db.DB_PATH", tmp_path / "scratch.db")

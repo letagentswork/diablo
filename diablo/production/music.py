@@ -87,7 +87,7 @@ def with_bed(video: Path, seed: int, level: float = 0.32) -> Path | None:
              "loudnorm=I=-14:TP=-1.0:LRA=11[a]")
     r = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(video), "-stream_loop", "-1", "-i", str(track),
                         "-filter_complex", graph, "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac",
-                        "-b:a", "192k", "-shortest", str(out)], capture_output=True, text=True)
+                        "-ar", "48000", "-b:a", "192k", "-shortest", str(out)], capture_output=True, text=True)
     track.unlink(missing_ok=True)
     if r.returncode or not out.exists():
         log.warning("Music mix failed: %s", (r.stderr or "")[-300:])

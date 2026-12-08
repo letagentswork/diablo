@@ -87,7 +87,7 @@ def test_audit_turns_problems_into_jobs(eng, monkeypatch):
     monkeypatch.setattr(llm, "pool", lambda: ["github:x", "gemini:y"])  # a retired brain outside the pool is no job
     with db.connect() as conn:
         db.kv_set(conn, "agent_vitals", json.dumps({"miura": {"fails": 4, "last_error": "KeyError: 'x'"}}))
-        db.kv_set(conn, "brain_status", json.dumps({"at": "now", "github:x": "FAILED: 404", "gemini:y": "ok",
+        db.kv_set(conn, "brain_status", json.dumps({"at": engineer._now().strftime("%Y-%m-%d %H:%M UTC"), "github:x": "FAILED: 404", "gemini:y": "ok",
                                                     "gemini:retired": "FAILED: 404"}))
     lines = engineer.audit(["Team: veyron tick took 120s"])
     whats = [j["what"] for j in engineer.jobs()]

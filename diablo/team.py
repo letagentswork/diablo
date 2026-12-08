@@ -139,6 +139,10 @@ def watchdog() -> list[str]:
         vit = _json.loads(db.kv_get(conn, "agent_vitals") or "{}")
         skipped = [n for n in (db.kv_get(conn, "team_skipped", "") or "").split(",") if n]
     lines, changed = [], False
+    team_now = set(enabled())
+    if vit and team_now and (gone := [n for n in vit if n not in team_now]):  # not on the team (e.g. test rows)
+        vit, changed = {n: v for n, v in vit.items() if n in team_now}, True
+        skipped = [n for n in skipped if n not in gone]
     sick = [n for n, v in vit.items() if v.get("fails", 0) >= 1]
     if sick:  # sick agents get their turn first next run
         with db.connect() as conn:

@@ -330,6 +330,22 @@ A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
   `~/.diablo/linkedin_app.json`). Tokens last 60 days, no refresh for normal apps.
 - Setup guide for the owner: `data/linkedin-setup-guide.md` (git-ignored: confidential).
 
+## Fixed on 8 Dec 2026 (owner: "check everything, make sure he doesn't stop")
+- Reels: Instagram failed 11 of 20 with `ProcessingFailedError` (renders had 96 kHz audio from loudnorm, sRGB tags).
+  `instagram.conform()` re-encodes to the Reels spec before every upload (H.264 High yuv420p bt709, 30 fps, AAC
+  48 kHz, faststart; falls back to the original without ffmpeg); loudnorm/music now output 48 kHz. Carousels hit
+  Instagram's anti-spam limit (Graph 403 code 4 / 2207051 "Action is blocked"): don't flood retries.
+  `/repost new3|all|<id>` (button offered once, kv `repost_offer`) puts post_failed reels back in the queue.
+- Taps: `telegram._call` retries connection drops, 429 and 5xx; `ceo.handle_action` contains a failure
+  (`_handle_action` does the work) so the other taps polled in the same batch still run (one Telegram reset used to
+  crash the run after poll() had marked them read).
+- Test rows leaked into live memory (fix.yml opens the memory, runs pytest, seals): conftest `_scratch_memory` gives
+  every test a scratch DB; `team.watchdog` drops vitals of agents not on the team ("a", "b", "slow").
+- GitHub Models dropped from `models.pool` (dead since 1 Dec); `engineer.audit` ignores a pa-test `brain_status`
+  older than 2 days (a stale one re-filed the same failing job daily, using Claude retries).
+- Chat brain (worker.js): `brokenPromise()` - a reply that promises work ("coming up", "here's the first lead")
+  with no action is re-asked once; "leads for <company> in <city>" -> `/leads <city>`.
+
 ## Status on 1 Dec 2026 and what's next
 Done: all agents live, instant taps on, Calendly in, Ultima on (Gumroad), Search Console verified, affiliate
 desk built (Make, ElevenLabs, beehiiv joined; n8n, Descript, Lovable applied), plugins added (FreeLLMAPI backup

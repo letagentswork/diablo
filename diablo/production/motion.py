@@ -173,7 +173,7 @@ def loudnorm(video: Path) -> None:
     """Master the sound like the reference reels (about -14 LUFS, peaks under -1 dB); video stream untouched."""
     out = video.with_name(video.stem + "-ln.mp4")
     r = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(video), "-c:v", "copy", "-af",
-                        "loudnorm=I=-14:TP=-1.0:LRA=11", "-c:a", "aac", "-b:a", "192k", str(out)],
+                        "loudnorm=I=-14:TP=-1.0:LRA=11", "-ar", "48000", "-c:a", "aac", "-b:a", "192k", str(out)],
                        capture_output=True, text=True)
     if r.returncode == 0 and out.exists():
         out.replace(video)

@@ -333,7 +333,12 @@ def audit(lines: list[str] | None = None) -> list[str]:
                           "or faster so it finishes", "audit"))
     from . import llm
 
-    dead = [k for k, v in brains.items() if k in llm.pool() and str(v).startswith("FAILED") and "overloaded" not in str(v)]
+    try:  # a pa-test result older than 2 days says nothing about today (a stale one re-filed the same job daily)
+        fresh = _now() - datetime.strptime(brains.get("at", ""), "%Y-%m-%d %H:%M UTC").replace(tzinfo=timezone.utc) < timedelta(days=2)
+    except ValueError:
+        fresh = False
+    dead = [k for k, v in brains.items() if fresh and k in llm.pool() and str(v).startswith("FAILED")
+            and "overloaded" not in str(v)]
     if dead:
         found.append(("These free AI brains fail in pa-test: " + ", ".join(dead) +
                       ". Fix the call or drop/replace them in settings models.pool", "audit"))
