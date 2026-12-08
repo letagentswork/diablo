@@ -17,7 +17,7 @@ import requests
 
 from .. import meta
 from ..config import env
-from .instagram import _post, wait_until_ready
+from .instagram import _post, check_not_blocked, publish_container, wait_until_ready
 
 log = logging.getLogger("diablo.ig_images")
 MAX_BYTES = 8 * 1024 * 1024
@@ -74,15 +74,16 @@ def _urls(paths: list[str], hoster: Hoster | None) -> tuple[list[str], list[str]
     return urls, temp
 
 
-def _publish(container_id: str) -> str:
+def _publish(container_id: str, caption: str = "") -> str:
     wait_until_ready(container_id, timeout_s=300, every_s=5)
-    return _post(f"{env('IG_USER_ID')}/media_publish", {"creation_id": container_id})["id"]
+    return publish_container(container_id, caption)
 
 
 def publish_carousel(image_paths: list[str], caption: str, hoster: Hoster | None = None) -> str:
     """2-10 JPEGs (4:5) -> one carousel post. Returns the published media id."""
     if not 2 <= len(image_paths) <= 10:
         raise ValueError("a carousel needs 2-10 images")
+    check_not_blocked()
     ig = env("IG_USER_ID")
     urls, temp = _urls(image_paths, hoster)
     try:
@@ -92,7 +93,7 @@ def publish_carousel(image_paths: list[str], caption: str, hoster: Hoster | None
             wait_until_ready(c, timeout_s=300, every_s=5)
             children.append(c)
         parent = _post(f"{ig}/media", {"media_type": "CAROUSEL", "children": ",".join(children), "caption": caption[:2200]})["id"]
-        media_id = _publish(parent)
+        media_id = _publish(parent, caption[:2200])
     finally:
         for t in temp:
             _delete(t)
@@ -103,6 +104,7 @@ def publish_carousel(image_paths: list[str], caption: str, hoster: Hoster | None
 def publish_story(image_path: str, hoster: Hoster | None = None) -> str:
     """One 9:16 JPEG -> one story frame. Returns the published media id.
     The API cannot add stickers (link, poll, mention), so the image carries the call to action."""
+    check_not_blocked()
     urls, temp = _urls([image_path], hoster)
     try:
         c = _post(f"{env('IG_USER_ID')}/media", {"image_url": urls[0], "media_type": "STORIES"})["id"]

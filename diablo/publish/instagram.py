@@ -45,6 +45,118 @@ def _post(path: str, params: dict) -> dict:
     return data
 
 
+
+# ---- never post twice, and back off when Instagram blocks (8 Dec 2026: carousels #9 and #12 went up 3 times each:
+# media_publish answered "Action is blocked" (403, code 4 / 2207051) but Instagram had published anyway, so every
+# retry made one more copy, and the copies made the block worse).
+BLOCK_HOURS = 24
+BLOCK_CODES = {4, 9, 17, 32, 613}
+BLOCK_SUBCODES = {2207051, 2207042}
+
+
+class Blocked(RuntimeError):
+    """Instagram posting is paused (anti-spam / rate limit). Not a failed try: nothing was sent."""
+
+
+def _err(e) -> dict:
+    payload = getattr(e, "payload", None)
+    return (payload.get("error") or {}) if isinstance(payload, dict) else {}
+
+
+def is_block(e) -> bool:
+    err = _err(e)
+    return (err.get("error_subcode") in BLOCK_SUBCODES or err.get("code") in BLOCK_CODES
+            or "action is blocked" in str(e).lower() or "request limit reached" in str(e).lower())
+
+
+def blocked_until():
+    from datetime import datetime, timezone
+
+    from ..db import connect, kv_get
+
+    with connect() as db:
+        raw = kv_get(db, "ig_blocked_until")
+    try:
+        until = datetime.fromisoformat(raw) if raw else None
+    except ValueError:
+        return None
+    return until if until and until > datetime.now(timezone.utc) else None
+
+
+def check_not_blocked() -> None:
+    until = blocked_until()
+    if until:
+        raise Blocked(f"Instagram posting paused until {until:%d %b %H:%M} UTC (Instagram's anti-spam limit)")
+
+
+def block(e) -> None:
+    """Pause every Instagram post for BLOCK_HOURS; tell the owner once."""
+    from datetime import datetime, timedelta, timezone
+
+    from ..db import connect, kv_set
+
+    if blocked_until():
+        return
+    until = datetime.now(timezone.utc) + timedelta(hours=BLOCK_HOURS)
+    with connect() as db:
+        kv_set(db, "ig_blocked_until", until.isoformat(timespec="seconds"))
+    log.warning("Instagram blocked posting; pausing until %s", until)
+    try:
+        from .. import telegram
+
+        telegram.send(f"🛑 Instagram said 'Action is blocked' (its anti-spam limit). I've paused ALL Instagram posting "
+                      f"for {BLOCK_HOURS} h, until {until + timedelta(hours=5, minutes=30):%a %H:%M} IST, so we don't "
+                      "make it worse. Approved posts wait and go out after that, one at a time, never twice.")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _norm(text: str) -> str:
+    return " ".join(str(text or "").lower().split())[:80]
+
+
+def recent_post(caption: str, since) -> str | None:
+    """The id of a post already on the profile with this caption, published at/after `since` (UTC datetime)."""
+    from datetime import datetime, timedelta
+
+    key = _norm(caption)
+    if not key:
+        return None
+    data = meta.get(f"{env('IG_USER_ID')}/media", {"fields": "id,caption,timestamp", "limit": "15"},
+                    token=_token()).get("data", [])
+    for m in data:
+        try:
+            ts = datetime.strptime(m.get("timestamp", ""), "%Y-%m-%dT%H:%M:%S%z")
+        except ValueError:
+            continue
+        if ts >= since - timedelta(minutes=5) and key in " ".join(str(m.get("caption") or "").lower().split()):
+            return m["id"]
+    return None
+
+
+def publish_container(container_id: str, caption: str = "") -> str:
+    """media_publish, made safe: on any error, look at the profile first (Instagram sometimes publishes AND returns an
+    error); a block pauses all posting instead of retrying."""
+    from datetime import datetime, timezone
+
+    started = datetime.now(timezone.utc)
+    check_not_blocked()
+    try:
+        return _post(f"{env('IG_USER_ID')}/media_publish", {"creation_id": container_id})["id"]
+    except Exception as e:
+        time.sleep(8)
+        try:
+            hit = recent_post(caption, started)
+        except Exception:  # noqa: BLE001
+            hit = None
+        if is_block(e):
+            block(e)
+        if hit:
+            log.warning("media_publish errored but the post is live (%s): not retrying", hit)
+            return hit
+        raise
+
+
 def create_reel_container(caption: str, trial: str | None = None, cover_offset_ms: int | None = None) -> dict:
     params = {"media_type": "REELS", "upload_type": "resumable", "caption": caption}
     if trial:
@@ -111,10 +223,11 @@ def conform(video_path: str) -> str:
 
 def publish_reel(video_path: str, caption: str, trial: str | None = None, cover_offset_ms: int | None = None) -> str:
     """Upload and publish a reel. Returns the published media id."""
+    check_not_blocked()
     container = create_reel_container(caption, trial=trial, cover_offset_ms=cover_offset_ms)
     upload_video(container["uri"], conform(video_path))
     wait_until_ready(container["id"])
-    media_id = _post(f"{env('IG_USER_ID')}/media_publish", {"creation_id": container["id"]})["id"]
+    media_id = publish_container(container["id"], caption)
     log.info("Published %s reel %s", "trial" if trial else "regular", media_id)
     return media_id
 

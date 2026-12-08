@@ -484,15 +484,30 @@ def post_due(at: datetime | None = None) -> list[int]:
             continue
         paths = json.loads(x["paths_json"] or "[]")
         ids = json.loads(x["ig_media_ids"] or "[]") if x.get("ig_media_ids") else []
+        from ..publish import instagram
+
+        if instagram.blocked_until():  # Instagram's anti-spam pause: wait, don't count it as a try
+            break
+        caption = json.loads(x["plan_json"] or "{}").get("caption", "")
+        try:
+            already = instagram.recent_post(caption, datetime.fromisoformat(x["due_at"])) if x["kind"] == "carousel" else None
+        except Exception:  # noqa: BLE001
+            already = None
+        if already:  # an earlier run published it (Instagram answered with an error): never post it twice
+            _set(x["id"], status="posted", ig_media_ids=to_json([already]))
+            done.append(x["id"])
+            continue
         try:
             if x["kind"] == "carousel":
-                ids = [ig_images.publish_carousel(paths, json.loads(x["plan_json"]).get("caption", ""))]
+                ids = [ig_images.publish_carousel(paths, caption)]
             else:
                 for p in paths[len(ids):]:  # resume after the frames already posted: no duplicates on retry
                     ids.append(ig_images.publish_story(p))
                     _set(x["id"], ig_media_ids=to_json(ids))
         except Exception as e:
             log.error("Posting %s #%d failed: %s", x["kind"], x["id"], e)
+            if isinstance(e, instagram.Blocked) or instagram.is_block(e):
+                break  # paused for a day (instagram.block told the owner); not a failed try
             from ..db import kv_get, kv_set
 
             with connect() as db:

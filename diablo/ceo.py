@@ -568,9 +568,16 @@ def _post_due_reel(force: bool = False) -> str | None:
     for r in approved:
         if not _reel_is_due(r, local, force):
             continue
+        from .publish import instagram as _ig
+
+        if _ig.blocked_until():  # Instagram's anti-spam pause: nothing goes out, nothing counts as a failed try
+            return None
         try:
             media_id, video = _publish_to_instagram(r)
         except Exception as e:
+            if isinstance(e, _ig.Blocked) or _ig.is_block(e):
+                log.warning("Instagram blocked posting reel %d; paused, not counted as a try", r["id"])
+                return None
             with connect() as db:
                 tries = int(kv_get(db, f"post_tries:{r['id']}", "0") or 0) + 1
                 kv_set(db, f"post_tries:{r['id']}", str(tries))
@@ -597,6 +604,14 @@ def _publish_to_instagram(r) -> tuple[str, str]:
     caption = json.loads(r["script_json"]).get("caption", "")
     tags = " ".join(json.loads(r["script_json"]).get("hashtags", []))
     video = _reel_video(r)
+    try:  # an earlier try may have gone live although Instagram answered with an error: never post it twice
+        since = datetime.fromisoformat(str(r["updated_at"]).replace("Z", "+00:00"))
+        already = instagram.recent_post(caption, since if since.tzinfo else since.replace(tzinfo=timezone.utc))
+    except Exception:  # noqa: BLE001
+        already = None
+    if already:
+        log.warning("Reel %d is already on Instagram (%s): recording it, not posting again", r["id"], already)
+        return already, video
     from . import series
 
     label = series.part_label(r["id"])  # "Agent Pipelines · Part 3" for a series reel, counted now

@@ -119,3 +119,73 @@ def test_stale_brain_status_files_no_engineer_job(monkeypatch):
 
     assert "free AI brains fail" not in run("2026-12-01 14:36 UTC")  # a week old: says nothing about today
     assert "free AI brains fail" in run("2026-12-08 08:00 UTC")
+
+
+def _block_error():
+    from diablo import meta
+
+    return meta.GraphError(403, {"error": {"message": "Application request limit reached", "code": 4,
+                                           "error_subcode": 2207051, "error_user_title": "Action is blocked"}})
+
+
+def test_publish_errors_but_post_is_live_counts_once_and_pauses(mem, monkeypatch):
+    from diablo.publish import instagram as ig
+
+    calls = []
+
+    def post(path, params):
+        calls.append(path)
+        raise _block_error()
+
+    monkeypatch.setenv("IG_USER_ID", "1")
+    monkeypatch.setattr(ig, "_post", post)
+    monkeypatch.setattr(ig.time, "sleep", lambda s: None)
+    monkeypatch.setattr(ig, "recent_post", lambda caption, since: "IG123")
+    assert ig.publish_container("c1", "Stop paying monthly AI fees") == "IG123"
+    assert len(calls) == 1 and ig.blocked_until() is not None
+    assert any("Action is blocked" in t for t, _ in mem)
+    with pytest.raises(ig.Blocked):
+        ig.publish_container("c2", "anything")
+    assert len(calls) == 1  # paused: nothing else sent to Instagram
+
+
+def test_carousel_already_live_is_recorded_not_reposted(monkeypatch):
+    from diablo.production import carousel
+    from diablo.publish import ig_images, instagram as ig
+
+    monkeypatch.setattr(carousel, "_reel", lambda rid: {"posted_at": "2026-12-07T10:00:00+00:00"})
+    with dbmod.connect() as conn:
+        carousel.ensure_tables(conn)
+        conn.execute("INSERT INTO extras (id, reel_id, kind, status, due_at, paths_json, plan_json) VALUES "
+                     "(9, 1, 'carousel', 'approved', '2026-12-07T05:00:00+00:00', '[\"a\",\"b\"]', ?)",
+                     (json.dumps({"caption": "Stop paying monthly AI fees"}),))
+    monkeypatch.setattr(ig, "recent_post", lambda caption, since: "IG9")
+    monkeypatch.setattr(ig_images, "publish_carousel", lambda *a, **k: pytest.fail("posted twice"))
+    assert carousel.post_due() == [9]
+    assert carousel.get(9)["status"] == "posted"
+
+
+def test_blocked_instagram_posts_nothing_and_counts_no_try(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from diablo.production import carousel
+    from diablo.publish import ig_images
+
+    with dbmod.connect() as conn:
+        dbmod.kv_set(conn, "ig_blocked_until", (datetime.now(timezone.utc) + timedelta(hours=5)).isoformat())
+        carousel.ensure_tables(conn)
+        conn.execute("INSERT INTO extras (id, reel_id, kind, status, due_at, paths_json, plan_json) VALUES "
+                     "(12, 1, 'carousel', 'approved', '2026-12-07T05:00:00+00:00', '[\"a\",\"b\"]', '{}')")
+    monkeypatch.setattr(carousel, "_reel", lambda rid: {"posted_at": "2026-12-07T10:00:00+00:00"})
+    monkeypatch.setattr(ig_images, "publish_carousel", lambda *a, **k: pytest.fail("posted while blocked"))
+    assert carousel.post_due() == []
+    with dbmod.connect() as conn:
+        assert dbmod.kv_get(conn, "extra_attempts:12") is None
+    assert carousel.get(12)["status"] == "approved"
+
+
+def test_block_errors_are_recognised():
+    from diablo.publish import instagram as ig
+
+    assert ig.is_block(_block_error())
+    assert not ig.is_block(RuntimeError("ProcessingFailedError"))

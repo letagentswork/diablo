@@ -343,6 +343,12 @@ A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
   every test a scratch DB; `team.watchdog` drops vitals of agents not on the team ("a", "b", "slow").
 - GitHub Models dropped from `models.pool` (dead since 1 Dec); `engineer.audit` ignores a pa-test `brain_status`
   older than 2 days (a stale one re-filed the same failing job daily, using Claude retries).
+- DUPLICATE POSTS (owner's screenshot, 8 Dec): carousels #9 and #12 went up 3 times each. Instagram's media_publish
+  answered 403 "Action is blocked" (code 4 / 2207051) but had published, so every retry posted another copy.
+  `instagram.publish_container()` looks at the profile (`recent_post`: caption match since the attempt) before
+  raising; carousels and reels check `recent_post` before every try; a block error sets kv `ig_blocked_until`
+  (24 h, owner told once) and every Instagram post waits (`check_not_blocked`, not counted as a failed try). The
+  Graph API can't delete posts: the owner removes duplicates by hand.
 - Chat brain (worker.js): `brokenPromise()` - a reply that promises work ("coming up", "here's the first lead")
   with no action is re-asked once; "leads for <company> in <city>" -> `/leads <city>`.
 
