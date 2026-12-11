@@ -186,8 +186,8 @@ def _parse_list(lines: list[str], i: int) -> tuple[dict, int]:
                 stack[-1][1]["children"][-1]["children"].append(node)
             elif root is None:
                 root = node
-            else:  # deeper indent with no parent item: keep it flat
-                node = stack[-1][1]
+            else:  # deeper indent with no parent item, or dedent past the first item: keep it flat
+                node = stack[-1][1] if stack else root
             stack.append((indent, node))
         stack[-1][1]["children"].append({"tag": "li", "children": inline(text) or [""]})
     return root or {"tag": "ul", "children": []}, i

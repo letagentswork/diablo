@@ -255,3 +255,10 @@ def test_github_error_is_reported(tmp_path, monkeypatch):
     monkeypatch.setattr(G.requests, "request", lambda m, u, **k: Resp(403 if m == "GET" else 201))
     with pytest.raises(G.GuideError, match="HTTP 403"):
         G.publish(1)
+
+
+def test_list_dedented_past_first_item_stays_flat():
+    from diablo.publish import guides
+
+    _, nodes = guides.md_to_nodes("  - indented first\n- dedented second\n")
+    assert [li["children"] for li in nodes[0]["children"]] == [["indented first"], ["dedented second"]]

@@ -189,3 +189,41 @@ def test_block_errors_are_recognised():
 
     assert ig.is_block(_block_error())
     assert not ig.is_block(RuntimeError("ProcessingFailedError"))
+
+
+def test_plain_call_limit_pauses_an_hour_quietly(mem):
+    from datetime import datetime, timedelta, timezone
+
+    from diablo import meta
+    from diablo.publish import instagram as ig
+
+    ig.block(meta.GraphError(403, {"error": {"message": "Application request limit reached", "code": 4}}))
+    until = ig.blocked_until()
+    assert until and until < datetime.now(timezone.utc) + timedelta(hours=2)
+    assert not mem  # resets by itself: no Telegram
+
+
+def test_spam_block_pauses_a_day():
+    from datetime import datetime, timedelta, timezone
+
+    from diablo.publish import instagram as ig
+
+    ig.block(_block_error())
+    assert ig.blocked_until() > datetime.now(timezone.utc) + timedelta(hours=20)
+    assert "subcode=2207051" in ig.err_brief(_block_error())
+
+
+def test_one_extra_per_run(monkeypatch):
+    from diablo.production import carousel
+    from diablo.publish import ig_images, instagram as ig
+
+    monkeypatch.setattr(carousel, "_reel", lambda rid: {"posted_at": "2026-12-07T10:00:00+00:00"})
+    monkeypatch.setattr(ig, "recent_post", lambda caption, since: None)
+    monkeypatch.setattr(ig_images, "publish_story", lambda p: "S" + p)
+    with dbmod.connect() as conn:
+        carousel.ensure_tables(conn)
+        for i in (13, 14, 15):
+            conn.execute("INSERT INTO extras (id, reel_id, kind, status, due_at, paths_json, plan_json) VALUES "
+                         "(?, 1, 'story', 'approved', '2026-12-07T05:00:00+00:00', '[\"a\",\"b\"]', '{}')", (i,))
+    assert carousel.post_due() == [13]
+    assert carousel.get(14)["status"] == "approved"

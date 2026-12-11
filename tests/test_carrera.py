@@ -246,7 +246,7 @@ def test_community_rates(env, chans):
 
 def test_community_deal_flow(env, chans):
     env["calls"].clear()
-    msg = carrera.command("deal", "Brand 50 USD community post due 2026-12-10")
+    msg = carrera.command("deal", "Brand 50 USD community post due 2099-12-10")
     assert "drafted the Sponsored post" in msg
     with dbmod.connect() as conn:
         d = conn.execute("SELECT * FROM deals").fetchone()
@@ -256,7 +256,7 @@ def test_community_deal_flow(env, chans):
     assert ap["title"] == "Sponsored post for Brand — $50" and "📢 Sponsored · Brand" in ap["detail"]
     assert len(env["calls"]) == 1  # one LLM call for the draft
     assert ledger.decide(ap["id"], True) == "done"
-    assert chans == []  # due 2026-12-10 is in the future: scheduled, not posted yet
+    assert chans == []  # due 2099-12-10 is in the future: scheduled, not posted yet
     with dbmod.connect() as conn:
         conn.execute("UPDATE deals SET due='2020-01-01'")
     assert carrera.post_due_sponsored() == 1

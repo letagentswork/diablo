@@ -472,7 +472,7 @@ def post_due(at: datetime | None = None) -> list[int]:
     with connect() as db:
         ensure_tables(db)
         rows = [dict(r) for r in db.execute("SELECT * FROM extras WHERE status='approved' ORDER BY id")]
-    done = []
+    done, posted = [], False  # one post per run: 11 stories in 3 min on 10 Dec, then Instagram blocked us for a day
     for x in rows:
         reel = _reel(x["reel_id"])
         if not x["due_at"]:
@@ -480,7 +480,7 @@ def post_due(at: datetime | None = None) -> list[int]:
                 continue
             _set(x["id"], due_at=due_time(x["kind"], reel["posted_at"], at).isoformat(timespec="seconds"))
             continue
-        if datetime.fromisoformat(x["due_at"]) > at:
+        if datetime.fromisoformat(x["due_at"]) > at or posted:
             continue
         paths = json.loads(x["paths_json"] or "[]")
         ids = json.loads(x["ig_media_ids"] or "[]") if x.get("ig_media_ids") else []
@@ -524,6 +524,7 @@ def post_due(at: datetime | None = None) -> list[int]:
             continue  # stays approved: retried on the next check
         _set(x["id"], status="posted", ig_media_ids=to_json(ids))
         done.append(x["id"])
+        posted = True
     return done
 
 

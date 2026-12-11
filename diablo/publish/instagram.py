@@ -49,7 +49,8 @@ def _post(path: str, params: dict) -> dict:
 # ---- never post twice, and back off when Instagram blocks (8 Dec 2026: carousels #9 and #12 went up 3 times each:
 # media_publish answered "Action is blocked" (403, code 4 / 2207051) but Instagram had published anyway, so every
 # retry made one more copy, and the copies made the block worse).
-BLOCK_HOURS = 24
+BLOCK_HOURS = 24  # Instagram's anti-spam "Action is blocked"
+LIMIT_HOURS = 1  # a plain API call limit (code 4/17/32/613) resets within the hour
 BLOCK_CODES = {4, 9, 17, 32, 613}
 BLOCK_SUBCODES = {2207051, 2207042}
 
@@ -89,18 +90,34 @@ def check_not_blocked() -> None:
         raise Blocked(f"Instagram posting paused until {until:%d %b %H:%M} UTC (Instagram's anti-spam limit)")
 
 
+def err_brief(e) -> str:
+    """Meta's code/subcode/message (no token in it): safe for the public logs."""
+    err = _err(e)
+    return (f"code={err.get('code')} subcode={err.get('error_subcode')} "
+            f"{err.get('error_user_title') or err.get('message') or str(e)[:160]}")
+
+
+def is_spam_block(e) -> bool:
+    """Instagram's anti-spam block (a day off), not just an hourly API call limit."""
+    return _err(e).get("error_subcode") in BLOCK_SUBCODES or "action is blocked" in str(e).lower()
+
+
 def block(e) -> None:
-    """Pause every Instagram post for BLOCK_HOURS; tell the owner once."""
+    """Pause every Instagram post (BLOCK_HOURS for an anti-spam block, LIMIT_HOURS for a call limit)."""
     from datetime import datetime, timedelta, timezone
 
     from ..db import connect, kv_set
 
     if blocked_until():
         return
-    until = datetime.now(timezone.utc) + timedelta(hours=BLOCK_HOURS)
+    spam = is_spam_block(e)
+    hours = BLOCK_HOURS if spam else LIMIT_HOURS
+    until = datetime.now(timezone.utc) + timedelta(hours=hours)
     with connect() as db:
         kv_set(db, "ig_blocked_until", until.isoformat(timespec="seconds"))
-    log.warning("Instagram blocked posting; pausing until %s", until)
+    log.warning("Instagram %s (%s); pausing until %s", "blocked posting" if spam else "call limit", err_brief(e), until)
+    if not spam:
+        return  # resets within the hour: nothing for the owner to do
     try:
         from .. import telegram
 
@@ -152,7 +169,7 @@ def publish_container(container_id: str, caption: str = "") -> str:
         if is_block(e):
             block(e)
         if hit:
-            log.warning("media_publish errored but the post is live (%s): not retrying", hit)
+            log.warning("media_publish errored (%s) but the post is live (%s): not retrying", err_brief(e), hit)
             return hit
         raise
 

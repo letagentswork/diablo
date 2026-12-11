@@ -352,6 +352,16 @@ A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
 - Chat brain (worker.js): `brokenPromise()` - a reply that promises work ("coming up", "here's the first lead")
   with no action is re-asked once; "leads for <company> in <city>" -> `/leads <city>`.
 
+## Fixed on 12 Dec 2026 (health check)
+- Instagram was paused ~23 h a day since 9 Dec: each day's first carousel got a media_publish error while going live,
+  and every block error paused 24 h. Now only the anti-spam block (subcode 2207051/2207042 or "Action is blocked")
+  pauses 24 h; a plain call limit (code 4/17/32/613 alone) pauses 1 h, quietly. `err_brief()` logs code/subcode/message
+  on the block and "post is live" lines: read them to see which it is.
+- `carousel.post_due` posts ONE extra per run (10 Dec: 11 story frames in 3 min, then the block).
+- Reels still fail at upload with rupload `ProcessingFailedError` even after `conform()`: reel 43 (96 kHz) posted, 46
+  (48 kHz) didn't, so it is not the file format. Likely the account's posting restriction; unproven.
+- Guides failed every run ("list index out of range"): a list dedented past its first item (reel 36's guide).
+
 ## Status on 1 Dec 2026 and what's next
 Done: all agents live, instant taps on, Calendly in, Ultima on (Gumroad), Search Console verified, affiliate
 desk built (Make, ElevenLabs, beehiiv joined; n8n, Descript, Lovable applied), plugins added (FreeLLMAPI backup
