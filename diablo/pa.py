@@ -289,7 +289,7 @@ def _facts() -> str:
         lines.append("Latest reels: " + "; ".join(f"#{p['id']} {p['title'][:60]} ({p.get('views', 0)} views)" for p in posts))
     cal = [e for e in snap.get("calendar", []) if e.get("status") != "failed"][:4]
     if cal:
-        lines.append("Coming up: " + "; ".join(f"{e['date']} {e['time']} {e['format']}: {e['topic'][:50]}" for e in cal))
+        lines.append("Coming up: " + "; ".join(f"{e['date']} {e['time']} {e['format']}: {(e['topic'] or 'open slot')[:50]}" for e in cal))
     from . import reel_lab
 
     for n, lab in enumerate(reel_lab.open_labs(), 1):

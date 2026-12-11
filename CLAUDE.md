@@ -377,6 +377,7 @@ A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
   line, with a nudge after 3 days of nothing sent. Never log lead names/phones.
 - `telegram.wa_link` rejects landlines written with an STD code ("+91 877 222 3333", "+91 80 ...").
 - Website agency demos off (`website_agency.demos_per_run: 0`, owner: "no need of the demo"); its leads go to /lead.
+- Brief push crashed from 11 Dec (a calendar slot with no topic), so the chat brain ran on a stale brief: fixed.
 
 ## Status on 1 Dec 2026 and what's next
 Done: all agents live, instant taps on, Calendly in, Ultima on (Gumroad), Search Console verified, affiliate

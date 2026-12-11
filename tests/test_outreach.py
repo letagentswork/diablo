@@ -72,3 +72,11 @@ def test_leads_city_with_a_pool_serves_at_once(sent, monkeypatch):
     monkeypatch.setattr(leadlist, "requests", None, raising=False)
     assert leadlist.start("Testcity") == ""
     assert "Test Biz 2" in sent[-1][0]
+
+
+def test_brief_survives_a_calendar_slot_without_topic(sent, monkeypatch):
+    from diablo import pa
+
+    monkeypatch.setattr(pa, "office", lambda: {"calendar": [{"date": "2026-12-12", "time": "18:00", "format": "reel",
+                                                             "topic": None, "status": "planned"}]})
+    assert "open slot" in pa._facts()  # 11 Dec: this crashed every brief push, so the chat brain went stale
