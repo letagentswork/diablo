@@ -1,0 +1,503 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      background: var(--bg_dark, #0A0A0A);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 60px 80px;
+      font-family: "Space Grotesk", system-ui, sans-serif;
+      overflow: hidden;
+    }
+
+    .step-container {
+      width: 100%;
+      max-width: 920px;
+      z-index: 1;
+    }
+
+    .step-header {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      margin-bottom: 30px;
+    }
+
+    .step-number {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 80px;
+      height: 80px;
+      background: linear-gradient(135deg, var(--primary_color, #3DFFB3), var(--accent_color, #FF3D7F));
+      border-radius: 20px;
+      font-family: "Space Grotesk", system-ui, sans-serif;
+      font-weight: 800;
+      font-size: 36px;
+      color: var(--bg_dark, #0A0A0A);
+      box-shadow: 0 10px 40px rgba(61, 255, 179, 0.3);
+      flex-shrink: 0;
+    }
+
+    .step-title {
+      font-family: "Space Grotesk", system-ui, sans-serif;
+      font-weight: 700;
+      font-size: 42px;
+      line-height: 1.2;
+      color: var(--text_color, #EDEDED);
+      letter-spacing: -1px;
+    }
+
+    .workflow-canvas {
+      position: relative;
+      width: 100%;
+      height: 520px;
+      border-radius: 24px;
+      background: linear-gradient(145deg, rgba(255,255,255,0.02), rgba(255,255,255,0.005));
+      border: 1px solid rgba(255,255,255,0.06);
+      overflow: hidden;
+      margin-top: 20px;
+    }
+
+    .workflow-canvas::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background-image:
+        radial-gradient(circle at 20px 20px, rgba(61, 255, 179, 0.05) 1px, transparent 1px),
+        radial-gradient(circle at 60px 60px, rgba(255, 61, 127, 0.03) 1px, transparent 1px);
+      background-size: 80px 80px;
+      pointer-events: none;
+    }
+
+    .node {
+      position: absolute;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      cursor: default;
+      transition: all 0.3s ease;
+    }
+
+    .node:hover {
+      transform: translateY(-4px);
+    }
+
+    .node-icon {
+      width: 80px;
+      height: 80px;
+      border-radius: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 32px;
+      box-shadow: 0 8px 30px rgba(0,0,0,0.4);
+      border: 2px solid rgba(255,255,255,0.1);
+    }
+
+    .node-icon.trigger { background: linear-gradient(135deg, #FF6B35, #FF9F1C); }
+    .node-icon.action { background: linear-gradient(135deg, var(--primary_color, #3DFFB3), #00D4AA); }
+    .node-icon.logic { background: linear-gradient(135deg, var(--accent_color, #FF3D7F), #FF6B35); }
+    .node-icon.output { background: linear-gradient(135deg, #6C5CE7, #A29BFE); }
+
+    .node-label {
+      font-family: "Space Grotesk", system-ui, sans-serif;
+      font-weight: 600;
+      font-size: 16px;
+      color: var(--text_color, #EDEDED);
+      text-align: center;
+      max-width: 140px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .node-pulse {
+      position: absolute;
+      inset: -8px;
+      border-radius: 24px;
+      border: 2px solid var(--primary_color, #3DFFB3);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .connection {
+      position: absolute;
+      stroke: rgba(61, 255, 179, 0.4);
+      stroke-width: 3;
+      fill: none;
+      stroke-dasharray: 10 10;
+      pointer-events: none;
+    }
+
+    .connection.active {
+      stroke: var(--primary_color, #3DFFB3);
+      stroke-width: 4;
+      stroke-dasharray: 1 1;
+      filter: drop-shadow(0 0 8px var(--primary_color, #3DFFB3));
+    }
+
+    .data-packet {
+      position: absolute;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--primary_color, #3DFFB3);
+      box-shadow: 0 0 12px var(--primary_color, #3DFFB3);
+      pointer-events: none;
+      opacity: 0;
+    }
+
+    .n8n-badge {
+      position: absolute;
+      bottom: 20px;
+      right: 20px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 16px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 100px;
+      backdrop-filter: blur(10px);
+    }
+
+    .n8n-logo {
+      width: 28px;
+      height: 28px;
+    }
+
+    .n8n-text {
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-weight: 600;
+      font-size: 14px;
+      color: var(--primary_color, #3DFFB3);
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+    }
+
+    .description {
+      font-family: "Space Grotesk", system-ui, sans-serif;
+      font-weight: 400;
+      font-size: 24px;
+      line-height: 1.6;
+      color: rgba(237, 237, 237, 0.85);
+      text-align: center;
+      margin-top: 36px;
+      max-width: 800px;
+      margin-left: auto;
+      margin-right: auto;
+    }
+
+    .description .highlight {
+      color: var(--primary_color, #3DFFB3);
+      font-weight: 600;
+    }
+
+    .progress-dots {
+      display: flex;
+      justify-content: center;
+      gap: 10px;
+      margin-top: 40px;
+    }
+
+    .progress-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.15);
+      border: 2px solid transparent;
+      transition: all 0.3s ease;
+    }
+
+    .progress-dot.active {
+      background: var(--primary_color, #3DFFB3);
+      border-color: var(--primary_color, #3DFFB3);
+      box-shadow: 0 0 20px var(--primary_color, #3DFFB3);
+    }
+
+    .progress-dot.completed {
+      background: var(--primary_color, #3DFFB3);
+      border-color: var(--primary_color, #3DFFB3);
+    }
+
+    .self-hosted-tag {
+      position: absolute;
+      top: 20px;
+      right: 20px;
+      padding: 6px 14px;
+      background: linear-gradient(135deg, rgba(61, 255, 179, 0.2), rgba(255, 61, 127, 0.2));
+      border: 1px solid var(--primary_color, #3DFFB3);
+      border-radius: 100px;
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-weight: 600;
+      font-size: 12px;
+      color: var(--primary_color, #3DFFB3);
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+    }
+  </style>
+
+  <div id="root" data-composition-id="n8n_workflow" data-width="1080" data-height="1920">
+    <div class="step-container clip" id="stepContainer" data-start="0" data-duration="5.5">
+      <div class="step-header clip" id="stepHeader" data-start="0" data-duration="5.5">
+        <div class="step-number clip" id="stepNumber" data-start="0.1" data-duration="5.4" data-var-text="step_num">6</div>
+        <h2 class="step-title clip" id="stepTitle" data-start="0.2" data-duration="5.3" data-var-text="step_title">n8n Workflow Engine</h2>
+      </div>
+
+      <div class="workflow-canvas clip" id="workflowCanvas" data-start="0.4" data-duration="5.1">
+        <div class="self-hosted-tag clip" id="selfHostedTag" data-start="0.5" data-duration="5">Self-Hosted • You Own It</div>
+
+        <!-- Nodes -->
+        <div class="node clip" id="node1" data-start="0.6" data-duration="4.9" style="left: 80px; top: 120px;">
+          <div class="node-icon trigger">📥</div>
+          <div class="node-label">Webhook\nTrigger</div>
+          <div class="node-pulse" id="pulse1"></div>
+        </div>
+
+        <div class="node clip" id="node2" data-start="1.0" data-duration="4.5" style="left: 340px; top: 80px;">
+          <div class="node-icon action">🤖</div>
+          <div class="node-label">AI Qualify\nLead</div>
+          <div class="node-pulse" id="pulse2"></div>
+        </div>
+
+        <div class="node clip" id="node3" data-start="1.4" data-duration="4.1" style="left: 600px; top: 120px;">
+          <div class="node-icon logic">❓</div>
+          <div class="node-label">IF Hot\nLead?</div>
+          <div class="node-pulse" id="pulse3"></div>
+        </div>
+
+        <div class="node clip" id="node4" data-start="1.8" data-duration="3.7" style="left: 860px; top: 80px;">
+          <div class="node-icon action">📅</div>
+          <div class="node-label">Create\nCalendar Event</div>
+          <div class="node-pulse" id="pulse4"></div>
+        </div>
+
+        <div class="node clip" id="node5" data-start="2.2" data-duration="3.3" style="left: 600px; top: 320px;">
+          <div class="node-icon action">📝</div>
+          <div class="node-label">Add to\nCRM</div>
+          <div class="node-pulse" id="pulse5"></div>
+        </div>
+
+        <div class="node clip" id="node6" data-start="2.6" data-duration="2.9" style="left: 860px; top: 320px;">
+          <div class="node-icon output">📊</div>
+          <div class="node-label">Update\nDashboard</div>
+          <div class="node-pulse" id="pulse6"></div>
+        </div>
+
+        <div class="node clip" id="node7" data-start="3.0" data-duration="2.5" style="left: 340px; top: 320px;">
+          <div class="node-icon action">💬</div>
+          <div class="node-label">Send\nWhatsApp</div>
+          <div class="node-pulse" id="pulse7"></div>
+        </div>
+
+        <div class="node clip" id="node8" data-start="3.4" data-duration="2.1" style="left: 80px; top: 320px;">
+          <div class="node-icon action">📧</div>
+          <div class="node-label">Notify\nTeam</div>
+          <div class="node-pulse" id="pulse8"></div>
+        </div>
+
+        <!-- Connections (SVG paths) -->
+        <svg class="connections" style="position: absolute; inset: 0; pointer-events: none; overflow: visible;">
+          <!-- node1 -> node2 -->
+          <path class="connection" id="conn1" d="M160 160 Q250 140 340 120" stroke-dashoffset="0" />
+          <!-- node2 -> node3 -->
+          <path class="connection" id="conn2" d="M420 120 Q510 120 600 160" stroke-dashoffset="0" />
+          <!-- node3 -> node4 (yes) -->
+          <path class="connection" id="conn3" d="M680 160 Q770 140 860 120" stroke-dashoffset="0" />
+          <!-- node3 -> node5 (no) -->
+          <path class="connection" id="conn4" d="M680 180 Q680 250 600 360" stroke-dashoffset="0" />
+          <!-- node4 -> node6 -->
+          <path class="connection" id="conn5" d="M940 120 Q940 220 860 360" stroke-dashoffset="0" />
+          <!-- node5 -> node6 -->
+          <path class="connection" id="conn6" d="M680 360 Q770 360 860 360" stroke-dashoffset="0" />
+          <!-- node2 -> node7 -->
+          <path class="connection" id="conn7" d="M340 160 Q340 240 340 360" stroke-dashoffset="0" />
+          <!-- node7 -> node8 -->
+          <path class="connection" id="conn8" d="M260 360 Q170 360 80 360" stroke-dashoffset="0" />
+          <!-- node8 -> node1 (feedback loop) -->
+          <path class="connection" id="conn9" d="M80 360 Q-20 280 80 160" stroke-dashoffset="0" opacity="0.2" />
+        </svg>
+
+        <!-- Data packets traveling -->
+        <div class="data-packet" id="packet1"></div>
+        <div class="data-packet" id="packet2"></div>
+        <div class="data-packet" id="packet3"></div>
+
+        <div class="n8n-badge clip" id="n8nBadge" data-start="3.5" data-duration="2">
+          <svg class="n8n-logo" viewBox="0 0 32 32" fill="none">
+            <rect width="32" height="32" rx="8" fill="currentColor"/>
+            <path d="M8 16 L14 22 L24 10" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+          </svg>
+          <span class="n8n-text">n8n Workflow</span>
+        </div>
+      </div>
+
+      <p class="description clip" id="description" data-start="1.2" data-duration="4.3" data-var-text="description">
+        The brain: n8n connects every tool with 400+ integrations. Self-hosted on your server — you own the data, the logic, and the costs.
+      </p>
+
+      <div class="progress-dots clip" id="progressDots" data-start="1.5" data-duration="4">
+        <div class="progress-dot completed" id="dot1"></div>
+        <div class="progress-dot completed" id="dot2"></div>
+        <div class="progress-dot completed" id="dot3"></div>
+        <div class="progress-dot completed" id="dot4"></div>
+        <div class="progress-dot completed" id="dot5"></div>
+        <div class="progress-dot active" id="dot6"></div>
+        <div class="progress-dot" id="dot7"></div>
+        <div class="progress-dot" id="dot8"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { gsap } from "https://cdn.skypack.dev/gsap@3.12.5";
+    import { MotionPathPlugin } from "https://cdn.skypack.dev/gsap@3.12.5/MotionPathPlugin";
+
+    gsap.registerPlugin(MotionPathPlugin);
+
+    const tl = gsap.timeline({ paused: true });
+
+    // Animate nodes in sequentially
+    for (let i = 1; i <= 8; i++) {
+      const node = document.getElementById(`node${i}`);
+      const pulse = document.getElementById(`pulse${i}`);
+
+      if (node) {
+        tl.fromTo(node,
+          { opacity: 0, scale: 0.6, y: 30 },
+          { opacity: 1, scale: 1, y: 0, duration: 0.5, ease: "back.out(1.5)" },
+          0.6 + (i - 1) * 0.4
+        );
+
+        // Pulse animation on active node
+        if (pulse) {
+          tl.fromTo(pulse,
+            { scale: 0.8, opacity: 0 },
+            { scale: 1.3, opacity: 0.6, duration: 0.8, ease: "power2.out" },
+            0.6 + (i - 1) * 0.4 + 0.3
+          );
+          tl.to(pulse,
+            { scale: 1, opacity: 0, duration: 0.5, ease: "power2.in" },
+            0.6 + (i - 1) * 0.4 + 1.1
+          );
+        }
+      }
+    }
+
+    // Animate connections drawing in
+    const connections = ['conn1', 'conn2', 'conn3', 'conn4', 'conn5', 'conn6', 'conn7', 'conn8'];
+    connections.forEach((connId, i) => {
+      const conn = document.getElementById(connId);
+      if (conn) {
+        const length = conn.getTotalLength();
+        conn.style.strokeDasharray = length;
+        conn.style.strokeDashoffset = length;
+        tl.to(conn, {
+          strokeDashoffset: 0,
+          duration: 0.6,
+          ease: "power2.out"
+        }, 1.0 + i * 0.3);
+        // Activate connection
+        tl.to(conn, {
+          className: "+=active",
+          duration: 0.2
+        }, 1.5 + i * 0.3);
+      }
+    });
+
+    // Data packets traveling along paths
+    const packetPaths = [
+      { id: 'packet1', path: 'conn1', delay: 1.5 },
+      { id: 'packet2', path: 'conn3', delay: 2.5 },
+      { id: 'packet3', path: 'conn7', delay: 3.5 }
+    ];
+
+    packetPaths.forEach(({ id, path, delay }) => {
+      const packet = document.getElementById(id);
+      const pathEl = document.getElementById(path);
+      if (packet && pathEl) {
+        tl.set(packet, { opacity: 1, xPercent: -50, yPercent: -50 }, delay);
+        tl.to(packet, {
+          motionPath: {
+            path: pathEl,
+            align: pathEl,
+            alignOrigin: [0.5, 0.5]
+          },
+          duration: 1.2,
+          ease: "power1.inOut"
+        }, delay);
+        tl.to(packet, { opacity: 0, duration: 0.2 }, delay + 1);
+      }
+    });
+
+    // Description
+    tl.fromTo("#description",
+      { opacity: 0, y: 30 },
+      { opacity: 1, y: 0, duration: 0.6, ease: "power3.out" },
+      1.2
+    );
+
+    // Progress dots
+    for (let i = 1; i <= 8; i++) {
+      const dot = document.getElementById(`dot${i}`);
+      if (dot) {
+        if (i < 6) {
+          tl.fromTo(dot,
+            { scale: 0 },
+            { scale: 1, duration: 0.3, ease: "back.out(1.7)" },
+            1.5 + i * 0.1
+          );
+        } else if (i === 6) {
+          tl.fromTo(dot,
+            { scale: 0 },
+            { scale: 1, duration: 0.4, ease: "elastic.out(1, 0.5)" },
+            1.5 + i * 0.1
+          );
+        } else {
+          tl.fromTo(dot,
+            { scale: 1 },
+            { scale: 1, duration: 0.1 },
+            1.5 + i * 0.1
+          );
+        }
+      }
+    }
+
+    // n8n badge
+    tl.fromTo("#n8nBadge",
+      { opacity: 0, scale: 0.8, y: 20 },
+      { opacity: 1, scale: 1, y: 0, duration: 0.6, ease: "back.out(1.7)" },
+      3.5
+    );
+
+    // Self-hosted tag
+    tl.fromTo("#selfHostedTag",
+      { opacity: 0, x: 30 },
+      { opacity: 1, x: 0, duration: 0.5, ease: "power3.out" },
+      0.5
+    );
+
+    // Continuous pulsing on active nodes
+    [3, 5, 7].forEach(i => {
+      const pulse = document.getElementById(`pulse${i}`);
+      if (pulse) {
+        gsap.to(pulse, {
+          scale: 1.4,
+          opacity: 0.4,
+          duration: 1.5,
+          ease: "power1.inOut",
+          yoyo: true,
+          repeat: -1,
+          delay: 2 + i * 0.3
+        });
+      }
+    });
+
+    window.__timelines["n8n_workflow"] = tl;
+  </script>
+</template>

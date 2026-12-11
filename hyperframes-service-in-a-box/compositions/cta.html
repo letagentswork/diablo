@@ -1,0 +1,460 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      background: var(--bg_dark, #0A0A0A);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 60px 80px;
+      font-family: "Space Grotesk", system-ui, sans-serif;
+      overflow: hidden;
+    }
+
+    .glow-bg {
+      position: absolute;
+      width: 700px;
+      height: 700px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(61, 255, 179, 0.12) 0%, transparent 70%);
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+    }
+
+    .cta-container {
+      width: 100%;
+      max-width: 920px;
+      text-align: center;
+      z-index: 1;
+    }
+
+    .step-header {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      margin-bottom: 30px;
+    }
+
+    .step-number {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 80px;
+      height: 80px;
+      background: linear-gradient(135deg, var(--primary_color, #3DFFB3), var(--accent_color, #FF3D7F));
+      border-radius: 20px;
+      font-family: "Space Grotesk", system-ui, sans-serif;
+      font-weight: 800;
+      font-size: 36px;
+      color: var(--bg_dark, #0A0A0A);
+      box-shadow: 0 10px 40px rgba(61, 255, 179, 0.3);
+      flex-shrink: 0;
+    }
+
+    .step-title {
+      font-family: "Space Grotesk", system-ui, sans-serif;
+      font-weight: 700;
+      font-size: 42px;
+      line-height: 1.2;
+      color: var(--text_color, #EDEDED);
+      letter-spacing: -1px;
+    }
+
+    .delivery-card {
+      position: relative;
+      width: 100%;
+      max-width: 700px;
+      margin: 0 auto 40px;
+      padding: 40px;
+      background: linear-gradient(145deg, rgba(255,255,255,0.04), rgba(255,255,255,0.01));
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 24px;
+      text-align: left;
+    }
+
+    .delivery-card::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 4px;
+      background: linear-gradient(90deg, var(--primary_color, #3DFFB3), var(--accent_color, #FF3D7F));
+      border-radius: 24px 24px 0 0;
+    }
+
+    .deliverable {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 16px 0;
+      border-bottom: 1px solid rgba(255,255,255,0.05);
+    }
+
+    .deliverable:last-child {
+      border-bottom: none;
+    }
+
+    .deliverable-icon {
+      width: 48px;
+      height: 48px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, var(--primary_color, #3DFFB3), var(--accent_color, #FF3D7F));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 22px;
+      flex-shrink: 0;
+    }
+
+    .deliverable-text {
+      font-family: "Space Grotesk", system-ui, sans-serif;
+      font-weight: 500;
+      font-size: 20px;
+      color: var(--text_color, #EDEDED);
+    }
+
+    .deliverable-check {
+      margin-left: auto;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: var(--primary_color, #3DFFB3);
+      color: var(--bg_dark, #0A0A0A);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      font-weight: 800;
+    }
+
+    .price-card {
+      position: relative;
+      width: 100%;
+      max-width: 500px;
+      margin: 0 auto 30px;
+      padding: 40px;
+      background: linear-gradient(135deg, rgba(61, 255, 179, 0.1), rgba(255, 61, 127, 0.1));
+      border: 3px solid var(--primary_color, #3DFFB3);
+      border-radius: 24px;
+      text-align: center;
+    }
+
+    .price-card::before {
+      content: '';
+      position: absolute;
+      inset: -3px;
+      border-radius: 27px;
+      background: linear-gradient(135deg, var(--primary_color, #3DFFB3), var(--accent_color, #FF3D7F));
+      z-index: -1;
+      opacity: 0.5;
+      filter: blur(20px);
+    }
+
+    .price-label-cta {
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-weight: 700;
+      font-size: 18px;
+      color: var(--primary_color, #3DFFB3);
+      text-transform: uppercase;
+      letter-spacing: 0.2em;
+      margin-bottom: 12px;
+    }
+
+    .price-value-cta {
+      font-family: "Space Grotesk", system-ui, sans-serif;
+      font-weight: 800;
+      font-size: 64px;
+      line-height: 1;
+      color: var(--text_color, #EDEDED);
+      background: linear-gradient(135deg, var(--primary_color, #3DFFB3), var(--accent_color, #FF3D7F));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      margin-bottom: 8px;
+    }
+
+    .price-subtitle {
+      font-family: "Space Grotesk", system-ui, sans-serif;
+      font-weight: 400;
+      font-size: 20px;
+      color: rgba(237, 237, 237, 0.7);
+    }
+
+    .cta-button {
+      display: inline-flex;
+      align-items: center;
+      gap: 16px;
+      padding: 22px 48px;
+      background: linear-gradient(135deg, var(--primary_color, #3DFFB3), var(--accent_color, #FF3D7F));
+      border: none;
+      border-radius: 100px;
+      font-family: "Space Grotesk", system-ui, sans-serif;
+      font-weight: 700;
+      font-size: 24px;
+      color: var(--bg_dark, #0A0A0A);
+      cursor: pointer;
+      box-shadow: 0 12px 40px rgba(61, 255, 179, 0.4);
+      transition: all 0.3s ease;
+    }
+
+    .cta-button:hover {
+      transform: translateY(-3px);
+      box-shadow: 0 20px 60px rgba(61, 255, 179, 0.5);
+    }
+
+    .cta-arrow {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: var(--bg_dark, #0A0A0A);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+    }
+
+    .website {
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-weight: 500;
+      font-size: 20px;
+      color: var(--primary_color, #3DFFB3);
+      margin-top: 20px;
+      letter-spacing: 0.05em;
+    }
+
+    .progress-dots {
+      display: flex;
+      justify-content: center;
+      gap: 10px;
+      margin-top: 40px;
+    }
+
+    .progress-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.15);
+      border: 2px solid transparent;
+    }
+
+    .progress-dot.completed {
+      background: var(--primary_color, #3DFFB3);
+      border-color: var(--primary_color, #3DFFB3);
+    }
+
+    .progress-dot.active {
+      background: var(--primary_color, #3DFFB3);
+      border-color: var(--primary_color, #3DFFB3);
+      box-shadow: 0 0 20px var(--primary_color, #3DFFB3);
+      animation: pulse 1.5s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); box-shadow: 0 0 20px var(--primary_color, #3DFFB3); }
+      50% { transform: scale(1.2); box-shadow: 0 0 30px var(--primary_color, #3DFFB3); }
+    }
+
+    .confetti {
+      position: absolute;
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      pointer-events: none;
+      opacity: 0;
+    }
+  </style>
+
+  <div id="root" data-composition-id="cta" data-width="1080" data-height="1920">
+    <div class="glow-bg" id="glowBg"></div>
+
+    <div class="cta-container clip" id="ctaContainer" data-start="0" data-duration="3.5">
+      <div class="step-header clip" id="stepHeader" data-start="0" data-duration="3.5">
+        <div class="step-number clip" id="stepNumber" data-start="0.1" data-duration="3.4" data-var-text="step_num">8</div>
+        <h2 class="step-title clip" id="stepTitle" data-start="0.2" data-duration="3.3" data-var-text="step_title">Delivery & Handoff</h2>
+      </div>
+
+      <div class="delivery-card clip" id="deliveryCard" data-start="0.5" data-duration="3">
+        <div class="deliverable clip" id="del1" data-start="0.6" data-duration="2.9">
+          <div class="deliverable-icon">📦</div>
+          <span class="deliverable-text">Complete n8n workflows (source code)</span>
+          <div class="deliverable-check">✓</div>
+        </div>
+        <div class="deliverable clip" id="del2" data-start="0.8" data-duration="2.7">
+          <div class="deliverable-icon">📹</div>
+          <span class="deliverable-text">Video walkthrough of every node</span>
+          <div class="deliverable-check">✓</div>
+        </div>
+        <div class="deliverable clip" id="del3" data-start="1.0" data-duration="2.5">
+          <div class="deliverable-icon">📚</div>
+          <span class="deliverable-text">Documentation & runbooks</span>
+          <div class="deliverable-check">✓</div>
+        </div>
+        <div class="deliverable clip" id="del4" data-start="1.2" data-duration="2.3">
+          <div class="deliverable-icon">🔧</div>
+          <span class="deliverable-text">30 days support & tweaks</span>
+          <div class="deliverable-check">✓</div>
+        </div>
+        <div class="deliverable clip" id="del5" data-start="1.4" data-duration="2.1">
+          <div class="deliverable-icon">🔐</div>
+          <span class="deliverable-text">You own everything — IP, data, logic</span>
+          <div class="deliverable-check">✓</div>
+        </div>
+      </div>
+
+      <div class="price-card clip" id="priceCard" data-start="1.8" data-duration="1.7">
+        <div class="price-label-cta">Fixed Price</div>
+        <div class="price-value-cta clip" id="priceValueCta" data-start="2.0" data-duration="1.5" data-var-text="price">₹35,000</div>
+        <div class="price-subtitle">One-time. No retainers. No hidden costs.</div>
+      </div>
+
+      <button class="cta-button clip" id="ctaButton" data-start="2.2" data-duration="1.3" data-var-text="cta_text">
+        Get Yours at offdefault.in
+        <span class="cta-arrow">→</span>
+      </button>
+
+      <p class="website clip" id="website" data-start="2.5" data-duration="1">offdefault.in</p>
+
+      <div class="progress-dots clip" id="progressDots" data-start="2.8" data-duration="0.7">
+        <div class="progress-dot completed" id="dot1"></div>
+        <div class="progress-dot completed" id="dot2"></div>
+        <div class="progress-dot completed" id="dot3"></div>
+        <div class="progress-dot completed" id="dot4"></div>
+        <div class="progress-dot completed" id="dot5"></div>
+        <div class="progress-dot completed" id="dot6"></div>
+        <div class="progress-dot completed" id="dot7"></div>
+        <div class="progress-dot active" id="dot8"></div>
+      </div>
+    </div>
+
+    <div id="confettiContainer"></div>
+  </div>
+
+  <script type="module">
+    import { gsap } from "https://cdn.skypack.dev/gsap@3.12.5";
+
+    const tl = gsap.timeline({ paused: true });
+
+    // Glow background
+    tl.fromTo("#glowBg",
+      { scale: 0.3, opacity: 0 },
+      { scale: 1, opacity: 1, duration: 1.5, ease: "power3.out" },
+      0
+    );
+
+    // Step header
+    tl.fromTo("#stepNumber",
+      { opacity: 0, scale: 0.5, rotation: -180 },
+      { opacity: 1, scale: 1, rotation: 0, duration: 0.8, ease: "back.out(1.7)" },
+      0.1
+    );
+
+    tl.fromTo("#stepTitle",
+      { opacity: 0, x: -40, filter: "blur(10px)" },
+      { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.7, ease: "power3.out" },
+      0.2
+    );
+
+    // Deliverables - staggered
+    const deliverables = ['del1', 'del2', 'del3', 'del4', 'del5'];
+    deliverables.forEach((id, i) => {
+      const el = document.getElementById(id);
+      if (el) {
+        tl.fromTo(el,
+          { opacity: 0, x: -50, scale: 0.9 },
+          { opacity: 1, x: 0, scale: 1, duration: 0.5, ease: "power3.out" },
+          0.6 + i * 0.2
+        );
+
+        // Checkmark pop
+        const check = el.querySelector('.deliverable-check');
+        if (check) {
+          tl.fromTo(check,
+            { opacity: 0, scale: 0, rotation: -180 },
+            { opacity: 1, scale: 1, rotation: 0, duration: 0.4, ease: "back.out(2)" },
+            0.9 + i * 0.2
+          );
+        }
+      }
+    });
+
+    // Price card - dramatic reveal
+    tl.fromTo("#priceCard",
+      { opacity: 0, scale: 0.7, rotation: 5 },
+      { opacity: 1, scale: 1, rotation: 0, duration: 0.7, ease: "back.out(1.7)" },
+      1.8
+    );
+
+    // Price value count-up effect
+    tl.fromTo("#priceValueCta",
+      { opacity: 0, scale: 0.5 },
+      { opacity: 1, scale: 1, duration: 0.5, ease: "back.out(1.5)" },
+      2.0
+    );
+
+    // CTA button
+    tl.fromTo("#ctaButton",
+      { opacity: 0, scale: 0.8, y: 30 },
+      { opacity: 1, scale: 1, y: 0, duration: 0.6, ease: "back.out(1.7)" },
+      2.2
+    );
+
+    // Website
+    tl.fromTo("#website",
+      { opacity: 0, y: 20 },
+      { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" },
+      2.5
+    );
+
+    // Progress dots - all complete, last one active
+    for (let i = 1; i <= 8; i++) {
+      const dot = document.getElementById(`dot${i}`);
+      if (dot) {
+        tl.fromTo(dot,
+          { scale: 0 },
+          { scale: 1, duration: 0.2, ease: "back.out(1.7)" },
+          2.8 + i * 0.05
+        );
+      }
+    }
+
+    // Confetti burst at the end
+    const confettiContainer = document.getElementById('confettiContainer');
+    const colors = ['#3DFFB3', '#FF3D7F', '#FFD700', '#FF6B35', '#6C5CE7', '#00D4AA'];
+
+    for (let i = 0; i < 30; i++) {
+      const confetti = document.createElement('div');
+      confetti.className = 'confetti';
+      confetti.style.left = Math.random() * 100 + '%';
+      confetti.style.top = '-20px';
+      confetti.style.background = colors[Math.floor(Math.random() * colors.length)];
+      confetti.style.transform = `rotate(${Math.random() * 360}deg)`;
+      confettiContainer.appendChild(confetti);
+
+      tl.to(confetti, {
+        y: 1920 + 100,
+        x: `+=${(Math.random() - 0.5) * 400}`,
+        rotation: `+=${Math.random() * 720 - 360}`,
+        opacity: [0, 1, 0],
+        duration: 2 + Math.random() * 1,
+        ease: "power1.in"
+      }, 2.8 + Math.random() * 0.5);
+    }
+
+    // Pulse on the glow
+    gsap.to("#glowBg", {
+      scale: 1.1,
+      duration: 2,
+      ease: "power1.inOut",
+      yoyo: true,
+      repeat: -1
+    });
+
+    window.__timelines["cta"] = tl;
+  </script>
+</template>

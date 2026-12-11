@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html
+  data-composition-variables='[
+    {"id": "headline", "type": "string", "label": "Headline", "default": "Service-in-a-Box: ₹35,000 Complete Automation"},
+    {"id": "subtitle", "type": "string", "label": "Subtitle", "default": "8-Step Pipeline Walkthrough"},
+    {"id": "price", "type": "string", "label": "Price", "default": "₹35,000"},
+    {"id": "step1_title", "type": "string", "label": "Step 1 Title", "default": "Omnichannel Lead Intake"},
+    {"id": "step2_title", "type": "string", "label": "Step 2 Title", "default": "WhatsApp Qualification Bot"},
+    {"id": "step3_title", "type": "string", "label": "Step 3 Title", "default": "Calendar Booking"},
+    {"id": "step4_title", "type": "string", "label": "Step 4 Title", "default": "Pipeline Tracking"},
+    {"id": "step5_title", "type": "string", "label": "Step 5 Title", "default": "CRM Routing"},
+    {"id": "step6_title", "type": "string", "label": "Step 6 Title", "default": "n8n Workflow Engine"},
+    {"id": "step7_title", "type": "string", "label": "Step 7 Title", "default": "Analytics Dashboard"},
+    {"id": "step8_title", "type": "string", "label": "Step 8 Title", "default": "Delivery & Handoff"},
+    {"id": "cta_text", "type": "string", "label": "CTA Text", "default": "Get Yours at offdefault.in"},
+    {"id": "accent_color", "type": "color", "label": "Accent Color", "default": "#FF3D7F"},
+    {"id": "primary_color", "type": "color", "label": "Primary Color", "default": "#3DFFB3"},
+    {"id": "bg_dark", "type": "color", "label": "Background Dark", "default": "#0A0A0A"},
+    {"id": "bg_light", "type": "color", "label": "Background Light", "default": "#F6F4EE"},
+    {"id": "text_color", "type": "color", "label": "Text Color", "default": "#EDEDED"}
+  ]'
+>
+<head>
+  <meta charset="UTF-8">
+  <title>Service-in-a-Box Pipeline Walkthrough</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Space Grotesk", system-ui, sans-serif; }
+    #root { position: absolute; inset: 0; }
+  </style>
+</head>
+<body>
+  <div
+    id="root"
+    data-composition-id="main"
+    data-start="0"
+    data-duration="45"
+    data-width="1080"
+    data-height="1920"
+  >
+    <!-- Scene 0: Hook / Title Card (0-3s) -->
+    <div
+      id="hook"
+      data-composition-id="hook"
+      data-composition-src="compositions/hook.html"
+      data-start="0"
+      data-duration="3"
+      data-track-index="1"
+      data-width="1080"
+      data-height="1920"
+      data-variable-values='{"headline": "{{headline}}", "subtitle": "{{subtitle}}", "price": "{{price}}", "accent_color": "{{accent_color}}", "primary_color": "{{primary_color}}", "bg_dark": "{{bg_dark}}", "text_color": "{{text_color}}"}'
+    ></div>
+
+    <!-- Scene 1: Step 1 - Omnichannel Lead Intake (3-8.5s) -->
+    <div
+      id="step1"
+      data-composition-id="step1"
+      data-composition-src="compositions/step.html"
+      data-start="3"
+      data-duration="5.5"
+      data-track-index="1"
+      data-width="1080"
+      data-height="1920"
+      data-variable-values='{"step_num": "1", "step_title": "{{step1_title}}", "description": "All leads from Instagram DM, WhatsApp, website forms, and email land in one unified inbox. No more missed inquiries.", "icon": "inbox", "accent_color": "{{accent_color}}", "primary_color": "{{primary_color}}", "bg_dark": "{{bg_dark}}", "text_color": "{{text_color}}"}'
+    ></div>
+
+    <!-- Scene 2: Step 2 - WhatsApp Qualification Bot (8.5-14s) -->
+    <div
+      id="step2"
+      data-composition-id="step2"
+      data-composition-src="compositions/step.html"
+      data-start="8.5"
+      data-duration="5.5"
+      data-track-index="1"
+      data-width="1080"
+      data-height="1920"
+      data-variable-values='{"step_num": "2", "step_title": "{{step2_title}}", "description": "Automated WhatsApp bot qualifies leads 24/7 with smart questions. Only hot prospects reach your calendar.", "icon": "whatsapp", "accent_color": "{{accent_color}}", "primary_color": "{{primary_color}}", "bg_dark": "{{bg_dark}}", "text_color": "{{text_color}}"}'
+    ></div>
+
+    <!-- Scene 3: Step 3 - Calendar Booking (14-19.5s) -->
+    <div
+      id="step3"
+      data-composition-id="step3"
+      data-composition-src="compositions/step.html"
+      data-start="14"
+      data-duration="5.5"
+      data-track-index="1"
+      data-width="1080"
+      data-height="1920"
+      data-variable-values='{"step_num": "3", "step_title": "{{step3_title}}", "description": "Qualified leads book instantly via Calendly/Cal.com. Auto-reminders, timezone handling, and buffer times built in.", "icon": "calendar", "accent_color": "{{accent_color}}", "primary_color": "{{primary_color}}", "bg_dark": "{{bg_dark}}", "text_color": "{{text_color}}"}'
+    ></div>
+
+    <!-- Scene 4: Step 4 - Pipeline Tracking (19.5-25s) -->
+    <div
+      id="step4"
+      data-composition-id="step4"
+      data-composition-src="compositions/step.html"
+      data-start="19.5"
+      data-duration="5.5"
+      data-track-index="1"
+      data-width="1080"
+      data-height="1920"
+      data-variable-values='{"step_num": "4", "step_title": "{{step4_title}}", "description": "Visual Kanban board tracks every deal stage: New → Qualified → Meeting → Proposal → Won. Real-time Slack/Telegram alerts.", "icon": "pipeline", "accent_color": "{{accent_color}}", "primary_color": "{{primary_color}}", "bg_dark": "{{bg_dark}}", "text_color": "{{text_color}}"}'
+    ></div>
+
+    <!-- Scene 5: Step 5 - CRM Routing (25-30.5s) -->
+    <div
+      id="step5"
+      data-composition-id="step5"
+      data-composition-src="compositions/step.html"
+      data-start="25"
+      data-duration="5.5"
+      data-track-index="1"
+      data-width="1080"
+      data-height="1920"
+      data-variable-values='{"step_num": "5", "step_title": "{{step5_title}}", "description": "Auto-routes to HubSpot, Pipedrive, Airtable, or Google Sheets. Custom fields, tags, and ownership rules — zero manual entry.", "icon": "crm", "accent_color": "{{accent_color}}", "primary_color": "{{primary_color}}", "bg_dark": "{{bg_dark}}", "text_color": "{{text_color}}"}'
+    ></div>
+
+    <!-- Scene 6: Step 6 - n8n Workflow Engine (30.5-36s) -->
+    <div
+      id="step6"
+      data-composition-id="step6"
+      data-composition-src="compositions/n8n_workflow.html"
+      data-start="30.5"
+      data-duration="5.5"
+      data-track-index="1"
+      data-width="1080"
+      data-height="1920"
+      data-variable-values='{"step_num": "6", "step_title": "{{step6_title}}", "description": "The brain: n8n connects every tool with 400+ integrations. Self-hosted on your server — you own the data, the logic, and the costs.", "icon": "n8n", "accent_color": "{{accent_color}}", "primary_color": "{{primary_color}}", "bg_dark": "{{bg_dark}}", "text_color": "{{text_color}}"}'
+    ></div>
+
+    <!-- Scene 7: Step 7 - Analytics Dashboard (36-41.5s) -->
+    <div
+      id="step7"
+      data-composition-id="step7"
+      data-composition-src="compositions/step.html"
+      data-start="36"
+      data-duration="5.5"
+      data-track-index="1"
+      data-width="1080"
+      data-height="1920"
+      data-variable-values='{"step_num": "7", "step_title": "{{step7_title}}", "description": "Live dashboards: lead sources, conversion rates, response times, revenue attribution. Weekly automated reports to your inbox.", "icon": "analytics", "accent_color": "{{accent_color}}", "primary_color": "{{primary_color}}", "bg_dark": "{{bg_dark}}", "text_color": "{{text_color}}"}'
+    ></div>
+
+    <!-- Scene 8: Step 8 - Delivery & Handoff (41.5-45s) -->
+    <div
+      id="step8"
+      data-composition-id="step8"
+      data-composition-src="compositions/cta.html"
+      data-start="41.5"
+      data-duration="3.5"
+      data-track-index="1"
+      data-width="1080"
+      data-height="1920"
+      data-variable-values='{"step_num": "8", "step_title": "{{step8_title}}", "description": "We build, test, and hand over the complete system with docs, video walkthroughs, and 30 days of support. You own everything.", "cta_text": "{{cta_text}}", "price": "{{price}}", "accent_color": "{{accent_color}}", "primary_color": "{{primary_color}}", "bg_dark": "{{bg_dark}}", "text_color": "{{text_color"}}"}'
+    ></div>
+
+    <!-- Audio tracks -->
+    <audio id="voiceover" src="assets/audio/voiceover.wav" data-start="0" data-duration="45" data-volume="1" data-fade-in="0.5" data-fade-out="0.5"></audio>
+    <audio id="music" src="assets/audio/music.mp3" data-start="0" data-duration="45" data-volume="0.12" data-fade-in="1" data-fade-out="2"></audio>
+
+    <!-- Sound Effects -->
+    <audio id="sfx_pop1" src="assets/audio/pop.wav" data-start="3" data-duration="0.2" data-volume="0.35"></audio>
+    <audio id="sfx_pop2" src="assets/audio/pop.wav" data-start="8.5" data-duration="0.2" data-volume="0.35"></audio>
+    <audio id="sfx_pop3" src="assets/audio/pop.wav" data-start="14" data-duration="0.2" data-volume="0.35"></audio>
+    <audio id="sfx_pop4" src="assets/audio/pop.wav" data-start="19.5" data-duration="0.2" data-volume="0.35"></audio>
+    <audio id="sfx_pop5" src="assets/audio/pop.wav" data-start="25" data-duration="0.2" data-volume="0.35"></audio>
+    <audio id="sfx_pop6" src="assets/audio/pop.wav" data-start="30.5" data-duration="0.2" data-volume="0.35"></audio>
+    <audio id="sfx_pop7" src="assets/audio/pop.wav" data-start="36" data-duration="0.2" data-volume="0.35"></audio>
+    <audio id="sfx_pop8" src="assets/audio/pop.wav" data-start="41.5" data-duration="0.2" data-volume="0.35"></audio>
+    <audio id="sfx_whoosh1" src="assets/audio/whoosh.wav" data-start="2.8" data-duration="0.5" data-volume="0.4"></audio>
+    <audio id="sfx_whoosh2" src="assets/audio/whoosh.wav" data-start="8.3" data-duration="0.5" data-volume="0.4"></audio>
+    <audio id="sfx_whoosh3" src="assets/audio/whoosh.wav" data-start="13.8" data-duration="0.5" data-volume="0.4"></audio>
+    <audio id="sfx_whoosh4" src="assets/audio/whoosh.wav" data-start="19.3" data-duration="0.5" data-volume="0.4"></audio>
+    <audio id="sfx_whoosh5" src="assets/audio/whoosh.wav" data-start="24.8" data-duration="0.5" data-volume="0.4"></audio>
+    <audio id="sfx_whoosh6" src="assets/audio/whoosh.wav" data-start="30.3" data-duration="0.5" data-volume="0.4"></audio>
+    <audio id="sfx_whoosh7" src="assets/audio/whoosh.wav" data-start="35.8" data-duration="0.5" data-volume="0.4"></audio>
+    <audio id="sfx_whoosh8" src="assets/audio/whoosh.wav" data-start="41.3" data-duration="0.5" data-volume="0.4"></audio>
+  </div>
+  <script type="module">
+    import { gsap } from "https://cdn.skypack.dev/gsap@3.12.5";
+    window.__timelines = {};
+    window.__timelines["main"] = gsap.timeline({ paused: true });
+  </script>
+</body>
+</html>
