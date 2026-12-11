@@ -1025,6 +1025,14 @@ def hourly() -> dict:
             done.append(line)
     except Exception as e:  # noqa: BLE001
         log.warning("Paper lab failed: %s", e)
+    try:  # follow-up reminders for leads the owner messaged (day 3 and 7, closed after 14)
+        from . import outreach
+
+        line = outreach.tick()
+        if line:
+            done.append(line)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Lead follow-ups failed: %s", e)
     try:  # LinkedIn AI Agent: weekly drafts, the owner's taps, posting, prospects, follow-up reminders
         from . import linkedin
 

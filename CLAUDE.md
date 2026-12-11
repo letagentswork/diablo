@@ -375,6 +375,9 @@ A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
   One `leads` row per lead (agent `outreach`, stage new/contacted/replied/won/lost/no_wa/skipped); an untapped lead
   comes back first. `/leads <city>` with a pool serves at once (no scrape). `outreach.funnel()` is in Diablo's morning
   line, with a nudge after 3 days of nothing sent. Never log lead names/phones.
+- Follow-ups (12 Dec): `outreach.tick()` in `ceo.hourly`, once a day after 10:00 IST: a lead still `contacted` gets a
+  ready follow-up (WhatsApp link + `lead:fu|replied|won|lost`) on day 3 and day 7 (detail `sent_at`, `reminded`),
+  max 5 a day; day 14 with no answer -> `no_reply`.
 - `telegram.wa_link` rejects landlines written with an STD code ("+91 877 222 3333", "+91 80 ...").
 - Website agency demos off (`website_agency.demos_per_run: 0`, owner: "no need of the demo"); its leads go to /lead.
 - Brief push crashed from 11 Dec (a calendar slot with no topic), so the chat brain ran on a stale brief: fixed.

@@ -80,3 +80,36 @@ def test_brief_survives_a_calendar_slot_without_topic(sent, monkeypatch):
     monkeypatch.setattr(pa, "office", lambda: {"calendar": [{"date": "2026-12-12", "time": "18:00", "format": "reel",
                                                              "topic": None, "status": "planned"}]})
     assert "open slot" in pa._facts()  # 11 Dec: this crashed every brief push, so the chat brain went stale
+
+
+def _sent_lead(sent):
+    outreach.serve("Testcity")
+    lid = next(d for d in _ids(sent[-1][1]) if d.startswith("lead:sent:")).split(":")[2]
+    outreach.command(f"sent:{lid}")
+    return int(lid)
+
+
+def test_follow_ups_day_3_and_7_then_closed(sent):
+    from datetime import datetime, timedelta, timezone
+
+    lid = _sent_lead(sent)
+    t0 = datetime.now(timezone.utc).replace(hour=6) + timedelta(days=1)  # 11:30 IST, after the Sent tap
+    assert outreach.tick(t0 + timedelta(days=1)) == ""  # too early
+    assert "1 reminders" in outreach.tick(t0 + timedelta(days=3, hours=1))
+    text, buttons = sent[-1]
+    assert "Follow-up 1/2" in text and buttons[0][0][1].startswith("https://wa.me/91") and f"lead:fu:{lid}" in _ids(buttons)
+    assert outreach.tick(t0 + timedelta(days=3, hours=2)) == ""  # once a day
+    assert outreach.tick(t0 + timedelta(days=4, hours=1)) == ""  # nothing new until day 7
+    assert "Logged your follow-up" in outreach.command(f"fu:{lid}")
+    assert "1 reminders" in outreach.tick(t0 + timedelta(days=7, hours=1)) and "last note" in sent[-1][0]
+    assert outreach.tick(t0 + timedelta(days=8, hours=1)) == ""  # no third
+    assert "1 closed" in outreach.tick(t0 + timedelta(days=14, hours=1))
+    assert outreach._get(lid)["stage"] == "no_reply" and "1 messaged by you" in outreach.funnel(30)
+
+
+def test_no_follow_up_once_they_replied(sent):
+    from datetime import datetime, timedelta, timezone
+
+    lid = _sent_lead(sent)
+    outreach.command(f"replied:{lid}")
+    assert outreach.tick(datetime.now(timezone.utc).replace(hour=6) + timedelta(days=4, hours=1)) == ""
