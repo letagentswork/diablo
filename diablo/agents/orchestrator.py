@@ -626,7 +626,14 @@ def _handoffs_today() -> int:
 def morning() -> str:
     goals = _goals()
     ok, n = sum(_on_track(g) for g in goals), _handoffs_today()
-    return f"Diablo: {len(goals)} goals this week · {ok} on track · {n} handoff{'s' if n != 1 else ''} today"
+    line = f"Diablo: {len(goals)} goals this week · {ok} on track · {n} handoff{'s' if n != 1 else ''} today"
+    try:  # finding clients is the point: the funnel every morning
+        from .. import outreach
+
+        line += "\n" + outreach.funnel()
+    except Exception as e:  # noqa: BLE001
+        log.warning("Client funnel failed: %s", e)
+    return line
 
 
 def scorecard(week: str | None = None) -> str:

@@ -283,7 +283,8 @@ def send_sample(city: str, leads: list[dict], total: int) -> None:
                  f"https, year, WhatsApp, booking form, speed), how busy they are (reviews), and reviews that complain "
                  f"about calls or bookings. Max 2 per business type. To change types send "
                  f"/leads {fmt.esc(city)}: dentist, gym, hotel</i>")
-    telegram.send(fmt.Html("\n".join(lines)), buttons=[[("✅ Make the 100 CSV", f"leads:full:{city}"[:64])]])
+    telegram.send(fmt.Html("\n".join(lines)), buttons=[[("📲 One by one, message ready", f"lead:next:{city}"[:64])],
+                                                    [("✅ Make the 100 CSV", f"leads:full:{city}"[:64])]])
 
 
 def send_csv(city: str, leads: list[dict]) -> None:
@@ -346,6 +347,11 @@ def start(arg: str) -> str:
     if co:  # "/leads Offdefault" once searched Maps for a town called Offdefault (and found Seattle)
         return (f"🎯 /leads needs a city, e.g. /leads Tirupati. For {co['name']}'s clients I run the client room "
                 f"instead: /clients {co['name']}")
+    if not p["full"] and not p["types"]:  # leads already found here: the next one now, with its message (no waiting)
+        from . import outreach
+
+        if outreach.pool(p["city"]):
+            return outreach.serve(p["city"])
     topic = f"{p['city']}{' 100' if p['full'] else ''}{': ' + ', '.join(p['types']) if p['types'] else ''}"
     tok, repo = os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
     ok = False

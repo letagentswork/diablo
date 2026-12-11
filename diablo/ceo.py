@@ -788,6 +788,12 @@ def _handle_action(a: dict, done: list) -> None:
         from . import courthouse
 
         telegram.send(courthouse.vault(str(a.get("arg") or "")))
+    elif t == "lead":  # one lead at a time with its WhatsApp message: /lead [city|stats], buttons lead:sent:<id> ...
+        from . import outreach
+
+        out = outreach.command(str(a.get("arg") or ""))
+        if out:
+            telegram.send(out)
     elif t == "leads":  # /leads <city> [100] [: types], or the "Make the 100 CSV" button (leads:full:<city>)
         from . import leadlist
 

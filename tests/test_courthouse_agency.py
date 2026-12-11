@@ -69,7 +69,8 @@ def test_website_agency_finds_no_website_businesses_and_sends_demos(monkeypatch,
     monkeypatch.setattr(llm, "ask", lambda p, **k: "<!doctype html><html><body>Smile Dental</body></html>"
                         if "web designer" in p else "Hi Smile Dental, we made you a free demo site.")
     assert website_agency.prospect() == 1 and website_agency.prospect() == 0  # deduplicated
-    assert website_agency.make_demos() == ["Smile Dental"]
+    assert website_agency.make_demos() == []  # off since 5 Dec (owner: no demos, just messages)
+    assert website_agency.make_demos(2) == ["Smile Dental"]
     assert any(m == "sendDocument" for m, d in setup)
     assert any("https://wa.me/911?text=" not in d.get("reply_markup", "") and "wa.me/" in d.get("reply_markup", "")
                for m, d in setup if m == "sendMessage") is False  # "+91 1" is too short a number: no button

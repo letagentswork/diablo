@@ -61,6 +61,11 @@ ACTIONS = [
      "<text> | for <companies>>", "does": "LinkedIn AI Agent (CEO Shion): office status; write the week's drafts now; "
      "find prospects now (public web only); pause/resume all LinkedIn work; rewrite or replace a draft (needs a new "
      "approval). Posts only after the owner's tap; company pages are posted by the owner (ready-to-paste message)"},
+    {"cmd": "/lead", "arg": "<'' | city | stats>", "does": "the next sales lead for Offdefault, one at a time, with "
+     "its WhatsApp message ready and Sent/No WhatsApp/Skip buttons (from leads already found); stats = the client "
+     "funnel. Use whenever he asks for leads or people to message"},
+    {"cmd": "/leads", "arg": "<city> [100]", "does": "leads in a CITY: the next one at once if we have some there, "
+     "else search Google Maps (10-20 min; 100 = the CSV). Never a company name"},
     {"cmd": "/clients", "arg": "<company>", "does": "run the client room for a company now: find its top 3 paying "
      "clients with proof and a first message (client-room-skill; runs weekly anyway)"},
     {"cmd": "/officer", "arg": "<company> [on|off <role>] or <company> <role>: <task>", "does": "show a company's "

@@ -103,7 +103,8 @@ export function buildPrompt(brief, history, notes, text) {
     "does: put his rule in remember AND use /fix with his request in his words; say it went to your engineer to build",
     "(you'll tell him when it's live), never that it's done. Running a command once is not a standing change.",
     "/leads takes a CITY (e.g. Tirupati). For a company's clients (StayEdge, Offdefault) use /clients <company>.",
-    "\"Leads for <company> in <city>\" (or just a city after you asked which city): action /leads <city>, now. Never",
+    "\"Leads for <company> in <city>\" (or just a city after you asked which city): action /leads <city>, now. Leads with",
+    "no city (\"give me leads\", \"next lead\", \"leads to message\"): action /lead, now (one at a time, message ready). Never",
     "type lead names, numbers or messages yourself: only the command's own message has real, checked leads.",
     "If there is an OPEN REEL LAB in the facts and his message reacts to it (answers, corrections, what he wants from",
     "that reel), your action is /reelbuild with his words: that turns them into real builds.",
@@ -130,7 +131,15 @@ export function buildPrompt(brief, history, notes, text) {
 
 // A reply that promises work ("coming up", "I'll send", "here's the first lead") with no action is a broken promise:
 // the owner waits for something that never comes (8 Dec: "Didn't get any leads").
-const PROMISE = /\b(coming up|on (its|the) way|i['’]?ll (now )?(provide|send|get|share|build|make|start|find|run|prepare|fetch|deliver)|i (will|shall) (now )?(provide|send|get|share|build|make|start|find|run|prepare|fetch|deliver)|here['’]?s the (first|next)|let me (try|get|find|send|pull|fetch)|starting (it|now)|working on it)\b/i;
+const PROMISE = /\b(coming up|on (its|the) way|i['’]?ll (now )?(provide|send|get|share|build|make|start|find|run|prepare|fetch|deliver)|i (will|shall) (now )?(provide|send|get|share|build|make|start|find|run|prepare|fetch|deliver)|here['’]?s the (first|next)|let me (try|get|find|send|pull|fetch)|starting (it|now)|working on it)\b|\b(fetching|getting|pulling|preparing|building|finding|sending|scanning|searching|generating|gathering|staging|launching|weaving|logging|updating)\b[^.!?]{0,80}\b(now|right now|right away|this instant|immediately)\b/i;
+
+// "leads" in his message but no action: the command, not a promise (7 and 10 Dec: he got nothing twice).
+export function leadAsk(text) {
+  const t = String(text || "");
+  if (!/\bleads?\b/i.test(t) || /^\s*\//.test(t)) return null;
+  const m = t.match(/\bin\s+([A-Za-z][A-Za-z .-]{2,30}?)\s*[.!?]*\s*$/i);
+  return m ? {cmd: "/leads", arg: m[1].trim()} : {cmd: "/lead", arg: ""};
+}
 
 export function brokenPromise(out) {
   return !!(out && !out.action && PROMISE.test(out.reply || ""));
@@ -208,6 +217,8 @@ export async function chat(env, text, {updateId = null} = {}) {
         out.reply.slice(0, 300) + "\". Either set the action that does it now, or say plainly you can't yet (and /fix it).", brief), allowed);
       out = brokenPromise(again) ? {...again, reply: again.reply + " (Nothing started yet: tell me which command to run, or send /help.)"} : again;
     }
+    const ask = !out.action && allowed.includes("/lead") ? leadAsk(text) : null;
+    if (ask) out = {...out, action: ask, reply: ask.cmd === "/lead" ? "Here's the next lead, message ready." : `Leads in ${ask.arg}: on it.`};
   } catch (e) {
     out = {reply: brief.offline_line || "My apologies, my lord. My thoughts are tangled for a moment. Try me again shortly, or use the buttons.", action: null};
     await env.TG.put("last_error", `chat: ${e}`, {expirationTtl: 604800});

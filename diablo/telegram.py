@@ -35,7 +35,7 @@ Tap a button below, send a voice note, or type:
 /project <i>company</i>: <i>work</i> — give a company a project
 /officer <i>company</i> [<i>role</i>: <i>task</i>] — the team; give an officer a task
 /brief <i>idea</i> — the courthouse judges a company idea (good: it opens)
-/ideas — the idea vault · /agency — Offdefault's website agency · /leads Tirupati — sales leads (10 samples, then 100 as CSV) · /paper — AI Trading Lab (fake money) · /li — LinkedIn office (Shion) · /skills — what the agents know
+/ideas — the idea vault · /agency — Offdefault's website agency · /lead — next lead with its WhatsApp message (Sent button) · /leads Tirupati — search a city (10 samples, then 100 as CSV) · /paper — AI Trading Lab (fake money) · /li — LinkedIn office (Shion) · /skills — what the agents know
 /clients <i>company</i> — the client room: top 3 clients with proof and a first message
 /post — post the approved reel now
 /status — what's made, waiting and posted
@@ -71,7 +71,7 @@ Tap a button below, send a voice note, or type:
 
 TEAM_COMMANDS = ("/team", "/approvals", "/health", "/dms", "/money", "/lead", "/aff", "/earn", "/deal", "/paid", "/exp", "/budget", "/sub", "/ask", "/hire", "/agents", "/fire")
 DIABLO_COMMANDS = ("/status", "/make", "/post", "/pause", "/resume", "/help", "/start", "/calendar", "/goal",
-                   "/propose", "/reelbuild", "/approveall", "/setnum", "/hq", "/fix", "/voices", "/company", "/project", "/ceo", "/officer", "/brief", "/ideas", "/agency", "/skills", "/clients", "/leads", "/paper", "/li")
+                   "/propose", "/reelbuild", "/approveall", "/setnum", "/hq", "/fix", "/voices", "/company", "/project", "/ceo", "/officer", "/brief", "/ideas", "/agency", "/skills", "/clients", "/leads", "/lead", "/paper", "/li")
 
 # Persistent phone keyboard under the chat box. Pass buttons=MENU to send() to show it.
 MENU = "menu"
@@ -141,6 +141,9 @@ def wa_link(phone: str, text: str) -> str | None:
     click-to-chat). He presses send himself: first contact stays his. None without a usable number."""
     from urllib.parse import quote
 
+    groups = re.findall(r"\d+", re.sub(r"^\s*\+?91[\s-]+", "", phone or ""))
+    if len(groups) > 1 and 2 <= len(groups[0].lstrip("0")) <= 4:  # "+91 877 222 3333", "080 2222 3333": an STD
+        return None  # area code, so a landline (Maps writes mobiles as "+91 98490 12345")
     digits = re.sub(r"\D", "", phone or "").lstrip("0")
     if len(digits) == 10 and digits[0] in "6789":  # an Indian mobile without the country code
         digits = "91" + digits

@@ -55,6 +55,11 @@ assert.equal(mod.brokenPromise({reply: "Tirupati leads coming up for Offdefault.
 assert.equal(mod.brokenPromise({reply: "Here's the first lead for Offdefault: X", action: null}), true);
 assert.equal(mod.brokenPromise({reply: "Tirupati leads coming up.", action: {cmd: "/leads", arg: "Tirupati"}}), false);
 assert.equal(mod.brokenPromise({reply: "Noted, I'll keep that in mind.", action: null}), false);
+assert.equal(mod.brokenPromise({reply: "Fetching fresh Tirupati leads for Offdefault right now, Sanjay-san.", action: null}), true);  // 10 Dec
+assert.deepEqual(mod.leadAsk("Give me 3 more offdefault leads in tirupati"), {cmd: "/leads", arg: "tirupati"});
+assert.deepEqual(mod.leadAsk("Give me leads to message for offdefault"), {cmd: "/lead", arg: ""});
+assert.equal(mod.leadAsk("How is Diablo doing?"), null);
+assert.equal(mod.leadAsk("/leads Tirupati"), null);
 assert.equal(mod.parseBrain('```json\n{"reply":"hi","action":null}\n```', allowed).reply, "hi");
 
 // Telegram Mini App sign-in check (same algorithm Telegram documents)

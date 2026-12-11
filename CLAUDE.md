@@ -362,6 +362,22 @@ A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
   (48 kHz) didn't, so it is not the file format. Likely the account's posting restriction; unproven.
 - Guides failed every run ("list index out of range"): a list dedented past its first item (reel 36's guide).
 
+## Client-finding audit (12 Dec 2026)
+- Funnel was blind: ~126 agency leads, a 194-lead Tirupati pool, ~34 client-room picks, 17 LinkedIn prospects, but no
+  record of who the owner messaged, replies or wins (0 deals, 0 revenue). `prospects` = Carrera's sponsors, not clients.
+- The chat brain could never run `/leads`: it wasn't in `pa.ACTIONS`, so `parseBrain` dropped it (7 and 10 Dec the
+  owner asked for Tirupati leads and got nothing / an invented lead). Now `/lead` and `/leads` are allowed; worker.js
+  `leadAsk()` turns any "leads" message without an action into `/leads <city>` (if "in <city>") or `/lead`;
+  `PROMISE` also catches "fetching ... right now".
+- **`diablo/outreach.py`** (owner's 5 Dec ask, never built till now): `/lead [city|stats]` serves ONE lead from the
+  existing pools (kv `leadlist:<city>` + `agency_lead:*` status new; WhatsApp mobiles only; skips client-room picks)
+  with a gain-first message in the WhatsApp link and buttons `lead:sent|nowa|skip:<id>`, then `lead:replied|won|lost`.
+  One `leads` row per lead (agent `outreach`, stage new/contacted/replied/won/lost/no_wa/skipped); an untapped lead
+  comes back first. `/leads <city>` with a pool serves at once (no scrape). `outreach.funnel()` is in Diablo's morning
+  line, with a nudge after 3 days of nothing sent. Never log lead names/phones.
+- `telegram.wa_link` rejects landlines written with an STD code ("+91 877 222 3333", "+91 80 ...").
+- Website agency demos off (`website_agency.demos_per_run: 0`, owner: "no need of the demo"); its leads go to /lead.
+
 ## Status on 1 Dec 2026 and what's next
 Done: all agents live, instant taps on, Calendly in, Ultima on (Gumroad), Search Console verified, affiliate
 desk built (Make, ElevenLabs, beehiiv joined; n8n, Descript, Lovable applied), plugins added (FreeLLMAPI backup

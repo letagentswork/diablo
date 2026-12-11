@@ -44,7 +44,7 @@ def test_sample_is_diverse_and_skips_chains(monkeypatch):
     monkeypatch.setattr(leadlist.telegram, "send", lambda text, buttons=None: sent.update(text=str(text), buttons=buttons))
     assert leadlist.run("Tirupati").startswith("sample sent (6")  # max 2 per type x 3 types
     assert "Apollo" not in sent["text"] and "Biz 98" not in sent["text"]
-    assert sent["buttons"][0][0][1] == "leads:full:Tirupati"
+    assert sent["buttons"][0][0][1] == "lead:next:Tirupati" and sent["buttons"][1][0][1] == "leads:full:Tirupati"
 
 
 def test_full_csv_best_first(monkeypatch, tmp_path):
