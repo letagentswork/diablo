@@ -318,8 +318,9 @@ def main(argv: list[str] | None = None) -> int:
             ran += [officers.run_specialist(c, k, j) for k, j in officers.queued_jobs(c["id"])]
             out = {"officers": ran, "ceo": companies.run_ceo(c, day)}
     elif args.cmd == "leads":  # lead names/phones go to Telegram only, never the public log
-        from . import leadlist
-        out = {"leads": leadlist.run(args.topic)}
+        from . import leadlist, outreach
+        nxt, _, city = args.topic.partition(" ")
+        out = {"leads": (outreach.serve(city) or "served") if nxt == "next" else leadlist.run(args.topic)}
     elif args.cmd == "paper":
         from . import paperlab
         out = {"paper": paperlab.run(args.topic)}
