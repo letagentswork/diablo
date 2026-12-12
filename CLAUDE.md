@@ -454,6 +454,12 @@ A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
   `website_agency.broken_tags` checks the HTML structure (12 Dec: a missing </div> collapsed a demo on phones):
   one rebuild with the faults named, still broken -> no demo (plain message).
 
+## Owner's pictures (13 Dec 2026)
+- Photos, albums and image files went from the Worker to tap.yml, but `telegram.poll` only read text, voice and reels:
+  they were dropped without a word. Now `telegram._picture` + `seen_text`: "🖼 Got your picture, looking now...",
+  Gemini vision (`watch.IMAGE_MODELS` chain) describes them (text copied exactly), and caption + description go to the
+  PA brain as a `chat` action (an album = one action). Vision down -> the brain asks him to say it in words.
+
 ## Status on 1 Dec 2026 and what's next
 Done: all agents live, instant taps on, Calendly in, Ultima on (Gumroad), Search Console verified, affiliate
 desk built (Make, ElevenLabs, beehiiv joined; n8n, Descript, Lovable applied), plugins added (FreeLLMAPI backup

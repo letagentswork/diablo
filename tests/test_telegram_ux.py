@@ -186,6 +186,29 @@ def test_voice_note_failure_is_reported(monkeypatch, tmp_path):
     assert actions == [] and "couldn't make that out" in sent[0]
 
 
+def test_pictures_are_looked_at_and_answered(monkeypatch):
+    """13 Dec: the owner's photos were dropped without a word. An album is one action; the caption rides along."""
+    from diablo import llm
+
+    monkeypatch.setattr(telegram, "download", lambda fid, dest: (dest.parent.mkdir(parents=True, exist_ok=True),
+                                                                  dest.write_bytes(b"jpg"), dest)[2])
+    looks = []
+    monkeypatch.setattr(llm, "_gemini", lambda prompt, *a, image=None, **k: looks.append(len(image)) or
+                        "A screenshot of an Instagram error: Action is blocked.")
+    actions, sent = _poll_with(monkeypatch,
+                               {"photo": [{"file_id": "s"}, {"file_id": "big"}], "media_group_id": "g1", "caption": "fix this"},
+                               {"photo": [{"file_id": "b2"}], "media_group_id": "g1"},
+                               {"document": {"file_id": "d", "mime_type": "image/png"}})
+    assert [a["type"] for a in actions] == ["chat", "chat"] and looks == [2, 1]
+    assert actions[0]["arg"].startswith("fix this") and "Action is blocked" in actions[0]["arg"]
+    assert "2 pictures" in sent[0]
+    monkeypatch.setattr(llm, "_gemini", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("busy")))
+    with dbmod.connect() as c:
+        dbmod.kv_set(c, "telegram_offset", "0")  # the helper numbers updates from 1 again
+    actions, _ = _poll_with(monkeypatch, {"photo": [{"file_id": "x"}]})
+    assert "could not open the picture" in actions[0]["arg"]
+
+
 def test_speakable():
     assert telegram.speakable("<b>☀️ Good morning</b>\n🎯 Followers <b>12</b> / 1,000") == \
         "Good morning. Followers 12 of 1,000."

@@ -339,7 +339,7 @@ def poll(wait: int = 0) -> list[dict]:
     with connect() as db:
         offset = int(kv_get(db, "telegram_offset", "0"))
     updates = _pending_updates(offset, wait)
-    actions = []
+    actions, albums = [], {}
     for u in updates:
         offset = max(offset, u["update_id"] + 1)
         if "callback_query" in u:
@@ -371,12 +371,62 @@ def poll(wait: int = 0) -> list[dict]:
                 else:
                     send("🎙 Sorry, I couldn't make that out. Try again or type it.")
                 continue
+            pic = _picture(m)
+            if pic:  # 13 Dec: photos were dropped without a word. An album = one action with every picture.
+                key = m.get("media_group_id") or f"one:{u['update_id']}"
+                if key not in albums:
+                    albums[key] = {"type": "chat", "pics": [], "caption": ""}
+                    actions.append(albums[key])
+                albums[key]["pics"].append(pic)
+                albums[key]["caption"] = albums[key]["caption"] or (m.get("caption") or "").strip()
+                continue
             text = (m.get("text") or "").strip()
             if text:
                 actions.append(text_action(text))
+    for a in albums.values():
+        a["arg"] = seen_text(a.pop("pics"), a.pop("caption"))
     with connect() as db:
         kv_set(db, "telegram_offset", str(offset))
     return actions
+
+
+def _picture(m: dict) -> str:
+    """file_id of a photo (biggest size) or an image sent as a file; '' otherwise."""
+    if m.get("photo"):
+        return m["photo"][-1].get("file_id", "")
+    doc = m.get("document") or {}
+    return doc.get("file_id", "") if str(doc.get("mime_type", "")).startswith("image/") else ""
+
+
+SEE = ("The owner (Sanjay) sent you {n} image(s) on Telegram{cap}. Describe what each shows, copying any text, "
+       "numbers, names and error messages exactly, and say what he most likely wants done with it. Plain text, "
+       "under 250 words.")
+
+
+def seen_text(file_ids: list[str], caption: str = "") -> str:
+    """Owner's pictures -> words the PA brain can act on: his caption + what Gemini sees in them."""
+    import base64
+    import tempfile
+
+    from . import llm
+    from .watch import IMAGE_MODELS
+
+    send(f"🖼 Got your {'picture' if len(file_ids) == 1 else f'{len(file_ids)} pictures'}, looking now...")
+    seen = ""
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            parts = [{"mime_type": "image/jpeg",
+                      "data": base64.b64encode(download(f, Path(tmp) / f"p{i}.jpg").read_bytes()).decode()}
+                     for i, f in enumerate(file_ids[:10])]
+            seen = llm._gemini(SEE.format(n=len(parts), cap=f' with the words "{caption}"' if caption else ""),
+                               "You look at images carefully and report them faithfully.", IMAGE_MODELS[0], 900,
+                               False, image=parts, chain=IMAGE_MODELS).strip()
+    except Exception as e:  # noqa: BLE001 - still answer him, from the caption alone
+        log.warning("Couldn't look at the owner's pictures: %s", type(e).__name__)
+    if not seen:
+        return (caption or "I sent you a picture.") + "\n[You could not open the picture: tell him and ask him to " \
+               "say in words what he needs.]"
+    return f"{caption or '(no words, just the picture)'}\n[What his picture shows: {seen}]"
 
 
 def text_action(text: str, spoken: bool = False) -> dict:
