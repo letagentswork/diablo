@@ -113,3 +113,32 @@ def test_no_follow_up_once_they_replied(sent):
     lid = _sent_lead(sent)
     outreach.command(f"replied:{lid}")
     assert outreach.tick(datetime.now(timezone.utc).replace(hour=6) + timedelta(days=4, hours=1)) == ""
+
+
+def test_client_room_leads_of_any_company_come_one_by_one(sent):
+    """Owner, 12 Dec: client-room picks for every company get the same cards; one with no phone shows where it was found."""
+    outreach.add_room_lead({"id": "snout", "name": "SnoutSync"},
+                           {"name": "Paws Test Clinic", "need": "new clinic, no booking page", "votes": 9,
+                            "message": "Hi Paws Test Clinic! Get *verified* on SnoutSync. Only Rs 999 a month. "
+                                       "Pet parents find you and *book on WhatsApp*, free to try. Shall I add you?",
+                            "contact": "", "proof": "https://example.org/paws-opening", "where": "Chennai"})
+    assert outreach.serve("snout") == ""
+    text, buttons = sent[-1]
+    assert "SnoutSync · Chennai" in text and "Paws Test Clinic" in text
+    assert "Rs 999" not in text and "example.org/paws-opening" in text  # no price; the proof instead of WhatsApp
+    assert not any(str(u).startswith("https://wa.me") for row in buttons for _, u in row)
+    lid = next(d for d in _ids(buttons) if d.startswith("lead:sent:")).split(":")[2]
+    outreach.command(f"sent:{lid}")
+    assert "No unsent WhatsApp leads" in sent[-1][0] or "snout" not in sent[-1][0].lower()
+
+
+def test_website_lead_gets_its_own_demo_site_in_the_message(sent, monkeypatch):
+    made = []
+    monkeypatch.setattr(outreach, "_make_demo", lambda x: made.append(x["name"]) or "https://example.github.io/demo/x.html")
+    outreach.serve("Testcity")
+    text, buttons = sent[-1]
+    msg = unquote(buttons[0][0][1].split("text=")[1])
+    assert made == ["Test Biz 2"] and "https://example.github.io/demo/x.html" in msg and "free sample website" in msg
+    assert ("👀 See the demo", "https://example.github.io/demo/x.html") in [b for row in buttons for b in row]
+    outreach.serve("Testcity")  # shown again (untapped): the same demo, not a new one
+    assert made == ["Test Biz 2"]

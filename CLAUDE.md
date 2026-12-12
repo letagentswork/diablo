@@ -441,6 +441,17 @@ A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
   Paced like unslotted reels (3 h, `last_post_at`) so the backlog doesn't flood YouTube. Manual job `reject` (reel ids)
   = tapping Reject (extras too).
 
+## Client-room leads for every company + demo sites (12 Dec 2026, owner)
+- Client room runs DAILY for stay, offdefault, socialhouse, snout (`client_room.DAILY`; SOL = holding company, only
+  /clients). Its picks no longer arrive as one summary: `outreach.add_room_lead` (kv `room_lead:<co>:<ref>`) and
+  `outreach.serve(<company id>)` = the same one-by-one card as /lead ("Lead · SnoutSync · Chennai", Sent/No
+  WhatsApp/Skip, follow-ups). A room lead without a checked mobile shows its proof link and the message to copy.
+- No prices in first messages (owner: "some messages are mentioning pricing"): FIRST_MESSAGE forbids them and
+  `client_room.clean_message` drops any sentence matching `PRICE` (Rs/₹/$/per month/pricing/fee...).
+- Offdefault leads with no website get a personal demo homepage when served (`outreach._make_demo`: website
+  agency's designer -> guides Pages repo `demo/<name>-<random>.html`, noindex), its link in the WhatsApp message and a
+  "See the demo" button; made once per lead (lead detail `demo`). No Pages token -> plain message.
+
 ## Status on 1 Dec 2026 and what's next
 Done: all agents live, instant taps on, Calendly in, Ultima on (Gumroad), Search Console verified, affiliate
 desk built (Make, ElevenLabs, beehiiv joined; n8n, Descript, Lovable applied), plugins added (FreeLLMAPI backup

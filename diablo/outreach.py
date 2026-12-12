@@ -25,12 +25,26 @@ CLOSE_DAYS = 14  # still no answer: closed as no_reply
 MAX_REMINDERS = 5  # a day, so a busy week doesn't flood his Telegram
 
 
+def add_room_lead(c: dict, t: dict) -> None:
+    """A client-room pick (any company) joins the one-by-one queue (owner, 12 Dec: "make the client room leads like
+    how we did for leads"). Kept in kv room_lead:<company>:<ref> (encrypted memory)."""
+    x = {"name": t.get("name"), "co": c["id"], "co_name": c["name"], "city": t.get("where") or "",
+         "category": t.get("category") or "", "rating": t.get("rating"), "reviews": t.get("reviews"),
+         "website": t.get("website") or "", "phone": t.get("contact") or "", "link": t.get("link") or "",
+         "proof": t.get("proof") or "", "why": t.get("need") or "", "msg": t.get("message") or "",
+         "address": t.get("address") or "", "score": int(t.get("votes") or 0) * 10}
+    x["ref"] = _ref(x)
+    with db.connect() as conn:
+        db.kv_set(conn, f"room_lead:{c['id']}:{x['ref'][:120]}", json.dumps(x, ensure_ascii=False))
+
+
 def _ref(x: dict) -> str:
     return (x.get("link") or f"{x.get('name', '')}|{x.get('city', '')}").strip()[:300]
 
 
 def pool(city: str = "") -> list[dict]:
-    """Every WhatsApp-able lead not handled yet, best first. city='' -> all cities."""
+    """Every lead not handled yet, best first. city = a town, a company id (its client-room leads) or '' (all).
+    /leads and agency leads need a WhatsApp mobile; client-room leads may instead carry a proof link to reach them."""
     from . import leadlist
 
     found: dict[str, dict] = {}
@@ -51,14 +65,18 @@ def pool(city: str = "") -> list[dict]:
             x = json.loads(v or "{}")
             if x.get("status") == "new":
                 found.setdefault(_ref(x), x)
+        for (v,) in c.execute("SELECT value FROM kv WHERE key LIKE 'room_lead:%'"):
+            x = json.loads(v or "{}")
+            found.setdefault(x.get("ref") or _ref(x), x)
     out = []
     for ref, x in found.items():
-        if ref in handled or str(x.get("name", "")).lower() in sent_names:
+        room = bool(x.get("co"))
+        if ref in handled or (not room and str(x.get("name", "")).lower() in sent_names):
             continue
-        if city and city.lower() not in str(x.get("city") or "").lower():
+        if city and city.lower() not in str(x.get("city") or "").lower() and city.lower() != str(x.get("co") or ""):
             continue
-        if not telegram.wa_link(x.get("phone") or "", "x"):  # he asked for WhatsApp messages: mobiles only
-            continue
+        if not telegram.wa_link(x.get("phone") or "", "x") and not (room and (x.get("link") or x.get("proof"))):
+            continue  # he asked for WhatsApp messages: mobiles only (a room lead may have a proof link instead)
         if "score" not in x:
             x = {**x, **leadlist.score(x)}
         out.append({**x, "ref": ref})
@@ -70,11 +88,19 @@ def _shown(ref: str) -> bool:
         return bool(c.execute("SELECT 1 FROM leads WHERE agent=? AND ref=? AND stage='new'", (AGENT, ref)).fetchone())
 
 
-def message(x: dict) -> str:
-    """Gain-first first message (his 5 Dec rule: never reviews, ratings or what's wrong with them)."""
+def message(x: dict, demo: str = "") -> str:
+    """Gain-first first message (his 5 Dec rule: never reviews, ratings or what's wrong with them; 12 Dec: never a
+    price). A lead with no website gets the link to the demo we made for them."""
     from .client_room import clean_message
 
     name = x.get("name") or "there"
+    if demo:
+        return clean_message(
+            f"Hi {name} team! I'm Sanjay from Offdefault. I made a *free sample website* for {name} to show how you "
+            f"could look on Google and get *enquiries straight to WhatsApp*: {demo} Have a look on your phone. "
+            f"Shall I make it live for you?", name, {})
+    if x.get("msg"):
+        return clean_message(x["msg"], name, {})
     site = ("a *simple website* so people find you on Google" if not x.get("website")
             else "a *faster, mobile-ready website*")
     msg = (f"Hi {name} team! We're Offdefault, a small studio that helps local businesses get *more direct enquiries*: "
@@ -92,27 +118,67 @@ def serve(city: str = "", note: str = "") -> str:
         return (f"🎯 No unsent WhatsApp leads left{where}. Send /leads <city> (e.g. /leads Tirupati) and I'll search "
                 f"Google Maps for more (10-20 min).")
     x = leads[0]
-    msg = message(x)
-    lid = ledger.upsert_lead(AGENT, "offdefault", x["ref"], name=x.get("name"), contact=x.get("phone"),
-                             company=x.get("city"), detail=json.dumps({"why": x.get("why"), "msg": msg}),
+    co = x.get("co") or "offdefault"
+    old = _lead_detail(x["ref"])
+    demo = old.get("demo") or (_make_demo(x) if co == "offdefault" and not x.get("website") else "")
+    msg = message(x, demo)
+    lid = ledger.upsert_lead(AGENT, co, x["ref"], name=x.get("name"), contact=x.get("phone"),
+                             company=city or x.get("city"), detail=json.dumps({**old, "why": x.get("why"), "msg": msg,
+                                                                               "demo": demo, "co": co}),
                              score=int(x.get("score") or 0), stage="new")
     from .leadlist import site_line
 
+    wa = telegram.wa_link(x.get("phone") or "", msg)
     e = fmt.esc
     stars = f" · {x['rating']}★ · {x.get('reviews') or 0} reviews" if x.get("rating") else ""
+    head = f"{x['co_name']} · {x.get('city') or ''}" if x.get("co_name") else (x.get("city") or "")
     lines = ([e(note)] if note else []) + [
-        f"<b>🎯 Lead · {e(x.get('city') or '')}</b> ({len(leads) - 1} more waiting)",
+        f"<b>🎯 Lead · {e(head.strip(' ·'))}</b> ({len(leads) - 1} more waiting)",
         f"<b>{e(x.get('name') or '')}</b> · {e(x.get('category') or '')}{stars}",
         f"🌐 {e(site_line(x))}",
         f"<i>For you only:</i> {e(x.get('why') or '')}",
-        "", "<b>Message</b> (ready in WhatsApp when you tap):", e(msg),
-    ]
-    buttons = [[("💬 Open WhatsApp", telegram.wa_link(x["phone"], msg))],
-               [("✅ Sent", f"lead:sent:{lid}"), ("🚫 No WhatsApp", f"lead:nowa:{lid}"), ("⏭ Skip", f"lead:skip:{lid}")]]
+    ] + ([f"🎨 Demo site made for them: {e(demo)}"] if demo else []) + [
+        "", "<b>Message</b> (ready in WhatsApp when you tap):" if wa else "<b>Message</b> (copy it):", e(msg),
+    ] + ([f"\n🔗 Where I found them: {e(x['proof'][:300])}"] if x.get("proof") and not wa else [])
+    buttons = ([[("💬 Open WhatsApp", wa)]] if wa else []) + [
+        [("✅ Sent", f"lead:sent:{lid}"), ("🚫 No WhatsApp", f"lead:nowa:{lid}"), ("⏭ Skip", f"lead:skip:{lid}")]]
+    if demo:
+        buttons.insert(0 if not wa else 1, [("👀 See the demo", demo)])
     if x.get("link"):
         buttons.insert(1, [("📍 Map", x["link"])])
     telegram.send(fmt.Html("\n".join(lines)), buttons=buttons)
     return ""  # sent above
+
+
+def _lead_detail(ref: str) -> dict:
+    with db.connect() as c:
+        ledger.ensure_tables(c)
+        r = c.execute("SELECT detail FROM leads WHERE agent=? AND ref=?", (AGENT, ref)).fetchone()
+    return json.loads((r[0] if r else None) or "{}")
+
+
+def _make_demo(x: dict) -> str:
+    """Offdefault lead with no website: a small personalised demo homepage (website agency's designer), put on our
+    Pages site at an unguessable, no-index address. '' if it can't be made (the plain message goes instead)."""
+    import secrets
+
+    from . import website_agency
+    from .publish import guides
+
+    try:
+        if guides.provider() != "pages":
+            return ""
+        html = website_agency.demo_html(x)
+        if not html:
+            return ""
+        html = html.replace("<head>", '<head><meta name="robots" content="noindex,nofollow">', 1)
+        slug = "".join(ch for ch in str(x.get("name") or "demo").lower() if ch.isalnum())[:24] or "demo"
+        path = f"demo/{slug}-{secrets.token_hex(4)}.html"
+        guides._gh_put(path, html, "demo site")
+        return guides._site_root() + path
+    except Exception as e:  # noqa: BLE001 - the lead still goes out with the plain message
+        log.warning("Demo site failed: %s", type(e).__name__)
+        return ""
 
 
 def _get(lid: int) -> dict | None:

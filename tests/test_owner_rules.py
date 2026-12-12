@@ -27,13 +27,20 @@ def test_first_message_never_mentions_reviews():
     assert "review" not in bad.lower() and "rating" not in bad.lower() and bad.startswith("Hi X Hotel")
 
 
-def test_client_room_daily_only_for_stayedge_and_offdefault():
+def test_client_room_daily_for_every_company_with_clients():
     now = datetime(2026, 12, 5, 12, tzinfo=IST)  # a Saturday
-    assert client_room.due({"id": "stay"}, now) and client_room.due({"id": "offdefault"}, now)
-    assert not client_room.due({"id": "snout"}, now) and not client_room.due({"id": "sol"}, now)
+    assert all(client_room.due({"id": c}, now) for c in ("stay", "offdefault", "socialhouse", "snout"))
+    assert not client_room.due({"id": "sol"}, now)  # the holding company has no clients of its own
     client_room.mark({"id": "stay"}, now)
     assert not client_room.due({"id": "stay"}, now)
     assert not client_room.due({"id": "offdefault"}, now.replace(hour=9))
+
+
+def test_first_messages_never_carry_a_price():
+    msg = client_room.clean_message("Hi Lotus Homestay! We get you *direct bookings* with no commission. It's just "
+                                    "Rs 4,999 a month. Our pricing starts low. Shall I send you a free sample for your "
+                                    "rooms and a WhatsApp button so guests reach you in one tap?", "Lotus Homestay", {})
+    assert "4,999" not in msg and "pricing" not in msg.lower() and "direct bookings" in msg
 
 
 def test_client_room_never_sends_the_same_business_twice():
