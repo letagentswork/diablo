@@ -35,14 +35,17 @@ PLACEHOLDER = re.compile(r"\[(?:name|first name|company|city|your [^\]]*|insert[
 BROKEN = re.compile("â€|Ã[\u0080-¿]|�|\\\\n|&amp;|&#\\d+;")
 REPEAT = re.compile(r"\b([a-z]{2,})\s+\1\b", re.I)
 
-SCRIPT_QC = """You are the strictest copy editor at a short-video studio. Find REAL errors in this reel script, not
-style preferences. Check:
-1. A promised number ("4 tools", "three steps") is delivered exactly: that many distinct items, each named.
-2. No two scenes say the same thing (repeated idea or near-identical line).
-3. Each scene's on_screen_text is a correct short summary of ITS narration (no typos, no wrong word, no cut-off).
-4. Spelling, grammar, capitalisation of product names (e.g. ChatGPT, GitHub, YouTube), numbers consistent.
-5. The CTA keyword is the same word in the last narration, its on-screen text and the caption.
-6. Steps are in a sensible order and each is concrete; the hook's promise is paid off.
+SCRIPT_QC = """You are a copy editor at a short-video studio. List only MISTAKES a viewer would notice, never style
+or wording preferences. A mistake is one of:
+1. A promised number ("4 tools", "in 60 seconds") that the reel contradicts or does not deliver.
+2. Two scenes saying the same thing.
+3. A typo, grammar error or misspelt product name (ChatGPT, GitHub, YouTube...), in narration, on_screen_text or
+   caption.
+4. on_screen_text that CONTRADICTS its narration or names a different thing. It is meant to be a 2-5 word label, so
+   leaving words out, paraphrasing or a different synonym is NOT a mistake.
+5. The CTA keyword differing between the last narration, its on-screen text and the caption.
+6. Facts that contradict each other inside the reel (different numbers, names or plans for the same thing).
+At most 3 issues, the most serious first. If nothing qualifies, passed=true with no issues.
 Script JSON:
 {script}
 Return JSON {{"passed": true|false, "issues": ["scene N: what is wrong -> the exact fix"]}}. passed=true when
@@ -56,9 +59,9 @@ Script JSON:
 {script}
 Return the corrected script JSON."""
 
-TEXT_QC = """You are the strictest copy editor. Find REAL errors in this {kind} that will be published: typos,
-grammar, wrong or inconsistent numbers, a promised list that is not delivered, repeated sentences, sentences cut
-off, leftover placeholders, wrong capitalisation of product names. Not style preferences.
+TEXT_QC = """You are a copy editor. List only MISTAKES in this {kind} that a reader would notice: typos, grammar
+errors, numbers that contradict each other, a promised list that is not delivered, a repeated sentence, a sentence
+cut off, a leftover placeholder, a misspelt product name. Never style, tone or wording preferences. At most 3.
 Text:
 {text}
 Return JSON {{"passed": true|false, "issues": ["what is wrong -> the exact fix"]}}."""
@@ -94,7 +97,8 @@ def _stat(kind: str, outcome: str) -> None:
         with db.connect() as conn:
             s = json.loads(db.kv_get(conn, f"qc_stats:{day}") or "{}")
             s[outcome] = s.get(outcome, 0) + 1
-            s.setdefault("kinds", {})[kind] = s["kinds"].get(kind, 0) + 1
+            kinds = s.setdefault("kinds", {})
+            kinds[kind] = kinds.get(kind, 0) + 1
             db.kv_set(conn, f"qc_stats:{day}", json.dumps(s))
     except Exception:  # noqa: BLE001 - bookkeeping never costs a reel
         pass

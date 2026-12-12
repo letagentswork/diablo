@@ -81,3 +81,8 @@ def test_reel_frames_expect_spoken_words_and_fix_on_screen_text_only():
     assert qc.reel_fix(scenes, [{"item": 1, "field": "on_screen_text", "text": "Type Rembrandt"}])
     assert scenes[0] == {"narration": "Type Rembrandt lighting.", "on_screen_text": "Type Rembrandt"}
 
+
+
+def test_stats_are_counted():
+    qc._stat("reel", "passed"); qc._stat("reel", "redone")
+    assert "1 redone" in qc.morning() and "2 checked" in qc.morning()
