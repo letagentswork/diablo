@@ -405,6 +405,13 @@ A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
   rotates). `/li connect` = next card. Prospect research now runs every weekday, 5 per company, cities rotate, and
   QUEUES prospects instead of sending them at once.
 
+## More free brains (12 Dec 2026)
+- 12 Dec a reel failed: "No free brain answered" (Gemini busy AND FreeLLMAPI 502). `llm.DIRECT`: the providers in the
+  owner's FREELLMAPI_KEYS (groq, cerebras, nvidia, openrouter, mistral, sambanova, ovh) are ALSO called directly
+  (`direct:<provider>[:<model>]`; backup_brain exports masked `FREE_KEY_<PROVIDER>`), plus `relay` (Workers AI via our
+  Worker). `models.pool` order: direct:groq, direct:cerebras, fallback (router), the other directs, relay, Gemma.
+  Brains without a key are skipped; a failing one rests 10 min. Default models are in `DIRECT`; check with pa-test.
+
 ## Status on 1 Dec 2026 and what's next
 Done: all agents live, instant taps on, Calendly in, Ultima on (Gumroad), Search Console verified, affiliate
 desk built (Make, ElevenLabs, beehiiv joined; n8n, Descript, Lovable applied), plugins added (FreeLLMAPI backup

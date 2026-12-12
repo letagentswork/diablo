@@ -225,6 +225,40 @@ def backup_ready() -> bool:
 
 
 GITHUB_MODELS_URL = "https://models.github.ai/inference/chat/completions"
+# Free OpenAI-style APIs called DIRECTLY (12 Dec: a reel failed when Gemini and the FreeLLMAPI router were both down;
+# each of these has its own free allowance). Keys are the owner's FREELLMAPI_KEYS lines, exported per provider by
+# backup_brain as FREE_KEY_<PROVIDER>. Pool name "direct:<provider>" or "direct:<provider>:<model>".
+DIRECT = {
+    "groq": ("https://api.groq.com/openai/v1/chat/completions", "openai/gpt-oss-120b"),
+    "cerebras": ("https://api.cerebras.ai/v1/chat/completions", "gpt-oss-120b"),
+    "nvidia": ("https://integrate.api.nvidia.com/v1/chat/completions", "meta/llama-3.3-70b-instruct"),
+    "openrouter": ("https://openrouter.ai/api/v1/chat/completions", "meta-llama/llama-3.3-70b-instruct:free"),
+    "mistral": ("https://api.mistral.ai/v1/chat/completions", "mistral-small-latest"),
+    "sambanova": ("https://api.sambanova.ai/v1/chat/completions", "Meta-Llama-3.3-70B-Instruct"),
+    "ovh": ("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Meta-Llama-3_3-70B-Instruct"),
+}
+
+
+def _direct(name: str) -> tuple[str, str, str] | None:
+    """(url, key, model) for "direct:<provider>[:<model>]", or None without a key."""
+    _, prov, *model = name.split(":", 2)
+    if prov not in DIRECT:
+        return None
+    key = os.environ.get(f"FREE_KEY_{prov.upper()}")
+    return (DIRECT[prov][0], key, model[0] if model else DIRECT[prov][1]) if key else None
+
+
+def _relay() -> tuple[str, str] | None:
+    """Cloudflare Workers AI through Diablo's own Worker (free tier): an independent brain in every job."""
+    if not os.environ.get("TELEGRAM_BOT_TOKEN"):
+        return None
+    try:
+        from . import relay
+
+        base = relay.url()
+        return (f"{base}/v1/chat/completions", relay.secret()) if base else None
+    except Exception:  # noqa: BLE001
+        return None
 _pool_down: dict[str, float] = {}  # brain -> unix time it may be tried again
 
 
@@ -243,7 +277,26 @@ def _pool_ready(name: str) -> bool:
         return bool(os.environ.get("GITHUB_TOKEN") and os.environ.get("GITHUB_ACTIONS"))
     if name.startswith("gemini:"):
         return bool(env("GEMINI_API_KEY"))
+    if name.startswith("direct:"):
+        return _direct(name) is not None
+    if name == "relay":
+        return _relay() is not None and not str(os.environ.get("LLM_FALLBACK_URL", "")).startswith(_relay()[0][:-20])
     return False
+
+
+def _call_pool(name: str, prompt: str, system: str, max_tokens: int, want_json: bool) -> str:
+    if name == "fallback":
+        return _backup(prompt, system, max_tokens, want_json)
+    if name.startswith("github:"):
+        return _openai(GITHUB_MODELS_URL, os.environ["GITHUB_TOKEN"], name.split(":", 1)[1], prompt, system,
+                       max_tokens, want_json, label=name)
+    if name.startswith("direct:"):
+        url, key, model = _direct(name)
+        return _openai(url, key, model, prompt, system, max_tokens, want_json, label=name)
+    if name == "relay":
+        url, key = _relay()
+        return _openai(url, key, "auto", prompt, system, max_tokens, want_json, label=name)
+    return _gemini(prompt, system, name.split(":", 1)[1], max_tokens, want_json, chain=[])
 
 
 def _ask_pool(prompt: str, system: str, max_tokens: int, want_json: bool) -> str:
@@ -253,13 +306,8 @@ def _ask_pool(prompt: str, system: str, max_tokens: int, want_json: bool) -> str
         if not _pool_ready(name):
             continue
         try:
-            if name == "fallback":
-                return _backup(prompt, system, max_tokens, want_json)
-            if name.startswith("github:"):
-                return _openai(GITHUB_MODELS_URL, os.environ["GITHUB_TOKEN"], name.split(":", 1)[1], prompt, system,
-                               max_tokens, want_json, label=name)
-            return _gemini(prompt, system, name.split(":", 1)[1], max_tokens, want_json, chain=[])
-        except (RuntimeError, requests.RequestException, KeyError) as e:
+            return _call_pool(name, prompt, system, max_tokens, want_json)
+        except (RuntimeError, requests.RequestException, KeyError, TypeError) as e:
             _pool_down[name] = time.time() + 10 * 60
             errors.append(f"{name}: {str(e)[:80]}")
     raise RuntimeError("No free brain answered: " + "; ".join(errors or ["none configured"]))
@@ -276,13 +324,7 @@ def probe() -> dict:
             if not _pool_ready(name) and not name.startswith("gemini:"):
                 out[name] = "not available here"
                 continue
-            if name == "fallback":
-                text = _backup('Reply with {"ok": true}', "JSON only.", 50, True)
-            elif name.startswith("github:"):
-                text = _openai(GITHUB_MODELS_URL, os.environ["GITHUB_TOKEN"], name.split(":", 1)[1],
-                               'Reply with {"ok": true}', "JSON only.", 50, True, label=name)
-            else:
-                text = _gemini('Reply with {"ok": true}', "JSON only.", name.split(":", 1)[1], 50, True, chain=[])
+            text = _call_pool(name, 'Reply with {"ok": true}', "JSON only.", 50, True)
             out[name] = f"ok in {time.time() - t0:.1f}s: {text.strip()[:40]}"
         except Exception as e:  # noqa: BLE001
             out[name] = f"FAILED: {str(e)[:160]}"

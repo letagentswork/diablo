@@ -67,6 +67,11 @@ def cloudflare() -> dict:
 
 def up(wait_s: int = 120) -> dict:
     keys = parse_keys(os.environ.get("FREELLMAPI_KEYS", ""))
+    from .llm import DIRECT
+
+    for k in keys:  # the same keys, also called directly (llm "direct:<provider>"): one router down != all down
+        if k["platform"] in DIRECT and not os.environ.get(f"FREE_KEY_{k['platform'].upper()}"):
+            _github_env(f"FREE_KEY_{k['platform'].upper()}", k["key"])
     if not keys:
         return cloudflare()
     email, password = "diablo@localhost.invalid", secrets.token_urlsafe(24)
