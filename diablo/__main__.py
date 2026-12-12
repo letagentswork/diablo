@@ -291,7 +291,8 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "fix":
         from . import engineer
         t = args.topic.strip()
-        out = ({"cancelled": engineer.cancel(int(t.split()[1]))} if t.lower().startswith("cancel ")
+        out = ({"cancelled": [n for n in t.split()[1:] if n.isdigit() and engineer.cancel(int(n))]}
+               if t.lower().startswith("cancel ")
                else {"job": engineer.queue(t, "owner")})
     elif args.cmd == "watch":  # claude-video: key frames + speech -> what's in the video
         import tempfile
