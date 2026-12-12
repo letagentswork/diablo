@@ -244,25 +244,36 @@ def publish_reel(video_path: str, caption: str, trial: str | None = None, cover_
     """Upload and publish a reel. Returns the published media id."""
     check_not_blocked()
     video = conform(video_path)
-    container = create_reel_container(caption, trial=trial, cover_offset_ms=cover_offset_ms)
     copy = None
-    try:
-        try:
-            upload_video(container["uri"], video)
-            wait_until_ready(container["id"])
-        except meta.GraphError as e:
-            # Direct uploads failed with rupload ProcessingFailedError from 8 Dec (not the file: the same reels fail and
-            # pass on retries). Second route: Instagram fetches a short-lived public copy itself (as Threads does).
-            if "ProcessingFailedError" not in str(e):
-                raise
-            from .. import media
+    if trial:  # Meta's trial example uses video_url; resumable uploads were seen posting a NORMAL reel to followers
+        from .. import media
 
-            copy = media.public_put(video)
-            if not copy:
-                raise
-            log.warning("Direct reel upload refused (ProcessingFailedError); Instagram fetches a hosted copy instead")
-            container = create_reel_container(caption, trial=trial, cover_offset_ms=cover_offset_ms, video_url=copy[0])
+        copy = media.public_put(video)
+        if not copy:
+            raise RuntimeError("trial reel needs a hosted copy and none could be made")
+        container = create_reel_container(caption, trial=trial, cover_offset_ms=cover_offset_ms, video_url=copy[0])
+    else:
+        container = create_reel_container(caption, trial=trial, cover_offset_ms=cover_offset_ms)
+    try:
+        if trial:
             wait_until_ready(container["id"])
+        else:
+            try:
+                upload_video(container["uri"], video)
+                wait_until_ready(container["id"])
+            except meta.GraphError as e:
+                # Direct uploads failed with rupload ProcessingFailedError from 8 Dec (not the file: the same reels fail
+                # and pass on retries). Second route: Instagram fetches a short-lived public copy itself (as Threads).
+                if "ProcessingFailedError" not in str(e):
+                    raise
+                from .. import media
+
+                copy = media.public_put(video)
+                if not copy:
+                    raise
+                log.warning("Direct reel upload refused (ProcessingFailedError); Instagram fetches a hosted copy instead")
+                container = create_reel_container(caption, cover_offset_ms=cover_offset_ms, video_url=copy[0])
+                wait_until_ready(container["id"])
         media_id = publish_container(container["id"], caption)
     finally:
         if copy:

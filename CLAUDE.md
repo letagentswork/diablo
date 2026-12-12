@@ -460,6 +460,19 @@ A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
   Gemini vision (`watch.IMAGE_MODELS` chain) describes them (text copied exactly), and caption + description go to the
   PA brain as a `chat` action (an album = one action). Vision down -> the brain asks him to say it in words.
 
+## Build requests + Trial Reels hook tests (13 Dec 2026)
+- The engineer merged nothing after 2 Dec: free coders hit max turns or broke tests, and PRs got 403 because the repo
+  setting "Allow GitHub Actions to create and approve pull requests" was off (turned on 13 Dec, owner's OK). Manual job
+  `fix` with topic `cancel <id> <id> ...` cancels several jobs. Many reel-lab "builds" duplicate what exists: check
+  `pa.capabilities()` and grep before building.
+- Trial Reels ARE in the Instagram API (`trial_params.graduation_strategy` MANUAL | SS_PERFORMANCE) and Diablo had a
+  full hook tester (`agents/hooktest.py`) that nothing ever started (the morning line claimed it was on).
+  `hooktest.tick()` (ceo.hourly, Wednesdays 11:00 IST, kv `hooktest:week`, setting `hook_testing.auto`): a
+  sends-per-reach note (shares / reach, last 14 days) + plan_variants on the most-viewed untested reel of 21 days ->
+  approval `hooktest.run` (his tap; trial reels are public) -> manual job `hooktest` (topic = parent id) renders and
+  posts them -> `evaluate()` after 48 h as before. Never while `ig_blocked_until` is set. Trial reels always upload
+  by hosted link (`media.public_put` + video_url): resumable uploads were reported to post a NORMAL reel.
+
 ## Status on 1 Dec 2026 and what's next
 Done: all agents live, instant taps on, Calendly in, Ultima on (Gumroad), Search Console verified, affiliate
 desk built (Make, ElevenLabs, beehiiv joined; n8n, Descript, Lovable applied), plugins added (FreeLLMAPI backup

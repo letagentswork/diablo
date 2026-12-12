@@ -1100,6 +1100,11 @@ def hourly() -> dict:
         log.warning("Proposals failed: %s", e)
     sync_sheet()
 
+    try:  # weekly: sends-per-reach note + a hook test offered for his tap (13 Dec)
+        if hooktest.tick():
+            done.append("hooktest")
+    except Exception as e:  # noqa: BLE001
+        log.warning("Hook test offer failed: %s", e)
     # Trial-reel tests that are ready to judge.
     with connect() as db:
         parents = [r[0] for r in db.execute(

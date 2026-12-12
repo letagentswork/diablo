@@ -77,6 +77,7 @@ hook_testing:
   #         performs well, which can put more than one variant in front of followers.
   graduation: MANUAL
   evaluate_after_hours: 48
+  auto: true               # weekly (Wed 11:00 IST) offer on the best recent reel, owner taps; never while IG is blocked
   min_views_to_judge: 300
 
 models:

@@ -72,6 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     fp = sub.add_parser("fix-prompt"); fp.add_argument("--topic", required=True, help="engineer job id")
     ff = sub.add_parser("fix-finish"); ff.add_argument("--topic", required=True, help="engineer job id")
     sub.add_parser("engineer-audit")
+    ht = sub.add_parser("hooktest"); ht.add_argument("--topic", required=True, help="parent reel id, or 'offer'")
     pp = sub.add_parser("paper"); pp.add_argument("--topic", default="", help="backtest | tick | (scorecard)")
     sub.add_parser("qc", help="Huracan checks reels and LinkedIn drafts already waiting to go public")
     lk = sub.add_parser("linkedin"); lk.add_argument("--topic", default="", help="plan | prospects | (tick)")
@@ -265,6 +266,8 @@ def main(argv: list[str] | None = None) -> int:
         out = {"variant_ids": hooktest.plan_variants(args.reel_id, args.n)}
     elif args.cmd == "post-trial":
         out = {"ig_media_id": hooktest.post_trial(args.variant_id, args.video)}
+    elif args.cmd == "hooktest":
+        out = (hooktest.tick(force=True) if args.topic.strip() == "offer" else hooktest.run(int(args.topic)))
     elif args.cmd == "trial-results":
         out = hooktest.evaluate(args.reel_id, force=args.force)
     elif args.cmd == "make-next":

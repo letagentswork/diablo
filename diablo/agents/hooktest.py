@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from .. import craft, llm
 from ..config import settings
@@ -146,3 +147,130 @@ def evaluate(parent_id: int, force: bool = False) -> dict:
     if cfg.get("graduation", "MANUAL") == "MANUAL":
         report["action_for_you"] = "Open this trial reel in Instagram and tap 'Share to followers' to graduate it."
     return report
+
+
+# ------------------------------------------------------------ weekly driver (13 Dec 2026)
+# The morning line said "hook tests are on" but nothing ever started one (0 tests in 12 days), and the owner asked
+# twice for Trial Reels hook tests + a sends-per-reach monitor. Once a week: best recent reel -> 3 new hooks -> his
+# tap (trial reels are public) -> manual job `hooktest` renders + posts them -> evaluate() after 48 h (ceo.hourly).
+
+def _views(ins: dict) -> int:
+    return int(ins.get("views") or ins.get("plays") or 0)
+
+
+def pick() -> int | None:
+    """Best posted reel of the last 21 days that hasn't been hook-tested (most views on Instagram)."""
+    since = (datetime.now(timezone.utc) - timedelta(days=21)).isoformat()
+    with connect() as db:
+        rows = db.execute("""SELECT id, insights_json FROM reels WHERE status='posted' AND parent_id IS NULL
+                             AND ig_media_id IS NOT NULL AND posted_at >= ? AND script_json IS NOT NULL
+                             AND id NOT IN (SELECT parent_id FROM reels WHERE parent_id IS NOT NULL)""",
+                          (since,)).fetchall()
+    best = max(rows, key=lambda r: _views(json.loads(r["insights_json"] or "{}")), default=None)
+    return best["id"] if best else None
+
+
+def spr_lines(days: int = 14, n: int = 5) -> list[str]:
+    """Sends per reach (shares / accounts reached): the reels people send to a friend."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    with connect() as db:
+        rows = db.execute("SELECT id, plan_json, insights_json FROM reels WHERE ig_media_id IS NOT NULL "
+                          "AND posted_at >= ?", (since,)).fetchall()
+    out = []
+    for r in rows:
+        ins = json.loads(r["insights_json"] or "{}")
+        reach = int(ins.get("reach") or 0)
+        if reach:
+            out.append((int(ins.get("shares") or 0) / reach, r["id"], json.loads(r["plan_json"] or "{}").get("topic", "")))
+    out.sort(reverse=True)
+    return [f"#{i} · {spr * 100:.1f} sends per 100 reached · {str(t)[:60]}" for spr, i, t in out[:n]]
+
+
+def tick(force: bool = False) -> str | None:
+    """Once a week (Wednesdays from 11:00 IST): sends-per-reach note + a hook-test offer for his tap."""
+    from zoneinfo import ZoneInfo
+
+    from .. import db as dbmod
+    from .. import fmt, telegram
+    from ..money import ledger
+
+    local = datetime.now(ZoneInfo(settings().get("timezone", "Asia/Kolkata")))
+    week = local.strftime("%G-W%V")
+    with connect() as db:
+        if not force and (local.weekday() != 2 or local.hour < 11 or dbmod.kv_get(db, "hooktest:week") == week):
+            return None
+        dbmod.kv_set(db, "hooktest:week", week)
+    spr = spr_lines()
+    if spr:
+        telegram.send(fmt.Html("<b>📨 Sends per reach</b> (last 14 days; Instagram pushes reels people send on)\n"
+                               + "\n".join(fmt.esc(x) for x in spr)))
+    if not _cfg().get("auto", True) or instagram.blocked_until():
+        return "spr only" if spr else None  # no trial posts while Instagram's anti-spam block is on
+    rid = pick()
+    if not rid:
+        return "spr only" if spr else None
+    ids = plan_variants(rid)
+    with connect() as db:
+        hooks_ = [db.execute("SELECT variant_hook FROM reels WHERE id=?", (i,)).fetchone()[0] for i in ids]
+    ledger.queue_approval("hooktest", "hooktest.run", f"Hook test on reel #{rid}: {len(ids)} trial reels",
+                          "New openings, shown only to non-followers; winner after 48 h:\n"
+                          + "\n".join(f"{n}. {h}" for n, h in enumerate(hooks_, 1)), {"parent": rid})
+    return f"hook test offered for reel #{rid}"
+
+
+def _dispatch(parent: int) -> bool:
+    import os
+
+    import requests
+
+    tok, repo = os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
+    if not (tok and repo):
+        return False
+    r = requests.post(f"https://api.github.com/repos/{repo}/actions/workflows/manual.yml/dispatches", timeout=30,
+                      headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"},
+                      json={"ref": "main", "inputs": {"job": "hooktest", "topic": str(parent)}})
+    return r.status_code == 204
+
+
+def _approved(payload: dict) -> None:
+    from .. import telegram
+
+    ok = _dispatch(int(payload["parent"]))
+    telegram.send("🧪 Rendering the hook test now; the trial reels go up in about 20 minutes." if ok
+                  else "🧪 Couldn't start the hook test run; it will need the manual job 'hooktest'.")
+
+
+def run(parent: int) -> dict:
+    """Manual job `hooktest`: render the planned variants and post them as trial reels."""
+    from .. import telegram
+    from ..production.produce import produce
+
+    with connect() as db:
+        ids = [r[0] for r in db.execute("SELECT id FROM reels WHERE parent_id=? AND status IN "
+                                        "('variant_planned','variant_rendered') ORDER BY id", (parent,))]
+    posted, failed = [], []
+    for vid in ids:
+        try:
+            instagram.check_not_blocked()
+            with connect() as db:
+                path = db.execute("SELECT video_path, status FROM reels WHERE id=?", (vid,)).fetchone()
+            ready = path["status"] == "variant_rendered" and path["video_path"] and Path(path["video_path"]).exists()
+            video = path["video_path"] if ready else produce(vid)["video"]
+            post_trial(vid, video)
+            posted.append(vid)
+        except Exception as e:  # noqa: BLE001 - one variant failing must not lose the others
+            log.warning("Hook variant %d failed: %s", vid, type(e).__name__)
+            failed.append(vid)
+    telegram.send(f"🧪 Hook test on reel #{parent}: {len(posted)} trial reels posted"
+                  + (f", {len(failed)} failed (I'll say if the test can't be judged)" if failed else "")
+                  + ". Winner in about 48 hours.")
+    return {"posted": posted, "failed": failed}
+
+
+def _register() -> None:
+    from ..money import ledger
+
+    ledger.register_action("hooktest.run")(_approved)
+
+
+_register()

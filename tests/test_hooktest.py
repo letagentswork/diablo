@@ -88,3 +88,61 @@ def test_evaluate_waits_for_the_window():
             db.execute("""INSERT INTO reels (id, topic_id, keyword, status, parent_id, ig_media_id, posted_at, created_at)
                           VALUES (?,1,'K','trial_posted',1,?,?,?)""", (vid, f"M{vid}", dbmod.now(), dbmod.now()))
     assert hooktest.evaluate(1)["status"] == "too_early"
+
+
+def _posted(views=900, shares=27, reach=600):
+    with dbmod.connect() as db:
+        db.execute("UPDATE reels SET status='posted', ig_media_id='M1', posted_at=?, insights_json=? WHERE id=1",
+                   (datetime.now(timezone.utc).isoformat(), json.dumps({"views": views, "shares": shares, "reach": reach})))
+
+
+def test_weekly_offer_asks_first_then_the_run_posts_trial_reels(monkeypatch):
+    """13 Dec: 'hook tests are on' was said every morning but nothing ever started one."""
+    from diablo import telegram
+    from diablo.money import ledger
+    from diablo.production import produce as prod
+
+    _posted()
+    sent = []
+    monkeypatch.setattr(telegram, "send", lambda t, buttons=None: sent.append(str(t)))
+    monkeypatch.setattr(instagram, "blocked_until", lambda: None)
+    monkeypatch.setattr(llm, "ask_json", lambda p, **k: [
+        {"angle": "contrarian", "hook": "Stop booking calls", "narration": "Stop.", "visual": "v", "on_screen_text": "s"},
+        {"angle": "pain_first", "hook": "You lose leads", "narration": "Lose.", "visual": "v", "on_screen_text": "s"}])
+    assert hooktest.tick(force=True) == "hook test offered for reel #1"
+    assert "4.5 sends per 100 reached" in sent[0]
+    ap = ledger.pending_approvals()[-1]
+    assert ap["action"] == "hooktest.run" and "Stop booking calls" in ap["detail"]
+    posts = []
+    monkeypatch.setattr(prod, "produce", lambda vid: {"video": f"v{vid}.mp4"})
+    monkeypatch.setattr(instagram, "check_not_blocked", lambda: None)
+    monkeypatch.setattr(instagram, "publish_reel", lambda path, cap, trial=None: posts.append((path, trial)) or f"T{len(posts)}")
+    out = hooktest.run(1)
+    assert len(out["posted"]) == 2 and all(t == "MANUAL" for _, t in posts) and "2 trial reels posted" in sent[-1]
+    assert hooktest.pick() is None  # tested reels aren't offered again
+
+
+def test_no_offer_while_instagram_is_blocked(monkeypatch):
+    from diablo import telegram
+
+    _posted()
+    monkeypatch.setattr(telegram, "send", lambda t, buttons=None: None)
+    monkeypatch.setattr(instagram, "blocked_until", lambda: "2026-12-14T10:00:00+00:00")
+    assert hooktest.tick(force=True) == "spr only"
+
+
+def test_trial_reels_always_go_by_hosted_link(monkeypatch):
+    from diablo import media
+
+    calls = []
+    monkeypatch.setattr(instagram, "check_not_blocked", lambda: None)
+    monkeypatch.setattr(instagram, "conform", lambda p: p)
+    monkeypatch.setattr(media, "public_put", lambda p: ("https://example.org/v.mp4", "asset1"))
+    monkeypatch.setattr(media, "public_delete", lambda a: calls.append(("deleted", a)))
+    monkeypatch.setattr(instagram, "_post", lambda path, params: calls.append(params) or {"id": "C1", "uri": "u"})
+    monkeypatch.setattr(instagram, "upload_video", lambda *a: calls.append("rupload"))
+    monkeypatch.setattr(instagram, "wait_until_ready", lambda cid: None)
+    monkeypatch.setattr(instagram, "publish_container", lambda cid, cap: "MEDIA1")
+    assert instagram.publish_reel("v.mp4", "cap", trial="MANUAL") == "MEDIA1"
+    assert "rupload" not in calls and calls[0]["video_url"] == "https://example.org/v.mp4"
+    assert "trial_params" in calls[0] and ("deleted", "asset1") in calls
