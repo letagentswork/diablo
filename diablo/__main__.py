@@ -67,6 +67,7 @@ def main(argv: list[str] | None = None) -> int:
     cc = sub.add_parser("comments-check"); cc.add_argument("--topic", required=True, help="reel id")
     yt = sub.add_parser("youtube"); yt.add_argument("--topic", required=True, help="reel id")
     ap = sub.add_parser("approve"); ap.add_argument("--topic", required=True, help="reel id")
+    rj = sub.add_parser("reject"); rj.add_argument("--topic", required=True, help="reel ids, e.g. 20,24")
     al = sub.add_parser("approve-later"); al.add_argument("--topic", required=True, help="reel ids, e.g. 7,8")
     fp = sub.add_parser("fix-prompt"); fp.add_argument("--topic", required=True, help="engineer job id")
     ff = sub.add_parser("fix-finish"); ff.add_argument("--topic", required=True, help="engineer job id")
@@ -117,6 +118,20 @@ def main(argv: list[str] | None = None) -> int:
         out = ceo.run_daily(topic=args.topic or None)
     elif args.cmd == "approve":
         out = ceo.approve_and_post(int(args.topic))
+    elif args.cmd == "reject":  # owner's word in chat (e.g. QC found errors): same as tapping Reject, extras too
+        from .db import connect
+        from .production import carousel
+
+        ids = [int(x) for x in args.topic.replace(" ", "").split(",") if x]
+        for rid in ids:
+            ceo._handle_action({"type": "reject", "reel_id": rid}, [])
+        with connect() as db:
+            extras = [r[0] for r in db.execute(
+                f"SELECT id FROM extras WHERE status IN ('awaiting_approval','approved','rendered') AND reel_id IN "
+                f"({','.join('?' * len(ids))})", ids)]
+        for xid in extras:
+            carousel.on_action("xreject", xid)
+        out = {"rejected": ids, "extras": len(extras)}
     elif args.cmd == "approve-later":  # approved by the owner; each posts at its calendar slot
         from .db import connect, now
         ids = [int(x) for x in args.topic.replace(" ", "").split(",") if x]
