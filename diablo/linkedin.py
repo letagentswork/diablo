@@ -227,7 +227,45 @@ def save_post(p: dict) -> dict:
 
 
 def get_post(pid: str) -> dict | None:
+    pid = str(pid).strip()
+    if pid.isdigit() and len(pid) <= 2:  # "draft one" (12 Dec: "I can't find LinkedIn draft 1"): n-th open draft
+        open_ = sorted((p for p in posts() if p["status"] == "draft"), key=lambda p: (p["day"], p["time"]))
+        return open_[int(pid) - 1] if 0 < int(pid) <= len(open_) else None
     return _get(f"li:post:{pid}")
+
+
+def pages_on_profile() -> bool:
+    """Owner, 12 Dec: pages aren't connected, so company posts go on HIS profile (he tags the page while posting):
+    company introductions first, then client acquisition, one post a weekday. /li pages off -> back to page posts."""
+    v = _get("li:pages_on_profile")
+    return True if v is None else bool(v)
+
+
+COMPANIES = ["offdefault", "stay", "socialhouse", "snout", "sol"]
+FOCUS = {
+    "intro": "INTRODUCTION: the first time his network hears about this company from him. What it is, who it is for, "
+             "the problem it solves, why he started it, and an invitation to follow the company page",
+    "clients": "CLIENT ACQUISITION: one specific, real problem this company's buyers have (from the brief's ICP), how "
+               "it gets solved, and one clear CTA to message him or book a call",
+}
+
+
+def profile_slots(start: date, end: date) -> list[tuple[date, str, str]]:
+    """(day, company, focus) for each weekday: every company not introduced yet first, then client posts in turn."""
+    ps = [p for p in posts() if p.get("on_profile") and p["status"] != "skipped"]
+    intro_done = {p["identity"] for p in ps if p.get("focus") == "intro"}
+    todo = [c for c in COMPANIES if c not in intro_done]
+    turn = sum(p.get("focus") == "clients" for p in ps)
+    out, d = [], start
+    while d <= end:
+        if d.weekday() < 5:
+            if todo:
+                out.append((d, todo.pop(0), "intro"))
+            else:
+                out.append((d, COMPANIES[turn % len(COMPANIES)], "clients"))
+                turn += 1
+        d += timedelta(days=1)
+    return out
 
 
 def _hash(text: str) -> str:
@@ -308,6 +346,11 @@ def plan(now: datetime | None = None, start: date | None = None) -> str:
     text = brief()
     if not text:
         return "LinkedIn: I can't read the brief (memory key missing), so no drafts this time."
+    if pages_on_profile():
+        if start.weekday() >= 5:  # a weekend: start with Monday's post (one post a weekday on his profile)
+            start = _monday(start) + timedelta(days=7)
+            end = start + timedelta(days=6)
+        return _plan_profile(start, end, text)
     have = {(p["identity"], p["day"]) for p in posts()}
     recent = [p.get("hook", "") for p in posts()[-40:]]
     from . import pa
@@ -342,13 +385,57 @@ def plan(now: datetime | None = None, start: date | None = None) -> str:
         "LinkedIn: nothing new to write (the week is already planned, or the brain was busy)."
 
 
+def _plan_profile(start: date, end: date, text: str) -> str:
+    """Pages-on-profile week: one post a weekday on his profile about one company (see pages_on_profile)."""
+    for p in posts():  # unapproved drafts from the old page plan, from today on: replaced by this plan
+        if p["status"] == "draft" and not p.get("on_profile") and p["day"] >= start.isoformat():
+            p["status"] = "skipped"
+            save_post(p)
+    have = {p["day"] for p in posts() if p.get("on_profile") and p["status"] != "skipped"}
+    recent = [p.get("hook", "") for p in posts()[-40:]]
+    from . import pa
+
+    notes, playbook, made = pa.notes_text(), _playbook(), 0
+    for d, co, focus in profile_slots(start, end):
+        if d.isoformat() in have:
+            continue
+        name = IDENTITIES[co]["sub"]
+        label = (f"Sanjay Stephen's own LinkedIn profile, about his company {name}. {FOCUS[focus]}. Write as the founder "
+                 f"('I', 'we at {name}'). Name {name} once; he tags its page while posting")
+        try:
+            out = llm.ask_json(WRITE.format(n=1, label=label, dates=d.strftime("%a %d %b"),
+                               brief=(brief_for("personal", text)[:2500] + "\n\n" + brief_for(co, text)[:3500]),
+                               notes=notes, playbook=playbook,
+                               recent="; ".join(r for r in recent if r)[:1200] or "none"), max_tokens=2500)
+        except Exception as e:  # noqa: BLE001
+            log.warning("LinkedIn profile plan failed: %s", type(e).__name__)
+            continue
+        item = ((out or {}).get("posts") or [{}])[0]
+        body = _clean(item.get("text", ""))
+        if not body:
+            continue
+        save_post({"id": f"{d:%m%d}{IDENTITIES[co]['code']}", "identity": co, "on_profile": True, "focus": focus,
+                   "day": d.isoformat(), "time": IDENTITIES["personal"]["time"],
+                   "hook": str(item.get("hook") or body.split("\n")[0])[:160], "text": body,
+                   "pillar": item.get("pillar", ""), "funnel": item.get("funnel", ""), "cta": item.get("cta", ""),
+                   "creative": item.get("creative", ""), "flags": check(body, co, text), "status": "draft",
+                   "hash": _hash(body), "approved_hash": "", "reviewed": False})
+        made += 1
+    _put(f"li:plan:{_monday(start).isoformat()}", 1)
+    log.info("LinkedIn: %d profile drafts written", made)
+    return (f"LinkedIn: {made} drafts for your profile, {start:%d %b} - {end:%d %b} (company introductions first, "
+            f"then client posts)." if made else "LinkedIn: nothing new to write (the week is planned, or the brain was busy).")
+
+
 # ---------------------------------------------------------------- review + approvals
 
 def _card(p: dict) -> fmt.Html:
     idn = IDENTITIES[p["identity"]]
     flags = "".join(f"\n⚠️ {fmt.esc(f)}" for f in p.get("flags") or [])
     extra = f"\n🎨 {fmt.esc(p['creative'])}" if p.get("creative") else ""
-    return fmt.Html(f"🔗 <b>LinkedIn draft {p['id']}</b> · {fmt.esc(idn['label'])}\n"
+    label = (f"your profile, about {idn['sub']} ({'introduction' if p.get('focus') == 'intro' else 'client post'})"
+             if p.get("on_profile") else idn["label"])
+    return fmt.Html(f"🔗 <b>LinkedIn draft {p['id']}</b> · {fmt.esc(label)}\n"
                     f"🗓 {datetime.fromisoformat(p['day']):%a %d %b} at {p['time']} IST{flags}\n\n"
                     f"{fmt.esc(p['text'])}{extra}\n\n<i>Change it: /li rewrite {p['id']}: what to change</i>")
 
@@ -454,6 +541,7 @@ def _api_post(text: str) -> dict:
 def _manual(p: dict, why: str = "") -> None:
     idn = IDENTITIES[p["identity"]]
     where = ("on your profile" if idn["kind"] == "member"
+             else f"on your profile; type @ and pick the {idn['sub']} page to tag it" if p.get("on_profile")
              else f"as the {idn['label'].replace(' page', '')} page (LinkedIn → your page → Create a post)")
     telegram.send(fmt.Html(f"📌 <b>Post {p['id']} now</b> {fmt.esc(where)}.{(' ' + fmt.esc(why)) if why else ''}\n"
                            f"Tap the text to copy it, open LinkedIn, paste, post, then tap Posted.\n\n"
@@ -780,6 +868,11 @@ def command(arg: str) -> str | fmt.Html:
     if word in ("prospects", "prospect"):
         _start("prospects")
         return "Shion is researching prospects now (public web only). They'll come to you one by one."
+    if word == "pages":
+        on = rest.strip().lower() != "off"
+        _put("li:pages_on_profile", 1 if on else 0)
+        return ("Company posts go on your profile (you tag the page): introductions first, then client posts. "
+                "/li plan rewrites the week." if on else "Company posts go back to the pages (ready to paste as the page).")
     if word == "pause":
         _put("li:paused", 1)
         return "⏸ LinkedIn paused: nothing is drafted, sent or posted until /li resume."

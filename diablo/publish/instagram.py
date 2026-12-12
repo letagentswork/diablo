@@ -174,8 +174,10 @@ def publish_container(container_id: str, caption: str = "") -> str:
         raise
 
 
-def create_reel_container(caption: str, trial: str | None = None, cover_offset_ms: int | None = None) -> dict:
-    params = {"media_type": "REELS", "upload_type": "resumable", "caption": caption}
+def create_reel_container(caption: str, trial: str | None = None, cover_offset_ms: int | None = None,
+                          video_url: str | None = None) -> dict:
+    params = {"media_type": "REELS", "caption": caption,
+              **({"video_url": video_url} if video_url else {"upload_type": "resumable"})}
     if trial:
         if trial not in TRIAL_STRATEGIES:
             raise ValueError(f"trial must be one of {TRIAL_STRATEGIES}")
@@ -241,10 +243,32 @@ def conform(video_path: str) -> str:
 def publish_reel(video_path: str, caption: str, trial: str | None = None, cover_offset_ms: int | None = None) -> str:
     """Upload and publish a reel. Returns the published media id."""
     check_not_blocked()
+    video = conform(video_path)
     container = create_reel_container(caption, trial=trial, cover_offset_ms=cover_offset_ms)
-    upload_video(container["uri"], conform(video_path))
-    wait_until_ready(container["id"])
-    media_id = publish_container(container["id"], caption)
+    copy = None
+    try:
+        try:
+            upload_video(container["uri"], video)
+            wait_until_ready(container["id"])
+        except meta.GraphError as e:
+            # Direct uploads failed with rupload ProcessingFailedError from 8 Dec (not the file: the same reels fail and
+            # pass on retries). Second route: Instagram fetches a short-lived public copy itself (as Threads does).
+            if "ProcessingFailedError" not in str(e):
+                raise
+            from .. import media
+
+            copy = media.public_put(video)
+            if not copy:
+                raise
+            log.warning("Direct reel upload refused (ProcessingFailedError); Instagram fetches a hosted copy instead")
+            container = create_reel_container(caption, trial=trial, cover_offset_ms=cover_offset_ms, video_url=copy[0])
+            wait_until_ready(container["id"])
+        media_id = publish_container(container["id"], caption)
+    finally:
+        if copy:
+            from .. import media
+
+            media.public_delete(copy[1])
     log.info("Published %s reel %s", "trial" if trial else "regular", media_id)
     return media_id
 

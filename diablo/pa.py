@@ -58,7 +58,8 @@ ACTIONS = [
     {"cmd": "/paper", "arg": "<'' | backtest>", "does": "AI Trading Lab (NSE, fake money only, never real orders or "
      "advice): the paper account's scorecard, or test the rule on ~5 past years vs Nifty"},
     {"cmd": "/li", "arg": "<'' | plan | prospects | pause | resume | show <id> | rewrite <id>: <change> | edit <id>: "
-     "<text> | for <companies>>", "does": "LinkedIn AI Agent (CEO Shion): office status; write the week's drafts now; "
+     "<text> | for <companies> | pages on|off>", "does": "LinkedIn AI Agent (CEO Shion): office status; write the week's drafts now "
+     "(pages on = company posts on HIS profile, intros first then client posts; the default); "
      "find prospects now (public web only); pause/resume all LinkedIn work; rewrite or replace a draft (needs a new "
      "approval). Posts only after the owner's tap; company pages are posted by the owner (ready-to-paste message)"},
     {"cmd": "/lead", "arg": "<'' | city | stats>", "does": "the next sales lead for Offdefault, one at a time, with "

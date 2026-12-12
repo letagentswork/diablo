@@ -227,3 +227,25 @@ def test_one_extra_per_run(monkeypatch):
                          "(?, 1, 'story', 'approved', '2026-12-07T05:00:00+00:00', '[\"a\",\"b\"]', '{}')", (i,))
     assert carousel.post_due() == [13]
     assert carousel.get(14)["status"] == "approved"
+
+
+def test_reel_upload_refused_falls_back_to_hosted_copy(mem, monkeypatch):
+    from diablo import media, meta
+    from diablo.publish import instagram as ig
+
+    monkeypatch.setenv("IG_USER_ID", "1")
+    made, deleted = [], []
+    monkeypatch.setattr(ig, "conform", lambda p: p)
+    monkeypatch.setattr(ig, "_post", lambda path, params: made.append(params) or {"id": f"c{len(made)}", "uri": "u"})
+
+    def refuse(uri, video):
+        raise meta.GraphError(400, {"debug_info": {"retriable": False, "type": "ProcessingFailedError"}})
+
+    monkeypatch.setattr(ig, "upload_video", refuse)
+    monkeypatch.setattr(ig, "wait_until_ready", lambda cid, **k: None)
+    monkeypatch.setattr(ig, "publish_container", lambda cid, caption="": f"IG-{cid}")
+    monkeypatch.setattr(media, "public_put", lambda p: ("https://example.org/reel.mp4", 77))
+    monkeypatch.setattr(media, "public_delete", lambda aid: deleted.append(aid))
+    assert ig.publish_reel("reel.mp4", "caption") == "IG-c2"
+    assert made[0]["upload_type"] == "resumable" and made[1]["video_url"] == "https://example.org/reel.mp4"
+    assert deleted == [77]  # the public copy never stays up

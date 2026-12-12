@@ -382,6 +382,17 @@ A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
 - Website agency demos off (`website_agency.demos_per_run: 0`, owner: "no need of the demo"); its leads go to /lead.
 - Brief push crashed from 11 Dec (a calendar slot with no topic), so the chat brain ran on a stale brief: fixed.
 
+## Health check 12 Dec 2026 (afternoon)
+- The 12 Dec block log proved it: `code=4 subcode=2207051 Action is blocked` on every carousel media_publish (the post
+  still goes live), so it is Instagram's anti-spam restriction on the account. Reels: direct (rupload) uploads keep
+  failing with `ProcessingFailedError`; `publish_reel` now falls back to `video_url` = a short-lived public copy
+  (`media.public_put`, deleted after), like Threads.
+- LinkedIn, owner 12 Dec: pages not connected -> company posts on HIS profile, intros first, then client acquisition,
+  tag the page. `linkedin.pages_on_profile()` (kv `li:pages_on_profile`, default ON; `/li pages on|off`):
+  `_plan_profile` writes one post a weekday (`profile_slots`: each company's intro once, then `clients` posts in
+  turn; posts carry `on_profile`, `focus`), replaces unapproved old page drafts, goes out as ready-to-paste "on your
+  profile, type @ to tag the page". `get_post("1")` = the n-th open draft ("draft one" used to fail).
+
 ## Status on 1 Dec 2026 and what's next
 Done: all agents live, instant taps on, Calendly in, Ultima on (Gumroad), Search Console verified, affiliate
 desk built (Make, ElevenLabs, beehiiv joined; n8n, Descript, Lovable applied), plugins added (FreeLLMAPI backup

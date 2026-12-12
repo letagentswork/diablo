@@ -153,6 +153,7 @@ def test_plan_writes_drafts_and_review_sends_them(mem, monkeypatch):
     monkeypatch.setattr(li.llm, "ask_json", lambda prompt, **k: {"posts": [
         {"hook": "Hook", "text": "**Bold** idea.\nLine two.", "pillar": "AI"} for _ in range(5)]})
     monkeypatch.setattr("diablo.pa.notes_text", lambda: "")
+    li.command("pages off")  # the original plan: one account per identity
     msg = li.plan(datetime(2026, 12, 7, 8, 0, tzinfo=IST))
     ps = li.posts()
     assert "drafts written" in msg and ps and all(p["status"] == "draft" for p in ps)
@@ -212,3 +213,24 @@ def test_tap_routing_reaches_the_module():
 
     assert telegram.text_action("/li plan") == {"type": "li", "arg": "plan"}
     assert date(2026, 12, 7).weekday() == 0
+
+
+def test_pages_on_profile_intros_first_then_client_posts(mem, monkeypatch):
+    prompts = []
+    monkeypatch.setattr(li.llm, "ask_json", lambda prompt, **k: prompts.append(prompt) or {"posts": [
+        {"hook": "Hook", "text": f"Post {len(prompts)}.", "pillar": "AI"}]})
+    monkeypatch.setattr("diablo.pa.notes_text", lambda: "")
+    li.save_post({"id": "1214o", "identity": "offdefault", "day": "2026-12-14", "time": "10:30", "text": "old",
+                  "status": "draft", "hash": "", "approved_hash": "", "reviewed": False})
+    assert "company introductions first" in li.plan(datetime(2026, 12, 14, 8, 0, tzinfo=IST))
+    ps = sorted((p for p in li.posts() if p.get("on_profile")), key=lambda p: p["day"])
+    assert [(p["identity"], p["focus"]) for p in ps] == [(c, "intro") for c in li.COMPANIES]  # Mon-Fri, one each
+    assert li.get_post("1214o")["on_profile"] and "INTRODUCTION" in prompts[0]
+    assert li.get_post("1")["id"] == "1214o"  # "draft one"
+    li.plan(datetime(2026, 12, 21, 8, 0, tzinfo=IST))
+    nxt = sorted((p for p in li.posts() if p["day"] >= "2026-12-21"), key=lambda p: p["day"])
+    assert {p["focus"] for p in nxt} == {"clients"} and len(nxt) == 5
+    sent = []
+    monkeypatch.setattr(li.telegram, "send", lambda text, buttons=None: sent.append(str(text)))
+    li._manual(ps[0])
+    assert "tag it" in sent[-1] and "on your profile" in sent[-1]
