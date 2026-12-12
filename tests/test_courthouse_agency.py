@@ -187,3 +187,18 @@ def test_client_room_price_must_come_from_the_notes():
     assert client_room.checked_price("Rs 9,999", notes) == "not set"  # invented
     assert client_room.checked_price("Rs 999", notes) == "not set"  # a piece of a real number isn't the number
     assert client_room.checked_price("", notes) == "not set"
+
+
+def test_broken_demo_html_is_rebuilt_once_then_dropped(monkeypatch):
+    """12 Dec: a demo's icon box missed its </div> and the text collapsed on phones."""
+    from diablo import website_agency as wa
+
+    bad = '<!doctype html><html><body><div class="card"><div class="icon"><svg><path d="M0"/></svg><h3>Hi</h3></div></body></html>'
+    good = '<!doctype html><html><body><div class="card"><div class="icon"><svg><path d="M0"/></svg></div><h3>Hi</h3></div></body></html>'
+    assert wa.broken_tags(bad) and wa.broken_tags(good) == []
+    asks = []
+    monkeypatch.setattr(wa.llm, "ask", lambda p, **k: asks.append(p) or (bad if len(asks) == 1 else good))
+    assert wa.demo_html({"name": "Test Lodge"}) == good and "never closed" in asks[1]
+    asks.clear()
+    monkeypatch.setattr(wa.llm, "ask", lambda p, **k: asks.append(p) or bad)
+    assert wa.demo_html({"name": "Test Lodge"}) == "" and len(asks) == 2

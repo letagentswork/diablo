@@ -95,12 +95,59 @@ def prospect() -> int:
     return new
 
 
+VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr", "path",
+        "circle", "rect", "line", "polyline", "polygon", "ellipse", "stop", "use"}
+
+
+def broken_tags(html: str) -> list[str]:
+    """Unclosed or stray tags (12 Dec: a demo's icon box missed its </div> and the heading collapsed into a 40px
+    column on phones). [] = the structure is sound."""
+    from html.parser import HTMLParser
+
+    stack, bad = [], []
+
+    class P(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            if tag not in VOID:
+                stack.append((tag, self.getpos()[0]))
+
+        def handle_startendtag(self, tag, attrs):
+            pass
+
+        def handle_endtag(self, tag):
+            if tag in VOID:
+                return
+            if not any(t == tag for t, _ in stack):
+                bad.append(f"stray </{tag}> at line {self.getpos()[0]}")
+                return
+            while stack:
+                t, line = stack.pop()
+                if t == tag:
+                    break
+                if t not in ("p", "li", "html", "body", "head"):  # optional end tags
+                    bad.append(f"<{t}> opened at line {line} is never closed")
+
+    P(convert_charrefs=True).feed(html)
+    return (bad + [f"<{t}> opened at line {line} is never closed" for t, line in stack
+                   if t not in ("p", "li", "html", "body", "head")])[:5]
+
+
 def demo_html(lead: dict) -> str:
+    """The demo page, checked: broken HTML gets one rebuild with the faults named, else '' (no demo beats a broken
+    one in front of a client)."""
     skills = "\n".join("- " + knowledge.excerpt(s, 600) for s in ("taste-skill", "ui-ux-pro-max", "design-motion-principles"))
     info = {k: lead.get(k) for k in ("name", "category", "address", "phone", "rating", "reviews")}
-    html = llm.ask(DEMO.format(skills=skills, lead=json.dumps(info, ensure_ascii=False)), max_tokens=8000)
-    m = re.search(r"<!doctype html.*</html>", html or "", re.S | re.I)
-    return m.group(0) if m else ""
+    prompt = DEMO.format(skills=skills, lead=json.dumps(info, ensure_ascii=False))
+    for _ in range(2):
+        m = re.search(r"<!doctype html.*</html>", llm.ask(prompt, max_tokens=8000) or "", re.S | re.I)
+        page = m.group(0) if m else ""
+        faults = broken_tags(page) if page else ["no complete HTML page"]
+        if not faults:
+            return page
+        log.info("Demo HTML rejected (%d structure faults); rebuilding once", len(faults))
+        prompt += ("\n\nYOUR LAST PAGE WAS BROKEN: " + "; ".join(faults)
+                   + ". Close every element you open (every <div>, <section>, <a>, <svg>), then return the whole page.")
+    return ""
 
 
 def make_demos(k: int | None = None) -> list[str]:

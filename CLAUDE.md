@@ -451,6 +451,8 @@ A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
 - Offdefault leads with no website get a personal demo homepage when served (`outreach._make_demo`: website
   agency's designer -> guides Pages repo `demo/<name>-<random>.html`, noindex), its link in the WhatsApp message and a
   "See the demo" button; made once per lead (lead detail `demo`). No Pages token -> plain message.
+  `website_agency.broken_tags` checks the HTML structure (12 Dec: a missing </div> collapsed a demo on phones):
+  one rebuild with the faults named, still broken -> no demo (plain message).
 
 ## Status on 1 Dec 2026 and what's next
 Done: all agents live, instant taps on, Calendly in, Ultima on (Gumroad), Search Console verified, affiliate
