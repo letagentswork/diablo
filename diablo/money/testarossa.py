@@ -586,6 +586,28 @@ def next_case_study_topic() -> str | None:
     return None
 
 
+RESTAURANT_SCENARIO = """Offdefault for Restaurants: pick ONE common, painful problem Restaurants have (missed calls, slow
+  replies, no-shows, manual follow-ups, paperwork...). Tell it as a story of one real-feeling moment
+  (\"At 10pm a customer messages a waiter about a large order...\"), then walk step by step through the AI
+  system Offdefault would build to handle it, shown as an animated n8n-style workflow lighting up node by node
+  with Orbit, in our colours. Hook: name the business type and the problem in the first line (e.g. \"If you run
+  a restaurant business, this is costing you customers\"). Do NOT invent clients, past projects, results or numbers;
+  say what the system would do, not what it did. End with the CTA: \"If your business has the same problem,
+  Offdefault will build this for you. Get a quote at {site}\" plus the 'Done-for-your-business' button in the DM.
+
+  Restaurant SaaS Value Pack (50,000 INR):
+  1. Table QR menus — customers scan to view menu, select items, and submit orders
+  2. Kitchen Display System (KDS) — real-time order tickets on screens in the kitchen
+  3. Guest order status updates — customers track order progress via QR code or link
+  4. Staff call alerts — server pager notifications when tables need attention
+  5. Multi-mode payments — split bills, tips, and deposit holds via integrated gateway
+  6. Owner dashboard — real-time sales, popular items, and staff performance metrics
+  7. WhatsApp alerts — instant notifications for new orders, cancellations, and table readiness
+  8. One-tap Google reviews — integrated POS prompts for post-dining Google reviews
+
+  Keyword CTA: Comment #QRMENU to receive a free QR menu sample and pricing guide."""
+
+
 def next_scenario_topic() -> str | None:
     """No past projects yet: a 'what we'd build for your business' reel for the next industry on the list.
 
@@ -602,15 +624,18 @@ def next_scenario_topic() -> str | None:
     _kv_set("scenario_index", str(k + 1))
     _kv_set("scenario_topic_at", db.now())
     site = _cfg().get("pricing_url") or _cfg().get("website") or "offdefault.in"
-    return (f"Offdefault for {industry}: pick ONE common, painful problem {industry} have (missed calls, slow replies, "
-            "no-shows, manual follow-ups, paperwork...). Tell it as a story of one real-feeling moment (\"At 10pm a "
-            "customer messages a ...\"), then walk step by step through the AI system Offdefault would build to handle "
-            "it, shown as an animated n8n-style workflow lighting up node by node with Orbit, in our colours. Hook: name "
-            f"the business type and the problem in the first line (e.g. \"If you run a {industry.rstrip('s').lower()} "
-            "business, this is costing you customers\"). Do NOT invent clients, past projects, results or numbers; say "
-            "what the system would do, not what it did. End with the CTA: \"If your business has the same problem, "
-            f"Offdefault will build this for you. Get a quote at {site}\" plus the 'Done-for-your-business' button in "
-            "the DM.")
+    topic = (f"Offdefault for {industry}: pick ONE common, painful problem {industry} have (missed calls, slow replies, "
+             "no-shows, manual follow-ups, paperwork...). Tell it as a story of one real-feeling moment (\"At 10pm a "
+             "customer messages a ...\"), then walk step by step through the AI system Offdefault would build to handle "
+             "it, shown as an animated n8n-style workflow lighting up node by node with Orbit, in our colours. Hook: name "
+             f"the business type and the problem in the first line (e.g. \"If you run a {industry.rstrip('s').lower()} "
+             "business, this is costing you customers\"). Do NOT invent clients, past projects, results or numbers; say "
+             "what the system would do, not what it did. End with the CTA: \"If your business has the same problem, "
+             f"Offdefault will build this for you. Get a quote at {site}\" plus the 'Done-for-your-business' button in "
+             "the DM.")
+    if industry.strip().lower().startswith("restau"):
+        return RESTAURANT_SCENARIO.format(site=site)
+    return topic
 
 
 def diablo_service_topic() -> str | None:
