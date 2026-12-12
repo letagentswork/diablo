@@ -17,6 +17,7 @@
     python -m diablo variants REEL_ID    write new hooks for a reel (trial-reel test)
     python -m diablo post-trial VARIANT_ID VIDEO   post a rendered variant as a trial reel
     python -m diablo trial-results REEL_ID [--force]   compare the trials and keep the lesson
+    python -m diablo trial-hooks REEL_ID [--post]   multi-hook trial pipeline: schedule 3 hook variants, post sequentially, evaluate winner
 """
 from __future__ import annotations
 
@@ -94,6 +95,7 @@ def main(argv: list[str] | None = None) -> int:
     va = sub.add_parser("variants"); va.add_argument("reel_id", type=int); va.add_argument("-n", type=int)
     pt = sub.add_parser("post-trial"); pt.add_argument("variant_id", type=int); pt.add_argument("video")
     tr = sub.add_parser("trial-results"); tr.add_argument("reel_id", type=int); tr.add_argument("--force", action="store_true")
+    th = sub.add_parser("trial-hooks"); th.add_argument("reel_id", type=int); th.add_argument("--post", action="store_true")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
 
@@ -267,6 +269,12 @@ def main(argv: list[str] | None = None) -> int:
         out = {"ig_media_id": hooktest.post_trial(args.variant_id, args.video)}
     elif args.cmd == "trial-results":
         out = hooktest.evaluate(args.reel_id, force=args.force)
+    elif args.cmd == "trial-hooks":
+        from .growth import trial_hooks
+        if args.post:
+            out = trial_hooks.send_trial_reels(args.reel_id, _get_video_path(args.reel_id))
+        else:
+            out = trial_hooks.find_winner(args.reel_id)
     elif args.cmd == "make-next":
         out = {"made": ceo.make_next()}
     elif args.cmd == "fix-prompt":
@@ -396,6 +404,14 @@ def main(argv: list[str] | None = None) -> int:
         relay.push_brief()  # Diablo's chat brain and the HQ page always see the latest picture
     _show(args.cmd, out)
     return 0
+
+
+def _get_video_path(reel_id: int) -> str | None:
+    """Get the video path for a reel."""
+    from . import db
+    with db.connect() as conn:
+        reel = conn.execute("SELECT video_path FROM reels WHERE id=?", (reel_id,)).fetchone()
+    return reel["video_path"] if reel else None
 
 
 def _show(cmd: str, out) -> None:
