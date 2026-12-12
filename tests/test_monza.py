@@ -136,7 +136,68 @@ def test_on_message_afford_and_costs(env):
 def test_sheet_tabs(env):
     monza.command("budget", "5000 INR month")
     tabs = dict((t, (h, r)) for t, h, r in monza.sheet_tabs())
-    assert set(tabs) == {"Subscriptions", "Budget"}
+    assert set(tabs) == {"Subscriptions", "Budget", "API Credits"}
     h, rows = tabs["Subscriptions"]
     assert h[-1] == "monthly_inr" and len(rows) == 3
     assert tabs["Budget"][1][0][1:5] == ["month", 5000.0, "INR", 5000.0]
+
+
+def test_api_credits_commands(env):
+    """Test /credit command for managing API credits."""
+    # Add a credit
+    out = monza.command("credit", "add anthropic 500 promotional 2027-01-08 10 main")
+    assert "Added anthropic credit $500.00" in out
+    # List credits
+    out = monza.command("credit", "list")
+    assert "anthropic" in out and "$500.00" in out and "2027-01-08" in out
+    assert "main" in out and "active" in out
+    # Add another credit for same provider+account (should add to existing)
+    out = monza.command("credit", "add anthropic 300 purchased 2027-06-01 5 main")
+    assert "Added anthropic credit $300.00" in out
+    out = monza.command("credit", "list")
+    assert "$800.00" in out  # total should be 500+300
+    # Cancel credits
+    out = monza.command("credit", "cancel anthropic main")
+    assert "Cancelled anthropic credits" in out
+    out = monza.command("credit", "list")
+    assert "cancelled" in out.lower() or "🔴" in out or "⚫" in out
+
+
+def test_api_credits_health_check(env):
+    """Test health check for API credits."""
+    # Add a credit that's 80% used
+    monza.add_api_credit("anthropic", 1000, "promotional", "2027-01-08", 50, "main")
+    # Manually update used amount to 80%
+    with dbmod.connect() as conn:
+        conn.execute("UPDATE api_credits SET used_usd=800 WHERE provider='anthropic'")
+    health = monza.health()
+    # Should have amber warning for 80% usage
+    assert any(h["check"] == "monza.credit.anthropic" and h["status"] == "amber" for h in health)
+    # Update to 95% - should be red
+    with dbmod.connect() as conn:
+        conn.execute("UPDATE api_credits SET used_usd=950 WHERE provider='anthropic'")
+    health = monza.health()
+    assert any(h["check"] == "monza.credit.anthropic" and h["status"] == "red" for h in health)
+    # Test expiry warning - set to 5 days from now (Nov 30 + 5 = Dec 5)
+    with dbmod.connect() as conn:
+        conn.execute("UPDATE api_credits SET used_usd=500, expires_on='2026-12-05' WHERE provider='anthropic'")
+    health = monza.health()
+    # Should warn about expiry (within 7 days)
+    assert any(h["check"] == "monza.credit.anthropic.expiry" and h["status"] == "amber" for h in health)
+    # Test expired
+    with dbmod.connect() as conn:
+        conn.execute("UPDATE api_credits SET expires_on='2026-11-01' WHERE provider='anthropic'")
+    health = monza.health()
+    assert any(h["check"] == "monza.credit.anthropic.expiry" and h["status"] == "red" for h in health)
+
+
+def test_api_credits_sheet_tab(env):
+    """Test that API credits appear in sheet tabs."""
+    monza.command("credit", "add anthropic 500 promotional 2027-01-08 10 main")
+    tabs = dict((t, (h, r)) for t, h, r in monza.sheet_tabs())
+    assert "API Credits" in tabs
+    h, rows = tabs["API Credits"]
+    assert h == ["provider", "account_id", "credit_type", "total_usd", "used_usd", "remaining_usd",
+                 "pct_used", "expires_on", "daily_cap_usd", "status", "last_checked", "notes"]
+    assert len(rows) == 1
+    assert rows[0][0] == "anthropic" and rows[0][1] == "main" and rows[0][3] == 500

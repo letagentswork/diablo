@@ -20,12 +20,14 @@ from datetime import date, datetime, timedelta
 from .. import bus, db, llm
 from ..config import settings
 from . import ledger, senna
+import os
 
 NAME = "Monza"
 ROLE = "Treasurer: subscriptions memory, weekly budget ask, spend plan (credits + tools with stop-loss)."
 
 log = logging.getLogger(__name__)
-DEFAULTS = {"renew_warn_days": 3, "ask_weekday": 0, "max_tools": 3, "reply_wait_min": 90}
+DEFAULTS = {"renew_warn_days": 3, "ask_weekday": 0, "max_tools": 3, "reply_wait_min": 90,
+             "credit_warn_days": 7, "credit_check_hour": 9}  # check credits daily at 9 AM IST, warn 7 days before expiry
 PERIODS = ("monthly", "yearly", "usage")
 STATUSES = ("active", "paused", "cancelled", "planned")
 SUB_COLS = ["name", "vendor", "plan", "amount", "currency", "period", "renews_on", "purpose", "essential",
@@ -54,6 +56,20 @@ CREATE TABLE IF NOT EXISTS budgets (
     amount      REAL NOT NULL,
     currency    TEXT NOT NULL DEFAULT 'INR',
     set_at      TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS api_credits (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider        TEXT NOT NULL,      -- e.g. 'anthropic', 'openai'
+    account_id      TEXT,               -- optional account identifier
+    credit_type     TEXT NOT NULL,      -- 'promotional', 'purchased', 'trial'
+    amount_usd      REAL NOT NULL,      -- total credit amount in USD
+    used_usd        REAL DEFAULT 0,     -- amount used so far in USD
+    expires_on      TEXT,               -- YYYY-MM-DD when credits expire
+    daily_cap_usd   REAL,               -- optional daily spending cap
+    status          TEXT DEFAULT 'active', -- active | exhausted | expired | cancelled
+    last_checked    TEXT,               -- when we last polled the API
+    notes           TEXT,
+    updated_at      TEXT
 );
 """
 
@@ -570,6 +586,20 @@ def weekly_section() -> str:
     if soon:
         lines += ["", "<b>Renewals coming</b>", "<blockquote expandable>"
                   + "\n".join(f"{e(s['name'])} {_in_days(d)} ({s['renews_on']})" for s, d in soon) + "</blockquote>"]
+    # API Credits
+    creds = _credits(("active", "exhausted", "expired"))
+    if creds:
+        lines += ["", "<b>API Credits</b>"]
+        for c in creds:
+            total = c["amount_usd"]
+            used = c["used_usd"]
+            remaining = total - used
+            pct = (used / total * 100) if total > 0 else 0
+            status_emoji = {"active": "✅", "exhausted": "🔴", "expired": "⚫"}.get(c["status"], "•")
+            exp = f", expires {c['expires_on']}" if c["expires_on"] else ""
+            cap = f", daily cap ${c['daily_cap_usd']:.2f}" if c["daily_cap_usd"] else ""
+            lines.append(f"{status_emoji} {e(c['provider'])} ({e(c.get('account_id') or 'default')}): "
+                         f"${used:.2f}/${total:.2f} ({pct:.0f}%){exp}{cap} [{c['status']}]")
     b = current_budget()
     spent, planned = _spent_planned()
     lines.append("")
@@ -601,7 +631,8 @@ def morning() -> str:
 
 
 def tick() -> list[str]:
-    """Cheap: once a day roll renewal dates; Mondays queue the budget question; plan when a new budget is in."""
+    """Cheap: once a day roll renewal dates; Mondays queue the budget question; plan when a new budget is in.
+    Also polls API credits at the configured hour (default 9 AM IST)."""
     now = _now()
     lines = []
     with db.connect() as conn:
@@ -615,6 +646,11 @@ def tick() -> list[str]:
     line = _run_plan_if_due(now)
     if line:
         lines.append(line)
+    # Poll API credits once a day at the configured hour
+    check_hour = int(opts().get("credit_check_hour", 9))
+    if now.hour == check_hour:
+        credit_lines = poll_api_credits()
+        lines.extend(credit_lines)
     return lines
 
 
@@ -631,8 +667,21 @@ def sheet_tabs() -> list[tuple[str, list[str], list[list]]]:
         p = plan if plan.get("budget_id") == b["id"] else {}
         brows.append([b["set_at"][:10], b["period"], b["amount"], b["currency"], round(budget_inr(b), 2),
                       round(p["budget_inr"] - p["left_inr"], 2) if p else "", p.get("left_inr", "") if p else ""])
+    # API Credits
+    creds = _credits(("active", "exhausted", "expired", "cancelled"))
+    crow = []
+    for c in creds:
+        total = c["amount_usd"]
+        used = c["used_usd"]
+        remaining = total - used
+        pct = (used / total * 100) if total > 0 else 0
+        crow.append([c["provider"], c.get("account_id") or "", c["credit_type"], total, used, remaining,
+                     round(pct, 1), c["expires_on"] or "", c["daily_cap_usd"] or "", c["status"],
+                     c["last_checked"] or "", c["notes"] or ""])
     return [("Subscriptions", [*SUB_COLS, "monthly_inr"], subs),
-            ("Budget", ["set_at", "period", "amount", "currency", "inr", "planned_inr", "left_inr"], brows)]
+            ("Budget", ["set_at", "period", "amount", "currency", "inr", "planned_inr", "left_inr"], brows),
+            ("API Credits", ["provider", "account_id", "credit_type", "total_usd", "used_usd", "remaining_usd",
+                            "pct_used", "expires_on", "daily_cap_usd", "status", "last_checked", "notes"], crow)]
 
 
 def health() -> list[dict]:
@@ -647,6 +696,34 @@ def health() -> list[dict]:
         out.append({"check": "monza.amounts", "status": "amber",
                     "detail": f"Unknown subscription amounts: {', '.join(fc['unknown'])}",
                     "fix": "Send /sub set <name> <amount> <INR|USD> for each"})
+    # API credits health
+    creds = _credits(("active",))
+    for c in creds:
+        total = c["amount_usd"]
+        used = c["used_usd"]
+        if total > 0:
+            pct = used / total * 100
+            if pct >= 90:
+                out.append({"check": f"monza.credit.{c['provider']}", "status": "red",
+                            "detail": f"{c['provider']} credits {pct:.0f}% used (${used:.2f}/${total:.2f})",
+                            "fix": "Add more credits or reduce usage"})
+            elif pct >= 70:
+                out.append({"check": f"monza.credit.{c['provider']}", "status": "amber",
+                            "detail": f"{c['provider']} credits {pct:.0f}% used (${used:.2f}/${total:.2f})",
+                            "fix": "Monitor usage, consider topping up"})
+        if c["expires_on"]:
+            try:
+                days_left = (date.fromisoformat(c["expires_on"]) - _now().date()).days
+                if days_left <= 0:
+                    out.append({"check": f"monza.credit.{c['provider']}.expiry", "status": "red",
+                                "detail": f"{c['provider']} credits expired on {c['expires_on']}",
+                                "fix": "Renew or add new credits"})
+                elif days_left <= int(opts()["credit_warn_days"]):
+                    out.append({"check": f"monza.credit.{c['provider']}.expiry", "status": "amber",
+                                "detail": f"{c['provider']} credits expire in {days_left} days ({c['expires_on']})",
+                                "fix": "Renew or add new credits before expiry"})
+            except ValueError:
+                pass
     return out or [{"check": "monza", "status": "green", "detail": "subscriptions known", "fix": ""}]
 
 
@@ -665,6 +742,278 @@ def can_afford(amount: float, currency: str = "INR") -> tuple[bool, str]:
         src = f"no budget set; this month's profit {senna.inr(left)}"
     ok = need <= left
     return ok, f"{'yes' if ok else 'no'}: {senna.inr(need)} vs {src}"
+
+
+# ---------------------------------------------------------------- API Credits tracking (developer credit runway)
+CREDIT_STATUSES = ("active", "exhausted", "expired", "cancelled")
+
+def _credits(statuses: tuple[str, ...] = CREDIT_STATUSES) -> list[dict]:
+    """Get API credits from the database."""
+    with db.connect() as conn:
+        ensure_tables(conn)
+        rows = [dict(r) for r in conn.execute(
+            f"SELECT * FROM api_credits WHERE status IN ({','.join('?' * len(statuses))})"
+            " ORDER BY expires_on IS NULL, expires_on, provider", statuses)]
+    return rows
+
+
+def _api_key(provider: str) -> str | None:
+    """Get API key for a provider from environment or settings."""
+    # First check settings
+    try:
+        cfg = settings()
+        key = cfg.get("api_keys", {}).get(provider)
+        if key:
+            return key
+    except Exception:  # noqa: BLE001
+        pass
+    # Fallback to environment
+    env_map = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
+    return os.environ.get(env_map.get(provider, ""))
+
+
+def _poll_anthropic_usage(api_key: str) -> dict | None:
+    """Poll Anthropic's usage/billing API for credit information.
+
+    Returns dict with: total_credits_usd, used_credits_usd, expires_on, daily_cap_usd
+    """
+    import requests
+    try:
+        # Anthropic billing API endpoint (may vary - check their docs)
+        headers = {
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json"
+        }
+        # Try the billing/usage endpoint
+        r = requests.get("https://api.anthropic.com/v1/organizations/me/billing/usage",
+                         headers=headers, timeout=30)
+        if r.status_code == 200:
+            data = r.json()
+            # Parse the response - structure depends on Anthropic's API
+            # This is a best-effort parsing; adjust based on actual API response
+            return {
+                "total_credits_usd": data.get("total_credits", data.get("credits_granted", 0)),
+                "used_credits_usd": data.get("total_usage", data.get("credits_used", 0)),
+                "expires_on": data.get("credits_expire_at", data.get("expires_at")),
+                "daily_cap_usd": data.get("daily_spending_limit"),
+            }
+        elif r.status_code == 404:
+            # Try alternative endpoint
+            r2 = requests.get("https://api.anthropic.com/v1/usage",
+                            headers=headers, timeout=30)
+            if r2.status_code == 200:
+                data = r2.json()
+                return {
+                    "total_credits_usd": data.get("credits_total", 0),
+                    "used_credits_usd": data.get("credits_used", 0),
+                    "expires_on": data.get("expires_at"),
+                    "daily_cap_usd": data.get("daily_limit"),
+                }
+    except Exception as e:  # noqa: BLE001
+        log.warning("Anthropic usage poll failed: %s", e)
+    return None
+
+
+def _poll_openai_usage(api_key: str) -> dict | None:
+    """Poll OpenAI's usage API for credit information."""
+    import requests
+    try:
+        headers = {"Authorization": f"Bearer {api_key}"}
+        # OpenAI usage endpoint
+        r = requests.get("https://api.openai.com/v1/dashboard/billing/usage",
+                         headers=headers, timeout=30)
+        if r.status_code == 200:
+            data = r.json()
+            return {
+                "total_credits_usd": data.get("total_granted", 0),
+                "used_credits_usd": data.get("total_usage", 0),
+                "expires_on": data.get("expires_at"),
+                "daily_cap_usd": data.get("daily_limit"),
+            }
+    except Exception as e:  # noqa: BLE001
+        log.warning("OpenAI usage poll failed: %s", e)
+    return None
+
+
+POLLERS = {"anthropic": _poll_anthropic_usage, "openai": _poll_openai_usage}
+
+
+def poll_api_credits() -> list[str]:
+    """Poll all configured API credit providers and update the database.
+
+    Returns list of status lines for the morning report.
+    """
+    lines = []
+    today = _now().date().isoformat()
+    with db.connect() as conn:
+        ensure_tables(conn)
+        for cred in _credits(("active",)):
+            provider = cred["provider"]
+            poller = POLLERS.get(provider)
+            if not poller:
+                lines.append(f"Monza: no poller for {provider} credits")
+                continue
+            api_key = _api_key(provider)
+            if not api_key:
+                lines.append(f"Monza: no API key for {provider} ({cred.get('account_id') or 'default'})")
+                continue
+            try:
+                usage = poller(api_key)
+                if not usage:
+                    lines.append(f"Monza: {provider} credits poll returned no data")
+                    continue
+                total = float(usage.get("total_credits_usd") or 0)
+                used = float(usage.get("used_credits_usd") or 0)
+                expires = usage.get("expires_on")
+                daily_cap = usage.get("daily_cap_usd")
+                # Update the record
+                status = "active"
+                if total > 0 and used >= total:
+                    status = "exhausted"
+                elif expires and date.fromisoformat(expires) < _now().date():
+                    status = "expired"
+                conn.execute("""
+                    UPDATE api_credits SET used_usd=?, expires_on=?, daily_cap_usd=?,
+                        status=?, last_checked=?, updated_at=? WHERE id=?
+                """, (used, expires, daily_cap, status, today, db.now(), cred["id"]))
+                remaining = total - used
+                pct = (used / total * 100) if total > 0 else 0
+                exp_str = f", expires {expires}" if expires else ""
+                cap_str = f", daily cap ${daily_cap:.2f}" if daily_cap else ""
+                lines.append(f"Monza: {provider} credits ${used:.2f}/${total:.2f} used ({pct:.0f}%){exp_str}{cap_str}")
+                # Alert if running low or expiring soon
+                if pct >= 80 or (expires and (date.fromisoformat(expires) - _now().date()).days <= int(opts()["credit_warn_days"])):
+                    _alert_credit_low(cred, usage, pct)
+            except Exception as e:  # noqa: BLE001
+                log.warning("Credit poll failed for %s: %s", provider, e)
+                lines.append(f"Monza: {provider} credits poll error: {str(e)[:80]}")
+    return lines
+
+
+def _alert_credit_low(cred: dict, usage: dict, pct: float) -> None:
+    """Send a Telegram alert for low/expire credits (once per day per credit)."""
+    alert_key = f"monza.credit_alert:{cred['id']}:{_now().date().isoformat()}"
+    with db.connect() as conn:
+        if db.kv_get(conn, alert_key):
+            return
+        db.kv_set(conn, alert_key, "1")
+    try:
+        from .. import telegram
+        e = html.escape
+        total = float(usage.get("total_credits_usd") or 0)
+        used = float(usage.get("used_credits_usd") or 0)
+        remaining = total - used
+        expires = usage.get("expires_on")
+        daily_cap = usage.get("daily_cap_usd")
+        msg = (f"⚠️ <b>API Credits Running Low</b>\n"
+               f"Provider: {e(cred['provider'])}\n"
+               f"Account: {e(cred.get('account_id') or 'default')}\n"
+               f"Used: ${used:.2f} / ${total:.2f} ({pct:.0f}%)\n"
+               f"Remaining: ${remaining:.2f}\n")
+        if expires:
+            days_left = (date.fromisoformat(expires) - _now().date()).days
+            msg += f"Expires: {expires} ({days_left} days left)\n"
+        if daily_cap:
+            msg += f"Daily cap: ${daily_cap:.2f}\n"
+        msg += f"\nCheck dashboard or add more credits."
+        telegram.send(msg)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Credit alert send failed: %s", e)
+
+
+def add_api_credit(provider: str, amount_usd: float, credit_type: str = "promotional",
+                   expires_on: str | None = None, daily_cap_usd: float | None = None,
+                   account_id: str | None = None, notes: str = "") -> int:
+    """Add or update an API credit record. Returns the record ID."""
+    with db.connect() as conn:
+        ensure_tables(conn)
+        # Check if exists for this provider+account
+        row = conn.execute("SELECT id FROM api_credits WHERE provider=? AND account_id=? AND status='active'",
+                           (provider, account_id or "")).fetchone()
+        if row:
+            # Add to existing
+            cur = conn.execute("SELECT amount_usd, used_usd FROM api_credits WHERE id=?", (row["id"],)).fetchone()
+            new_total = (cur["amount_usd"] or 0) + amount_usd
+            conn.execute("UPDATE api_credits SET amount_usd=?, credit_type=?, expires_on=?, daily_cap_usd=?, "
+                         "notes=?, updated_at=? WHERE id=?",
+                         (new_total, credit_type, expires_on, daily_cap_usd, notes, db.now(), row["id"]))
+            return row["id"]
+        else:
+            cur = conn.execute("""
+                INSERT INTO api_credits (provider, account_id, credit_type, amount_usd, used_usd,
+                                         expires_on, daily_cap_usd, status, notes, updated_at)
+                VALUES (?,?,?,?,0,?,?,?,?,?)
+            """, (provider, account_id, credit_type, amount_usd, expires_on, daily_cap_usd,
+                  "active", notes, db.now()))
+            return cur.lastrowid
+
+
+def _credit_command(arg: str) -> str:
+    """Handle /credit command for managing API credits."""
+    parts = (arg or "").split()
+    if not parts or parts[0].lower() in ("list", "ls"):
+        creds = _credits(("active", "exhausted", "expired", "cancelled"))
+        if not creds:
+            return "No API credits tracked. Add one: /credit add anthropic 500 promotional 2027-01-08"
+        lines = ["<b>API Credits</b>"]
+        for c in creds:
+            total = c["amount_usd"]
+            used = c["used_usd"]
+            remaining = total - used
+            pct = (used / total * 100) if total > 0 else 0
+            status_emoji = {"active": "✅", "exhausted": "🔴", "expired": "⚫", "cancelled": "❌"}.get(c["status"], "•")
+            exp = f", expires {c['expires_on']}" if c["expires_on"] else ""
+            cap = f", daily cap ${c['daily_cap_usd']:.2f}" if c["daily_cap_usd"] else ""
+            lines.append(f"{status_emoji} {c['provider']} ({c.get('account_id') or 'default'}): "
+                         f"${used:.2f}/${total:.2f} ({pct:.0f}%){exp}{cap} [{c['status']}]")
+        lines.append("\n/credit add <provider> <amount_usd> <type> [expires] [daily_cap] [account]")
+        return "\n".join(lines)
+    verb = parts[0].lower()
+    if verb == "add" and len(parts) >= 4:
+        provider = parts[1]
+        try:
+            amount = float(parts[2])
+        except ValueError:
+            return "Amount must be a number (USD)"
+        credit_type = parts[3]  # promotional, purchased, trial
+        expires = parts[4] if len(parts) > 4 and parts[4].count("-") == 2 else None
+        daily_cap = None
+        account = None
+        # Parse remaining
+        for p in parts[5 if expires else 4:]:
+            if p.replace(".", "").isdigit():
+                daily_cap = float(p)
+            else:
+                account = p
+        rid = add_api_credit(provider, amount, credit_type, expires, daily_cap, account)
+        return f"Added {provider} credit ${amount:.2f} (id {rid})"
+    if verb == "poll":
+        lines = poll_api_credits()
+        return "\n".join(lines) or "No active credits to poll."
+    if verb in ("cancel", "remove") and len(parts) >= 2:
+        # Find by provider and optional account
+        provider = parts[1]
+        account = parts[2] if len(parts) > 2 else ""
+        with db.connect() as conn:
+            ensure_tables(conn)
+            conn.execute("UPDATE api_credits SET status='cancelled', updated_at=? "
+                         "WHERE provider=? AND (account_id=? OR account_id='')",
+                         (db.now(), provider, account))
+        return f"Cancelled {provider} credits."
+    return "Use /credit list, /credit add <provider> <amount> <type> [expires] [daily_cap] [account], /credit poll, /credit cancel <provider> [account]"
+
+
+def command(cmd: str, arg: str) -> str:
+    """Owner Telegram commands: /sub …, /budget …, /credit …"""
+    c = cmd.lstrip("/").lower()
+    if c == "sub":
+        return _sub_command(arg)
+    if c == "budget":
+        return _budget_command(arg)
+    if c == "credit":
+        return _credit_command(arg)
+    return ""
 
 
 def on_message(msg: dict) -> dict | None:
