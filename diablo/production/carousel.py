@@ -242,7 +242,8 @@ def plan_stories(reel_id: int) -> dict:
 
 # ---------------------------------------------------------------- rendering
 
-def _render_deck(composition: str, slides: list[dict], theme: str, out_dir: Path, prefix: str) -> list[Path]:
+def _render_deck(composition: str, slides: list[dict], theme: str, out_dir: Path, prefix: str,
+                 handle: str | None = None) -> list[Path]:
     """One Remotion bundle renders the whole deck: frame i = slide i, written as JPEG (Instagram wants JPEG)."""
     motion.ensure_deps()
     out_dir = Path(out_dir).resolve()
@@ -251,7 +252,7 @@ def _render_deck(composition: str, slides: list[dict], theme: str, out_dir: Path
     shutil.rmtree(seq, ignore_errors=True)
     props = out_dir / f"{prefix}-props.json"
     props.write_text(json.dumps({"slides": slides, "theme": theme if theme in ("light", "dark") else "light",
-                                 "handle": "@" + settings()["brand"]["instagram"]}, ensure_ascii=False))
+                                 "handle": handle or "@" + settings()["brand"]["instagram"]}, ensure_ascii=False))
     motion._npx("render", ENTRY, composition, str(seq), "--sequence", "--image-format=jpeg", "--jpeg-quality=92",
                 f"--props={props}", "--overwrite", timeout=600)
     frames = sorted(seq.glob("*.jp*g"), key=lambda p: int(re.findall(r"\d+", p.stem)[-1]))

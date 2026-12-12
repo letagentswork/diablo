@@ -821,7 +821,9 @@ def _handle_action(a: dict, done: list) -> None:
     elif t == "li":  # LinkedIn AI Agent (Shion): /li [plan|pause|resume|rewrite|...] and its buttons (li:ok:<id>, ...)
         from . import linkedin
 
-        telegram.send(linkedin.command(str(a.get("arg") or "")))
+        out = linkedin.command(str(a.get("arg") or ""))
+        if out:  # '' = an invite card already went out
+            telegram.send(out)
     elif t == "agency":  # Offdefault's AI website agency
         from . import website_agency
 

@@ -63,6 +63,19 @@ PROSPECT_QUERIES = {  # buying signals from the brief's ICPs, public web only
     "sol": ["Indian startup ecosystem partnership programme 2026", "incubator India technology partners 2026",
             "business consultancy India partnership 2026"],
 }
+WEEKLY_INVITES = 100  # owner, 12 Dec: LinkedIn lets him send 100 connection requests a week; use them all
+DAILY_INVITES = 20  # Mon-Fri, so a week's 100 is spread out (bursts look like a bot to LinkedIn)
+CLIENT_INVITES = 60  # of the 100: client prospects first; the rest grow his network/followers
+GROWTH = [  # people who buy from or talk about our companies; he picks one person from each search
+    ("Founder", "startup Bengaluru"), ("Homestay owner", "Tirupati"), ("Marketing head", "D2C brand India"),
+    ("Operations head", "SME Chennai"), ("Hotel owner", "Chennai"), ("Founder", "D2C skincare India"),
+    ("Pet clinic owner", "Bengaluru"), ("Startup founder", "Hyderabad"), ("Product manager", "AI India"),
+    ("Clinic owner", "Tirupati"), ("Brand manager", "fashion India"), ("Founder", "agency Mumbai"),
+    ("Service apartment owner", "Bengaluru"), ("CEO", "small business Pune"), ("Pet groomer", "Hyderabad"),
+    ("Incubator manager", "India"), ("Restaurant owner", "Chennai"), ("Head of growth", "startup India"),
+    ("Real estate developer", "Tirupati"), ("No-code automation", "India"),
+]
+CITIES = ["Bengaluru", "Chennai", "Hyderabad", "Tirupati", "Mumbai", "Pune"]
 FU_DAYS = (5, 14)  # follow-up reminders after the first message (brief §20: day 4-7, then 7-10 days later)
 
 WRITE = """You are Shion, Chief LinkedIn Officer for the founder Sanjay Stephen. Write {n} LinkedIn posts for: {label}.
@@ -116,7 +129,8 @@ Pick up to 3 real organisations from the research that show a buying signal. For
 (never guess a person's name). Only use facts from the research; personalise only with what a source says.
 Return JSON: {{"prospects": [{{"company": "organisation name", "who": "role to contact, e.g. Founder",
 "signal": "the buying signal in one line", "url": "the source URL", "note": "connection note, max 200 characters,
-starts 'Hi' and never mentions price", "follow1": "short follow-up (day 5)", "follow2": "short closing follow-up"}}]}}
+starts 'Hi' and never mentions price", "inmail": "InMail (only if he has Premium credits): subject line, blank line,
+under 600 characters, gain-first, one easy question", "follow1": "short follow-up (day 5)", "follow2": "short closing follow-up"}}]}}
 Return {{"prospects": []}} if nothing in the research fits."""
 
 
@@ -420,11 +434,76 @@ def _plan_profile(start: date, end: date, text: str) -> str:
                    "pillar": item.get("pillar", ""), "funnel": item.get("funnel", ""), "cta": item.get("cta", ""),
                    "creative": item.get("creative", ""), "flags": check(body, co, text), "status": "draft",
                    "hash": _hash(body), "approved_hash": "", "reviewed": False})
+        save_post(make_creative(get_post(f"{d:%m%d}{IDENTITIES[co]['code']}")))
         made += 1
+    for p in posts():  # drafts written before carousels existed (or whose render failed): try once more
+        if p.get("on_profile") and p["status"] == "draft" and not p.get("deck") and p["day"] >= start.isoformat():
+            save_post(make_creative(p))
     _put(f"li:plan:{_monday(start).isoformat()}", 1)
     log.info("LinkedIn: %d profile drafts written", made)
     return (f"LinkedIn: {made} drafts for your profile, {start:%d %b} - {end:%d %b} (company introductions first, "
             f"then client posts)." if made else "LinkedIn: nothing new to write (the week is planned, or the brain was busy).")
+
+
+DECK = """Turn this LinkedIn post by Sanjay Stephen (about {name}) into a document carousel: LinkedIn shows a PDF as
+swipeable slides. Voice: clear, practical, short sentences, no hype.
+
+POST:
+{text}
+
+Write 5-7 slides:
+- Slide 1 (cover): a scroll-stopping claim or sharp question, max 9 words, not the post's first line word for word.
+- Middle slides: ONE idea each, in the post's order. Headline max 10 words, body max 15 words.
+- Last slide (CTA): a short question. "keyword" = ONE word readers comment to get help, matching the post's CTA
+  (e.g. WEBSITE, DEMO, WAITLIST, AUDIT).
+- "accent": 1 word from that slide's headline to highlight.
+- "visual" (middle slides only, optional): {{"type":"checklist","title":str,"items":[2-4 items, max 4 words]}},
+  {{"type":"flow","nodes":[2-4 steps, max 20 chars]}}, {{"type":"compare","left":{{"label":str,"value":str}},
+  "right":{{"label":str,"value":str}}}} or {{"type":"none"}}.
+Never add facts, numbers, prices or claims that are not in the post.
+JSON: {{"slides":[{{"headline":str,"accent":[str],"body":str,"visual":{{...}}}}],"keyword":str}}"""
+
+
+def make_creative(p: dict) -> dict:
+    """Carousel for a profile post: slides rendered like our Instagram carousels, joined into one PDF (a LinkedIn
+    document post), kept in the media store. Adds 'Comment KEYWORD' to the draft when the post doesn't ask for it.
+    Any failure -> the post goes out as text (logged, never blocks the plan)."""
+    from PIL import Image
+
+    from . import media
+    from .config import ROOT
+    from .production import carousel
+
+    name = IDENTITIES[p["identity"]]["sub"]
+    try:
+        raw = llm.ask_json(DECK.format(name=name, text=p["text"][:2500]), max_tokens=1800) or {}
+        kw = re.sub(r"[^A-Z]", "", str(raw.get("keyword") or "").upper())[:12] or "INFO"
+        deck = carousel.clean_carousel(raw, kw, max_points=5)
+        out = ROOT / "renders" / "linkedin" / p["id"]
+        slides = carousel._render_deck("CarouselDeck", deck["slides"], "light", out, "slide", handle="Sanjay Stephen")
+        pdf = out / f"{re.sub(r'[^a-z0-9]+', '-', name.lower())}-{p['id']}.pdf"
+        imgs = [Image.open(x).convert("RGB") for x in slides]
+        imgs[0].save(pdf, save_all=True, append_images=imgs[1:], resolution=150)
+        for f in (slides[0], pdf):
+            media.put(f)
+        p["deck"] = {"cover": str(slides[0]), "pdf": str(pdf), "slides": len(slides), "keyword": kw}
+        if kw not in p["text"].upper():
+            p["text"] = p["text"].rstrip() + f"\n\nComment {kw} and I'll send you the details."
+            p["hash"] = _hash(p["text"])
+    except Exception as e:  # noqa: BLE001
+        log.warning("LinkedIn carousel for %s failed: %s", p["id"], type(e).__name__)
+    return p
+
+
+def _send_deck(p: dict, how: bool = False) -> None:
+    from . import media
+
+    pdf = (p.get("deck") or {}).get("pdf")
+    if not pdf or not media.restore(pdf):
+        return
+    tip = (" On LinkedIn: Start a post → ➕ → Add a document → this PDF, give it a title, then paste the text."
+           if how else "")
+    telegram.send_document(pdf, f"📎 Carousel for {p['id']} ({p['deck']['slides']} slides).{tip}")
 
 
 # ---------------------------------------------------------------- review + approvals
@@ -449,6 +528,7 @@ def review(now: datetime | None = None) -> int:
            and (p["day"] == today or (p["day"] == tomorrow and now.hour >= 18))]
     for p in due:
         telegram.send(_card(p), buttons=[[("✅ Approve", f"li:ok:{p['id']}"), ("❌ Skip", f"li:skip:{p['id']}")]])
+        _send_deck(p)
         p["reviewed"] = True
         save_post(p)
     clean = [p for p in due if not p.get("flags")]
@@ -548,6 +628,7 @@ def _manual(p: dict, why: str = "") -> None:
                            f"<pre>{fmt.esc(p['text'])}</pre>"),
                   buttons=[[("📋 Open LinkedIn", SHARE_URL)],
                            [("✅ Posted", f"li:done:{p['id']}"), ("❌ Skip", f"li:skip:{p['id']}")]])
+    _send_deck(p, how=True)
     p["status"] = "manual_sent"
     save_post(p)
 
@@ -653,7 +734,9 @@ def find_prospects(now: datetime | None = None) -> str:
     for co in prospect_for():
         known = _known()
         try:
-            research = webtools.research(PROSPECT_QUERIES[co], per_query=4, read_top=1, page_chars=1800)
+            city = CITIES[now.toordinal() % len(CITIES)]  # same queries every day found the same companies
+            qs = [q if any(c in q for c in CITIES) else f"{q} {city}" for q in PROSPECT_QUERIES[co]]
+            research = webtools.research(qs, per_query=4, read_top=1, page_chars=1800)
             if research.startswith("(no results"):
                 continue
             out = llm.ask_json(PROSPECT.format(company=IDENTITIES[co]["label"].replace(" page", ""),
@@ -664,7 +747,7 @@ def find_prospects(now: datetime | None = None) -> str:
         except Exception as e:  # noqa: BLE001
             log.warning("LinkedIn prospects for one company failed: %s", type(e).__name__)
             continue
-        for x in (out or {}).get("prospects", [])[:3]:
+        for x in (out or {}).get("prospects", [])[:5]:
             name = str(x.get("company") or "").strip()
             key = re.sub(r"[^a-z0-9]", "", name.lower())
             if not name or not key or key in known:
@@ -673,25 +756,70 @@ def find_prospects(now: datetime | None = None) -> str:
             pr = {"id": _pid(name), "company": name, "who": str(x.get("who") or "Founder")[:60], "for": co,
                   "signal": str(x.get("signal", ""))[:300], "url": str(x.get("url", ""))[:300],
                   "note": str(x.get("note", ""))[:200], "follow1": str(x.get("follow1", ""))[:400],
-                  "follow2": str(x.get("follow2", ""))[:400], "status": "new", "found": now.date().isoformat(),
-                  "fu": 0}
-            _put(f"li:prospect:{pr['id']}", pr)
-            _send_prospect(pr)
+                  "follow2": str(x.get("follow2", ""))[:400], "inmail": str(x.get("inmail", ""))[:800],
+                  "status": "new", "found": now.date().isoformat(), "fu": 0}
+            _put(f"li:prospect:{pr['id']}", pr)  # served one by one by the invite queue (next_invite)
             sent += 1
     log.info("LinkedIn: %d prospects found", sent)
-    return f"LinkedIn: {sent} new prospect{'s' if sent != 1 else ''} sent to you." if sent else \
+    return f"LinkedIn: {sent} new prospect{'s' if sent != 1 else ''} queued for your invites." if sent else \
         "LinkedIn: no new prospects with a clear buying signal this time."
 
 
-def _send_prospect(pr: dict) -> None:
+def _send_prospect(pr: dict, head: str = "") -> None:
     search = "https://www.linkedin.com/search/results/people/?keywords=" + quote(f"{pr['who']} {pr['company']}")
     src = f"\n🔗 Source: {fmt.esc(pr['url'])}" if pr.get("url") else ""
+    inmail = (f"\n\nNo Connect button, or you have InMail credits? InMail:\n<pre>{fmt.esc(pr['inmail'])}</pre>"
+              if pr.get("inmail") else "")
     telegram.send(fmt.Html(
-        f"🎯 <b>Prospect for {fmt.esc(IDENTITIES[pr['for']]['label'].replace(' page', ''))}</b>: "
+        f"{head}🎯 <b>Client prospect for {fmt.esc(IDENTITIES[pr['for']]['label'].replace(' page', ''))}</b>: "
         f"{fmt.esc(pr['company'])}\n👤 Find: {fmt.esc(pr['who'])}\n📈 {fmt.esc(pr['signal'])}{src}\n\n"
-        f"Connection note (copy, edit, send from your own LinkedIn):\n<pre>{fmt.esc(pr['note'])}</pre>"),
+        f"Connection note (copy, edit, send from your own LinkedIn):\n<pre>{fmt.esc(pr['note'])}</pre>{inmail}"),
         buttons=[[("🔎 Find them on LinkedIn", search)],
                  [("✅ I sent it", f"li:sent:{pr['id']}"), ("❌ Skip", f"li:pskip:{pr['id']}")]])
+
+
+def _invites(now: datetime) -> dict:
+    return _get(f"li:inv:{_monday(now.date())}") or {"client": 0, "growth": 0, "days": {}}
+
+
+def _count_invite(now: datetime, kind: str) -> None:
+    u = _invites(now)
+    u[kind] = u.get(kind, 0) + 1
+    u["days"][now.date().isoformat()] = u["days"].get(now.date().isoformat(), 0) + 1
+    _put(f"li:inv:{_monday(now.date())}", u)
+
+
+def _growth_card(turn: int, head: str = "") -> None:
+    who, where = GROWTH[turn % len(GROWTH)]
+    page = turn // len(GROWTH) + 1  # the next round of the same search shows other people
+    search = ("https://www.linkedin.com/search/results/people/?keywords=" + quote(f"{who} {where}")
+              + (f"&page={page}" if page > 1 else ""))
+    telegram.send(fmt.Html(
+        f"{head}🌱 <b>Network invite</b>: a {fmt.esc(who)} ({fmt.esc(where)})\n"
+        f"Open the search, pick ONE person who posts or looks active (2nd-degree or with shared connections accept "
+        f"most), tap Connect. No note needed: save your notes for clients."),
+        buttons=[[("🔎 Open the search", search)],
+                 [("✅ I sent it", f"li:gsent:{turn}"), ("⏭ Skip", f"li:gskip:{turn}")]])
+
+
+def next_invite(now: datetime | None = None, head: str = "") -> str:
+    """One connection request for him to send: a client prospect while the week's client share lasts, else a network
+    invite. Paced to DAILY_INVITES a weekday and WEEKLY_INVITES a week. He sends every request himself (LinkedIn
+    has no API for invites or InMail; a bot would break its rules and the brief). Returns '' when a card went out."""
+    now = now or datetime.now(IST)
+    u = _invites(now)
+    done_week, done_today = u["client"] + u["growth"], u["days"].get(now.date().isoformat(), 0)
+    if done_week >= WEEKLY_INVITES:
+        return f"🎉 All {WEEKLY_INVITES} LinkedIn invites sent this week. New ones on Monday."
+    if done_today >= DAILY_INVITES:
+        return f"✅ Today's {DAILY_INVITES} LinkedIn invites are done ({done_week}/{WEEKLY_INVITES} this week). More tomorrow."
+    head = head or f"<i>Invite {done_today + 1}/{DAILY_INVITES} today · {done_week}/{WEEKLY_INVITES} this week</i>\n"
+    waiting = [pr for pr in prospects() if pr.get("status") == "new"]
+    if waiting and u["client"] < CLIENT_INVITES:
+        _send_prospect(waiting[0], head)
+    else:
+        _growth_card(int(_get("li:growth_turn") or 0), head)
+    return ""
 
 
 def prospect_tap(kind: str, pid: str) -> str:
@@ -700,6 +828,8 @@ def prospect_tap(kind: str, pid: str) -> str:
         return "I can't find that prospect."
     today = datetime.now(IST).date().isoformat()
     if kind == "sent":
+        if pr.get("status") == "new":
+            _count_invite(datetime.now(IST), "client")
         pr.update(status="contacted", sent_at=today)
         msg = f"Logged. I'll remind you to follow up with {pr['company']} in {FU_DAYS[0]} days if they don't reply."
     elif kind == "pskip":
@@ -718,7 +848,20 @@ def prospect_tap(kind: str, pid: str) -> str:
         pr["status"] = "closed"
         msg = f"Closed {pr['company']}. No more follow-ups."
     _put(f"li:prospect:{pid}", pr)
+    if kind in ("sent", "pskip"):
+        nxt = next_invite()
+        return msg + ("\n" + nxt if nxt else "")
     return msg
+
+
+def growth_tap(kind: str, turn: str) -> str:
+    t = int(turn) if str(turn).isdigit() else -1
+    if t != int(_get("li:growth_turn") or 0):  # an old card tapped twice: count it once
+        return "Already logged."
+    _put("li:growth_turn", t + 1)
+    if kind == "gsent":
+        _count_invite(datetime.now(IST), "growth")
+    return next_invite()
 
 
 def follow_ups(now: datetime) -> int:
@@ -785,7 +928,10 @@ def tick(now: datetime | None = None) -> str | None:
         did.append("review")
     if publish(now):
         did.append("publish")
-    if now.weekday() in (0, 2, 4) and now.hour >= 11 and _flag(f"li:prosp:{now.date()}"):
+    if now.weekday() < 5 and now.hour >= 10 and _flag(f"li:invday:{now.date()}"):  # today's invites, one at a time
+        if not next_invite(now, f"🔗 <b>Today's LinkedIn invites</b> ({DAILY_INVITES}; tap Sent and the next comes)\n"):
+            did.append("invites")
+    if now.weekday() < 5 and now.hour >= 11 and _flag(f"li:prosp:{now.date()}"):
         _start("prospects")
         did.append("prospects")
     if follow_ups(now):
@@ -857,6 +1003,8 @@ def open_message() -> fmt.Html:
 def command(arg: str) -> str | fmt.Html:
     arg = (arg or "").strip()
     head, _, rest = arg.partition(":")  # button taps: ok:<id>, skip:<id>, done:<id>, okall:<day>, sent:<pid>, ...
+    if head in ("gsent", "gskip") and rest:
+        return growth_tap(head, rest.strip())
     if head in ("ok", "skip", "done", "okall", "sent", "pskip", "fu", "rep", "close") and rest and " " not in head:
         return {"ok": approve, "skip": skip, "done": done, "okall": approve_all}.get(
             head, lambda r: prospect_tap(head, r))(rest.strip())
@@ -865,6 +1013,8 @@ def command(arg: str) -> str | fmt.Html:
     if word == "plan":
         _start("plan")
         return "Shion is writing the week's LinkedIn drafts. They come to you on the day (tomorrow's after 6 pm)."
+    if word in ("connect", "invite", "invites"):
+        return next_invite() or ""
     if word in ("prospects", "prospect"):
         _start("prospects")
         return "Shion is researching prospects now (public web only). They'll come to you one by one."

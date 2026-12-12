@@ -58,7 +58,9 @@ ACTIONS = [
     {"cmd": "/paper", "arg": "<'' | backtest>", "does": "AI Trading Lab (NSE, fake money only, never real orders or "
      "advice): the paper account's scorecard, or test the rule on ~5 past years vs Nifty"},
     {"cmd": "/li", "arg": "<'' | plan | prospects | pause | resume | show <id> | rewrite <id>: <change> | edit <id>: "
-     "<text> | for <companies> | pages on|off>", "does": "LinkedIn AI Agent (CEO Shion): office status; write the week's drafts now "
+     "<text> | for <companies> | pages on|off | connect>", "does": "LinkedIn AI Agent (CEO Shion): office status; connect = "
+     "the next connection request to send (his 100 a week: client prospects with note + InMail draft, then network "
+     "invites; he sends them himself, one at a time); write the week's drafts now (with a PDF carousel) "
      "(pages on = company posts on HIS profile, intros first then client posts; the default); "
      "find prospects now (public web only); pause/resume all LinkedIn work; rewrite or replace a draft (needs a new "
      "approval). Posts only after the owner's tap; company pages are posted by the owner (ready-to-paste message)"},

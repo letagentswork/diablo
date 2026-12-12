@@ -393,6 +393,18 @@ A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
   turn; posts carry `on_profile`, `focus`), replaces unapproved old page drafts, goes out as ready-to-paste "on your
   profile, type @ to tag the page". `get_post("1")` = the n-th open draft ("draft one" used to fail).
 
+## LinkedIn carousels + 100 invites a week (12 Dec 2026, owner)
+- Every profile draft gets a PDF carousel (`linkedin.make_creative`: LLM deck from the post -> `carousel._render_deck`
+  CarouselDeck, handle "Sanjay Stephen" -> Pillow multi-page PDF, media store; "Comment KEYWORD" appended if the
+  post lacks it). Sent with the review card and again with the ready-to-paste message (Add a document). Renders run
+  in the manual `linkedin` job (Remotion is there); a failed render just leaves the post as text.
+- Invites: LinkedIn has NO API for connection requests or InMail and bots break its rules + the brief, so he sends
+  them; Diablo paces his 100/week (`WEEKLY_INVITES`, 20 a weekday from 10:00 IST, one card at a time, kv
+  `li:inv:<monday>`): client prospects first (`CLIENT_INVITES` 60; note + InMail draft; `li:sent|pskip`), then
+  network invites (`GROWTH` role+place LinkedIn searches, `li:gsent|gskip:<turn>`, kv `li:growth_turn`, page
+  rotates). `/li connect` = next card. Prospect research now runs every weekday, 5 per company, cities rotate, and
+  QUEUES prospects instead of sending them at once.
+
 ## Status on 1 Dec 2026 and what's next
 Done: all agents live, instant taps on, Calendly in, Ultima on (Gumroad), Search Console verified, affiliate
 desk built (Make, ElevenLabs, beehiiv joined; n8n, Descript, Lovable applied), plugins added (FreeLLMAPI backup

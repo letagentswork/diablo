@@ -234,3 +234,51 @@ def test_pages_on_profile_intros_first_then_client_posts(mem, monkeypatch):
     monkeypatch.setattr(li.telegram, "send", lambda text, buttons=None: sent.append(str(text)))
     li._manual(ps[0])
     assert "tag it" in sent[-1] and "on your profile" in sent[-1]
+
+
+def test_invites_client_first_then_growth_paced_20_a_day_100_a_week(mem, monkeypatch):
+    monkeypatch.setattr(li, "CLIENT_INVITES", 2)
+    for i, name in enumerate(["Acme Test Ltd", "Beta Test Co"]):
+        li._put(f"li:prospect:p{i}", {"id": f"p{i}", "company": name, "who": "Founder", "for": "offdefault",
+                                      "signal": "s", "url": "", "note": "Hi", "inmail": "Subject\n\nHi", "status": "new",
+                                      "found": f"2026-12-1{i}", "fu": 0})
+    assert li.command("connect") == ""
+    assert "Client prospect" in mem[-1][0] and "InMail" in mem[-1][0] and "Invite 1/20" in mem[-1][0]
+    li.command("sent:p0")
+    assert "Beta Test Co" in mem[-1][0] and "Invite 2/20" in mem[-1][0]
+    li.command("sent:p1")
+    assert "Network invite" in mem[-1][0] and "li:gsent:0" in str(mem[-1][1])  # client share used up
+    li.command("gsent:0")
+    assert li.command("gsent:0") == "Already logged."  # an old card tapped twice counts once
+    u = li._invites(datetime.now(IST))
+    assert (u["client"], u["growth"]) == (2, 1)
+    u["days"][datetime.now(IST).date().isoformat()] = 20
+    li._put(f"li:inv:{li._monday(datetime.now(IST).date())}", u)
+    assert "Today's 20" in li.command("connect")
+    u.update(client=60, growth=40)
+    li._put(f"li:inv:{li._monday(datetime.now(IST).date())}", u)
+    assert "All 100" in li.command("connect")
+
+
+def test_profile_post_gets_a_carousel_pdf(mem, monkeypatch, tmp_path):
+    from PIL import Image
+
+    from diablo import media
+    from diablo.production import carousel
+
+    def render(comp, slides, theme, out, prefix, handle=None):
+        out.mkdir(parents=True, exist_ok=True)
+        paths = []
+        for i, _ in enumerate(slides, 1):
+            Image.new("RGB", (108, 135), "white").save(out / f"{prefix}-{i:02d}.jpg")
+            paths.append(out / f"{prefix}-{i:02d}.jpg")
+        return paths
+
+    monkeypatch.setattr("diablo.config.ROOT", tmp_path)
+    monkeypatch.setattr(carousel, "_render_deck", render)
+    monkeypatch.setattr(media, "put", lambda f: "ok")
+    monkeypatch.setattr(li.llm, "ask_json", lambda prompt, **k: {"keyword": "website", "slides": [
+        {"headline": f"Slide {i}"} for i in range(5)]})
+    p = li.make_creative(make("1214o", "offdefault", "2026-12-14", on_profile=True, focus="intro"))
+    assert p["deck"]["slides"] == 5 and p["deck"]["pdf"].endswith(".pdf")
+    assert "Comment WEBSITE" in p["text"] and p["hash"] == li._hash(p["text"])
