@@ -10,12 +10,12 @@ LIVE = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "GITHUB_TOKEN", "GITHUB_REPOSI
         "DISCORD_WEBHOOK_URL", "FREELLMAPI_KEYS", "GH_GUIDES_TOKEN", "GOOGLE_SA_JSON", "GOOGLE_REFRESH_TOKEN",
         "YT_REFRESH_TOKEN", "KIT_API_KEY", "GUMROAD_TOKEN", "THREADS_TOKEN", "BSKY_APP_PASSWORD",
         "META_PAGE_TOKEN", "META_USER_TOKEN", "META_SHORT_LIVED_TOKEN", "TAP_UPDATE", "GITHUB_WORKFLOW",
-        "LINKEDIN_TOKEN", "LINKEDIN_PERSON_URN", "LINKEDIN_TOKEN_EXPIRES")
+        "LINKEDIN_TOKEN", "LINKEDIN_PERSON_URN", "LINKEDIN_TOKEN_EXPIRES", "LLM_FALLBACK_URL", "LLM_FALLBACK_KEY")
 
 
 @pytest.fixture(autouse=True)
 def _no_live_keys(monkeypatch):
-    for name in LIVE:
+    for name in LIVE + tuple(k for k in os.environ if k.startswith("FREE_KEY_")):  # direct free brains too
         if name in os.environ:
             monkeypatch.delenv(name)
 
@@ -44,3 +44,12 @@ def _scratch_memory(monkeypatch, tmp_path):
     """Every test writes to a scratch database. fix.yml opens Diablo's real memory, runs the suite and saves the
     memory, so a test that forgot this used to leave fake agents ("a", "b", "slow") in the live watchdog."""
     monkeypatch.setattr("diablo.db.DB_PATH", tmp_path / "scratch.db")
+
+
+@pytest.fixture(autouse=True)
+def _fresh_brain_state(monkeypatch):
+    """A brain one test saw fail rests 10 min in module state; never let that leak into the next test."""
+    from diablo import llm
+
+    monkeypatch.setattr(llm, "_pool_down", {})
+    monkeypatch.setattr(llm, "_backup_down_until", 0.0)

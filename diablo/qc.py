@@ -34,7 +34,6 @@ PLACEHOLDER = re.compile(r"\[(?:name|first name|company|city|your [^\]]*|insert[
                          r"lorem ipsum|\bTODO\b|\bTBD\b|as an ai\b|<[a-z]+>", re.I)
 BROKEN = re.compile("â€|Ã[\u0080-¿]|�|\\\\n|&amp;|&#\\d+;")
 REPEAT = re.compile(r"\b([a-z]{2,})\s+\1\b", re.I)
-NUM_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
 
 SCRIPT_QC = """You are the strictest copy editor at a short-video studio. Find REAL errors in this reel script, not
 style preferences. Check:
@@ -75,8 +74,18 @@ LOOK_QC = """These are {n} images from a {kind} we are about to publish ({where}
 Check each image like a picky video editor: text cut off at an edge or overflowing its box, words broken in the
 middle across lines, overlapping elements, misspelt or wrong words versus the intended text, blank/black or frozen
 frames, text too small or low-contrast to read on a phone. Ignore taste.
+For a problem you can fix by changing the words, give the COMPLETE new text for that one field: correct, short
+enough to fit ({limits}), a full phrase (never cut mid-word or mid-thought).
 Return JSON {{"passed": true|false, "issues": [{{"item": <number of the scene/slide as listed, or null>,
-"problem": "...", "fix_text": "a shorter or corrected text for that item, or empty"}}]}}."""
+"problem": "...", "field": "{fields}", "text": "the complete new text, or empty"}}]}}."""
+
+
+def _ask(prompt: str, max_tokens: int):
+    """Words go to the free brain pool first (Gemini's quota is for reels and eyes), Gemini only as a fallback."""
+    try:
+        return llm.extract_json(llm._ask_pool(prompt, "You are a precise copy editor. JSON only.", max_tokens, True))
+    except Exception:  # noqa: BLE001 - pool empty/busy: the normal route
+        return llm.ask_json(prompt, max_tokens=max_tokens)
 
 
 def _stat(kind: str, outcome: str) -> None:
@@ -115,16 +124,6 @@ def _dupes(lines: list[str], label: str = "scene") -> list[str]:
     return out[:3]
 
 
-def _promised(text: str) -> int | None:
-    m = re.search(r"\b(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\s+(?:free\s+|simple\s+|ai\s+|new\s+)*"
-                  r"(?:tools|steps|ways|styles|apps|prompts|agents|tips|mistakes|repos|sites|hacks|things|ideas)\b",
-                  str(text).lower())
-    if not m:
-        return None
-    n = m.group(1)
-    return int(n) if n.isdigit() else NUM_WORDS[n]
-
-
 def rules_script(script: dict) -> list[str]:
     scenes = script.get("scenes") or []
     out = []
@@ -146,7 +145,7 @@ def review_script(script: dict) -> list[str]:
     slim = {"caption": script.get("caption"), "scenes": [{"narration": s.get("narration"),
             "on_screen_text": s.get("on_screen_text")} for s in script.get("scenes") or []]}
     try:
-        out = llm.ask_json(SCRIPT_QC.format(script=json.dumps(slim, ensure_ascii=False)), tier="fast", max_tokens=900)
+        out = _ask(SCRIPT_QC.format(script=json.dumps(slim, ensure_ascii=False)), 900)
         if isinstance(out, dict) and not out.get("passed", True):
             issues += [str(x)[:240] for x in (out.get("issues") or [])][:6]
     except Exception as e:  # noqa: BLE001
@@ -157,8 +156,8 @@ def review_script(script: dict) -> list[str]:
 def fix_script(script: dict, issues: list[str]) -> dict:
     """One editor pass on the listed problems. Falls back to the original if the shape breaks."""
     try:
-        out = llm.ask_json(FIX_SCRIPT.format(issues="\n".join(f"- {i}" for i in issues),
-                                             script=json.dumps(script, ensure_ascii=False)), tier="smart", max_tokens=3500)
+        out = _ask(FIX_SCRIPT.format(issues="\n".join(f"- {i}" for i in issues),
+                                     script=json.dumps(script, ensure_ascii=False)), 3500)
     except Exception as e:  # noqa: BLE001
         log.info("QC fix unavailable (%s)", type(e).__name__)
         return script
@@ -188,7 +187,7 @@ def check_text(text: str, kind: str = "post") -> tuple[str, list[str]]:
     def review(t: str) -> list[str]:
         issues = lint(t)
         try:
-            out = llm.ask_json(TEXT_QC.format(kind=kind, text=t[:4000]), tier="fast", max_tokens=700)
+            out = _ask(TEXT_QC.format(kind=kind, text=t[:4000]), 700)
             if isinstance(out, dict) and not out.get("passed", True):
                 issues += [str(x)[:240] for x in (out.get("issues") or [])][:6]
         except Exception as e:  # noqa: BLE001
@@ -200,8 +199,7 @@ def check_text(text: str, kind: str = "post") -> tuple[str, list[str]]:
         _stat(kind, "passed")
         return text, []
     try:
-        out = llm.ask_json(FIX_TEXT.format(kind=kind, issues="\n".join(f"- {i}" for i in issues), text=text),
-                           tier="smart", max_tokens=2500)
+        out = _ask(FIX_TEXT.format(kind=kind, issues="\n".join(f"- {i}" for i in issues), text=text), 2500)
         fixed = str((out or {}).get("text") or "").strip()
     except Exception:  # noqa: BLE001
         fixed = ""
@@ -229,14 +227,15 @@ def grab_frames(video: str | Path, times: list[float], out_dir: Path) -> list[Pa
     return shots
 
 
-def review_images(images: list[Path], expect: list[str], kind: str, where: str) -> list[dict]:
-    """Vision check. Returns issues [{item, problem, fix_text}] ([] = looks right or no brain to look)."""
+def review_images(images: list[Path], expect: list[str], kind: str, where: str,
+                  fields: str = "headline|body", limits: str = "headline up to 10 words, body up to 22") -> list[dict]:
+    """Vision check. Returns issues [{item, problem, field, text}] ([] = looks right or no brain to look)."""
     import base64
 
     if not images:
         return []
     parts = [{"mime_type": "image/jpeg", "data": base64.b64encode(Path(p).read_bytes()).decode()} for p in images[:10]]
-    prompt = LOOK_QC.format(n=len(parts), kind=kind, where=where,
+    prompt = LOOK_QC.format(n=len(parts), kind=kind, where=where, fields=fields, limits=limits,
                             expect="\n".join(f"{i}. {t}" for i, t in enumerate(expect, 1)) or "(not given)")
     try:
         from .config import settings
@@ -252,6 +251,22 @@ def review_images(images: list[Path], expect: list[str], kind: str, where: str) 
     return [i for i in (out.get("issues") or []) if isinstance(i, dict) and i.get("problem")][:8]
 
 
+def reel_expect(scenes: list[dict]) -> list[str]:
+    return [f"on-screen: {s.get('on_screen_text') or ''} | spoken caption words: {s.get('narration') or ''}"
+            for s in scenes]
+
+
+def reel_fix(scenes: list[dict], issues: list[dict]) -> bool:
+    """Complete new on-screen text for the scenes named (the narration is voiced: never changed here)."""
+    changed = False
+    for i in issues:
+        n, text = i.get("item"), str(i.get("text") or "").strip()
+        if isinstance(n, int) and 1 <= n <= len(scenes) and text and i.get("field") in (None, "on_screen_text"):
+            scenes[n - 1]["on_screen_text"] = text
+            changed = True
+    return changed
+
+
 def reel_times(voice: dict) -> list[float]:
     """The middle of each scene (where its on-screen text is fully in)."""
     t, out = 0.0, []
@@ -261,10 +276,42 @@ def reel_times(voice: dict) -> list[float]:
     return out or [voice.get("total", 30) * f for f in (0.1, 0.3, 0.5, 0.7, 0.9)]
 
 
-def summary(issues: list) -> str:
+def summary(issues: list, n: int = 4, width: int = 160) -> str:
     """One line per problem for the approval card."""
     return "\n".join("• " + (f"#{i.get('item')}: {i.get('problem')}" if isinstance(i, dict) and i.get("item")
-                             else str(i.get("problem") if isinstance(i, dict) else i))[:160] for i in issues[:4])
+                             else str(i.get("problem") if isinstance(i, dict) else i))[:width] for i in issues[:n])
+
+
+def audit() -> str:
+    """Manual job `qc`: check what is already waiting to go public (made before Huracan existed). LinkedIn drafts get
+    fixed (and their brief flags re-run); approved reels are already rendered, so their problems are reported."""
+    from . import linkedin, telegram
+
+    fixed = 0
+    for p in linkedin.posts():
+        if p.get("status") != "draft" or p.get("qc_checked"):
+            continue
+        text, p["qc"] = check_text(p["text"], "LinkedIn post")
+        if text != p["text"]:
+            p["text"], p["hash"] = text, linkedin._hash(text)
+            p["flags"] = linkedin.check(text, p["identity"], linkedin.brief())
+            fixed += 1
+        p["qc_checked"] = True
+        linkedin.save_post(p)
+    lines = []
+    with db.connect() as conn:
+        rows = conn.execute("SELECT id, script_json FROM reels WHERE status IN ('approved','awaiting_approval',"
+                            "'needs_review') AND script_json IS NOT NULL ORDER BY id").fetchall()
+    for r in rows:
+        left = review_script(json.loads(r["script_json"]))
+        _stat("reel audit", "flagged" if left else "passed")
+        if left:
+            lines.append(f"Reel #{r['id']}:\n{summary(left, 3, 140)}")
+    msg = (f"🔍 {NAME} (QC) checked {len(rows)} waiting reels and the open LinkedIn drafts ({fixed} draft"
+           f"{'s' if fixed != 1 else ''} corrected).\n" + ("\n\n".join(lines[:8]) or "No errors found in the reels.")
+           + ("\n\nReject a reel to keep it from posting; its script can be redone." if lines else ""))
+    telegram.send(msg)
+    return f"qc: {len(rows)} reels, {len(lines)} with problems, {fixed} drafts fixed"
 
 
 def morning() -> str:
@@ -277,20 +324,18 @@ def morning() -> str:
 
 
 def _apply(slides: list[dict], issues: list[dict]) -> bool:
-    """Put the editor's corrected/shorter text on the slides it names. True if anything changed."""
+    """Put the editor's complete new text into the field it names; the slide then goes through the carousel's own
+    limits again (word caps, accents must be headline words). Code never trims words. True if anything changed."""
+    from .production import carousel
+
     changed = False
     for i in issues:
-        n = i.get("item")
-        if not isinstance(n, int) or not 1 <= n <= len(slides):
+        n, field, text = i.get("item"), str(i.get("field") or "headline"), str(i.get("text") or "").strip()
+        if not isinstance(n, int) or not 1 <= n <= len(slides) or not text or field not in ("headline", "body"):
             continue
-        s = slides[n - 1]
-        if str(i.get("fix_text") or "").strip():
-            s["headline"] = str(i["fix_text"]).strip()[:90]
-            changed = True
-        if s.get("body") and re.search(r"cut|overflow|edge|too long|small|crowd", str(i.get("problem")), re.I):
-            words = s["body"].split()
-            s["body"] = " ".join(words[: max(4, int(len(words) * 0.6))]).rstrip(",;:") + ("" if len(words) < 6 else ".")
-            changed = True
+        old = slides[n - 1]
+        slides[n - 1] = {**old, **carousel._slide({**old, field: text}, old.get("kind", "point"))}
+        changed = True
     return changed
 
 

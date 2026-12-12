@@ -116,16 +116,12 @@ def produce_motion(reel_id: int, voice_fn=None) -> dict:
                                         style=_series.style_for(sid))
     from .. import qc
 
-    look = qc.review_images(qc.grab_frames(video, qc.reel_times(v), work / "qc"),
-                            [s.get("on_screen_text") or "" for s in script["scenes"]], "reel", "Instagram Reels, phone")
+    look = qc.review_images(qc.grab_frames(video, qc.reel_times(v), work / "qc"), qc.reel_expect(script["scenes"]),
+                            "reel", "Instagram Reels, phone", "on_screen_text", "on-screen text up to 5 words")
     changed = False
     if look:
         scenes = [dict(s) for s in script["scenes"]]
-        for i in look:
-            n = i.get("item")
-            if isinstance(n, int) and 1 <= n <= len(scenes) and str(i.get("fix_text") or "").strip():
-                scenes[n - 1]["on_screen_text"] = str(i["fix_text"]).strip()[:60]
-                changed = True
+        changed = qc.reel_fix(scenes, look)
         if changed:  # one redo: same voice, corrected text, rendered beside the first one (kept if this fails)
             try:
                 redo = motion.render({**script, "scenes": scenes}, v, reel["keyword"] or "", work, f"{reel_id:04d}-qc",
@@ -136,8 +132,8 @@ def produce_motion(reel_id: int, voice_fn=None) -> dict:
         if changed:
             video, cover, props = redo
             script = {**script, "scenes": scenes}
-            look = qc.review_images(qc.grab_frames(video, qc.reel_times(v), work / "qc2"),
-                                    [s.get("on_screen_text") or "" for s in scenes], "reel", "Instagram Reels, phone")
+            look = qc.review_images(qc.grab_frames(video, qc.reel_times(v), work / "qc2"), qc.reel_expect(scenes),
+                                    "reel", "Instagram Reels, phone", "on_screen_text", "on-screen text up to 5 words")
             with connect() as db:  # keep the corrected on-screen text (the series extras are added at render only)
                 saved = json.loads(db.execute("SELECT script_json FROM reels WHERE id=?", (reel_id,)).fetchone()[0])
                 for a, b_ in zip(saved.get("scenes") or [], scenes):

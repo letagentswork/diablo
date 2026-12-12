@@ -178,7 +178,7 @@ def approval_caption(reel_id: int, s: dict, keyword: str, theme: str, check: dic
 
     left = list(check.get("qc") or []) + list(check.get("qc_look") or [])
     if left:  # Huracan redid what it could; these are what it couldn't fix
-        top.append(f"🔍 QC still sees {b(len(left))} thing{'s' if len(left) != 1 else ''}:\n{esc(qc.summary(left))}")
+        top.append(f"🔍 QC still sees {b(len(left))}:\n{esc(qc.summary(left, 2, 90))}")  # caption max 1024
     if guide:
         top.append(f"📘 {fmt.link('Free guide', guide)}")
     tail = ["", f"Approve → posts {esc(_when_text(reel_id))}"]

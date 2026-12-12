@@ -421,7 +421,11 @@ A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
   broken words, blank), redo = corrected text + re-render (reels reuse the recorded voice; the redo renders beside
   the first and the first is kept if it fails). Wired into `script.write` (after the humanizer), `produce_motion`,
   `carousel.make` (+ caption), `linkedin.make_creative` (post text + deck). Brain down -> rule checks only, never
-  blocks. Stats kv `qc_stats:<day>`, line in Diablo's morning message.
+  blocks. Stats kv `qc_stats:<day>`, line in Diablo's morning message. Text QC asks the free pool first (`qc._ask`),
+  only vision uses Gemini. The vision answer is a COMPLETE new text per field (`field`, `text`); code never trims
+  words, slides go back through `carousel._slide`; reel frames are judged against on-screen text AND the spoken
+  caption words. A LinkedIn rewrite re-runs the brief `check()`. Manual job `qc` (`qc.audit()`): checks reels
+  already waiting to post (report) and fixes open LinkedIn drafts.
 - Hiring (owner: "give him instruction on how to create useful agents"): in 12 days Diablo hired one agent (Murcielago,
   weekly transcript curator) and never a QC. `factory.HIRING_RULES` (gap with evidence, no overlap, a concrete
   deliverable every run, a numeric weekly goal, what it must not do) is in the spec prompt and Diablo's weekly plan.

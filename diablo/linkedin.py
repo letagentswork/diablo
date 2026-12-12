@@ -478,8 +478,9 @@ def make_creative(p: dict) -> dict:
 
     name = IDENTITIES[p["identity"]]["sub"]
     text, p["qc"] = qc.check_text(p["text"], "LinkedIn post")  # Huracan: typos, counts, cut-offs; one redo
-    if text != p["text"]:
+    if text != p["text"]:  # a rewrite must pass the brief's checks again (no numbers/prices not in the brief)
         p["text"], p["hash"] = text, _hash(text)
+        p["flags"] = check(text, p["identity"], brief())
     try:
         raw = llm.ask_json(DECK.format(name=name, text=p["text"][:2500]), max_tokens=1800) or {}
         kw = re.sub(r"[^A-Z]", "", str(raw.get("keyword") or "").upper())[:12] or "INFO"

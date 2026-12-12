@@ -65,13 +65,19 @@ def test_slides_redo_once_with_fixed_text(monkeypatch, tmp_path):
         renders.append([s["headline"] for s in slides])
         return [tmp_path / f"s{i}.jpg" for i in range(len(slides))]
 
-    looks = iter([[{"item": 2, "problem": "headline cut off at the right edge", "fix_text": "Save 3 hours"}], []])
+    looks = iter([[{"item": 2, "problem": "headline cut off at the right edge", "field": "headline",
+                    "text": "Save 3 hours"}], []])
     monkeypatch.setattr(qc, "review_images", lambda *a, **k: next(looks))
-    slides = [{"headline": "Cover"}, {"headline": "Save three hours every single week with this", "body": "a b c d e f g h"}]
+    slides = [{"kind": "cover", "headline": "Cover"},
+              {"kind": "point", "number": 1, "headline": "Save three hours every single week with this", "body": "a b c d"}]
     out, paths, left = qc.check_slides(slides, render)
     assert left == [] and len(renders) == 2 and out[1]["headline"] == "Save 3 hours"
-    assert len(out[1]["body"].split()) < 8
+    assert out[1]["body"] == "a b c d" and out[1]["number"] == 1  # code never trims words; other keys kept
 
 
-def test_reel_times_are_scene_middles():
-    assert qc.reel_times({"durations": [2.0, 3.0]}) == [1.2, 3.8]
+def test_reel_frames_expect_spoken_words_and_fix_on_screen_text_only():
+    scenes = [{"narration": "Type Rembrandt lighting.", "on_screen_text": "Type Rembrant"}]
+    assert "spoken caption words: Type Rembrandt lighting." in qc.reel_expect(scenes)[0]
+    assert qc.reel_fix(scenes, [{"item": 1, "field": "on_screen_text", "text": "Type Rembrandt"}])
+    assert scenes[0] == {"narration": "Type Rembrandt lighting.", "on_screen_text": "Type Rembrandt"}
+
