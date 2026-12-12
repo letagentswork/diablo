@@ -6,7 +6,7 @@ on:
       job:
         description: What to run
         type: choice
-        options: [setup-telegram, orbit-sheet-telegram, run-daily, hourly, status, refs, telegram-check, approve, youtube, research, meta-check, calendar, telegram-test, sheet-sync, listen, comments-check, legal-pages, drive-pdfs, team, health, site-files, longform, approve-later, relay-setup, relay-off, crosspost-retry, gmail-check, make-next, backlog, pa-test, reel-lab, engineer-audit, fix, voices, ceo-run, board-report, company-check, claude-check, watch, agency-run, client-room, style-test, leads, paper, linkedin]
+        options: [setup-telegram, orbit-sheet-telegram, run-daily, hourly, status, refs, telegram-check, approve, youtube, research, meta-check, calendar, telegram-test, sheet-sync, listen, comments-check, legal-pages, drive-pdfs, team, health, site-files, longform, approve-later, relay-setup, relay-off, crosspost-retry, gmail-check, make-next, backlog, pa-test, reel-lab, engineer-audit, fix, voices, ceo-run, board-report, company-check, claude-check, watch, agency-run, client-room, style-test, leads, paper, linkedin, qc]
         default: setup-telegram
       topic:
         description: Topic (run-daily), reel link (reel-lab), reel ids (approve)
