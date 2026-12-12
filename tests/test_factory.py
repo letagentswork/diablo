@@ -142,3 +142,22 @@ def test_proposal_falls_back_without_llm(env, monkeypatch):
     assert r["name"] == "Jesko"
     row = factory._rows("proposed")[0]
     assert row["schedule"] == "daily" and json.loads(row["tools"]) == ["reels"]
+
+
+def test_diablo_hires_only_useful_agents_and_probation(env, monkeypatch):
+    _cfg, replies = env
+    replies.append({**SPEC, "gap": "nobody curates", "goal": "curate transcripts", "overlaps": ""})
+    assert factory.propose("curate viral transcripts")["text"].startswith("Not hired: goal has no number")
+    replies.append({**SPEC, "gap": "x", "goal": "5 a week", "overlaps": "Senna"})
+    assert "overlaps Senna" in factory.propose("track money")["text"]
+    assert not ledger.pending_approvals()
+    replies.append({**SPEC, "gap": "x", "goal": "fix it", "useful": False})  # the owner's own /hire still goes up
+    assert "Jesko" in factory.command("hire", "an agent that curates transcripts")
+    assert "⚠️" in ledger.pending_approvals()[-1]["detail"]
+    ledger.decide(ledger.pending_approvals()[-1]["id"], True)
+    with dbmod.connect() as conn:
+        conn.execute("UPDATE custom_agents SET created_at='2026-01-01', stats=? WHERE name='Jesko'",
+                     (json.dumps({"runs": 3, "actions": 9, "rejected": 5}),))
+    assert factory.review_hires() == 1 and ledger.pending_approvals()[-1]["action"] == "factory.retire_ok"
+    ledger.decide(ledger.pending_approvals()[-1]["id"], True)
+    assert factory.active_agents() == []

@@ -114,6 +114,36 @@ def produce_motion(reel_id: int, voice_fn=None) -> dict:
     script = {**script, **_series.render_extras(reel)}  # series name above the words, the real repo for repo cards
     video, cover, props = motion.render(script, v, reel["keyword"] or "", work, f"{reel_id:04d}", theme,
                                         style=_series.style_for(sid))
+    from .. import qc
+
+    look = qc.review_images(qc.grab_frames(video, qc.reel_times(v), work / "qc"),
+                            [s.get("on_screen_text") or "" for s in script["scenes"]], "reel", "Instagram Reels, phone")
+    changed = False
+    if look:
+        scenes = [dict(s) for s in script["scenes"]]
+        for i in look:
+            n = i.get("item")
+            if isinstance(n, int) and 1 <= n <= len(scenes) and str(i.get("fix_text") or "").strip():
+                scenes[n - 1]["on_screen_text"] = str(i["fix_text"]).strip()[:60]
+                changed = True
+        if changed:  # one redo: same voice, corrected text, rendered beside the first one (kept if this fails)
+            try:
+                redo = motion.render({**script, "scenes": scenes}, v, reel["keyword"] or "", work, f"{reel_id:04d}-qc",
+                                     theme, style=_series.style_for(sid))
+            except Exception as e:  # noqa: BLE001 - never lose a finished reel to its QC redo
+                log.warning("QC re-render of reel %d failed (%s); keeping the first render", reel_id, type(e).__name__)
+                redo, changed = None, False
+        if changed:
+            video, cover, props = redo
+            script = {**script, "scenes": scenes}
+            look = qc.review_images(qc.grab_frames(video, qc.reel_times(v), work / "qc2"),
+                                    [s.get("on_screen_text") or "" for s in scenes], "reel", "Instagram Reels, phone")
+            with connect() as db:  # keep the corrected on-screen text (the series extras are added at render only)
+                saved = json.loads(db.execute("SELECT script_json FROM reels WHERE id=?", (reel_id,)).fetchone()[0])
+                for a, b_ in zip(saved.get("scenes") or [], scenes):
+                    a["on_screen_text"] = b_.get("on_screen_text")
+                db.execute("UPDATE reels SET script_json=? WHERE id=?", (to_json(saved), reel_id))
+    qc._stat("reel", "flagged" if look else ("redone" if changed else "passed"))
     visuals = [b["visual"]["type"] for b in props["beats"]]
     from . import music
 
@@ -131,7 +161,7 @@ def produce_motion(reel_id: int, voice_fn=None) -> dict:
     with connect() as db:
         db.execute(
             "UPDATE reels SET video_path=?, production_json=?, status=CASE WHEN status='variant_planned' THEN 'variant_rendered' WHEN status IN ('needs_review','awaiting_approval','approved','posted') THEN status ELSE 'rendered' END, updated_at=? WHERE id=?",
-            (str(video), to_json({"engine": "motion", "theme": theme, "voice": reel_voice, "voice_used": v.get("voice", reel_voice), "visuals": visuals, "duration": v["total"], "cover": str(cover), "frames": [], "yt_video": str(yt) if yt else None}), now(), reel_id),
+            (str(video), to_json({"engine": "motion", "theme": theme, "voice": reel_voice, "voice_used": v.get("voice", reel_voice), "visuals": visuals, "duration": v["total"], "cover": str(cover), "frames": [], "yt_video": str(yt) if yt else None, "qc": look}), now(), reel_id),
         )
     log.info("Rendered reel %d (motion, %s): %s (%.1fs) visuals=%s", reel_id, theme, video, v["total"], visuals)
     from .. import media

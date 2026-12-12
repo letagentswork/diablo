@@ -407,8 +407,17 @@ def make(reel_id: int, kind: str, preview: bool = True, series: str | None = Non
     if plan is None:
         plan = plan_carousel(reel_id) if kind == "carousel" else plan_stories(reel_id)
     out = RENDERS / f"reel-{reel_id:04d}-{kind}-{plan['extra_id']}"
-    paths = (render_carousel if kind == "carousel" else render_stories)(plan, plan["theme"], out)
-    _set(plan["extra_id"], status="rendered", paths_json=to_json([str(p) for p in paths]))
+    from .. import qc
+
+    draw = render_carousel if kind == "carousel" else render_stories
+    if plan.get("caption"):
+        plan["caption"], cap_left = qc.check_text(plan["caption"], f"Instagram {kind} caption")
+    else:
+        cap_left = []
+    plan["slides"], paths, left = qc.check_slides(plan["slides"], lambda sl: draw({**plan, "slides": sl}, plan["theme"], out),
+                                                   kind)
+    plan["qc"] = cap_left + left  # Huracan: redone once; whatever is left shows on the preview
+    _set(plan["extra_id"], status="rendered", paths_json=to_json([str(p) for p in paths]), plan_json=to_json(plan))
     if preview:
         send_preview(plan["extra_id"])
     return plan["extra_id"]
@@ -428,6 +437,10 @@ def send_preview(extra_id: int) -> None:
     text = f"{label} #{extra_id} ({len(paths)} images). {when}"
     if plan.get("caption"):
         text += f"\n\nCaption:\n{plan['caption']}"
+    if plan.get("qc"):
+        from .. import qc
+
+        text += f"\n\n🔍 QC still sees:\n{qc.summary(plan['qc'])}"
     telegram.send(text, buttons=[[("✅ Approve", f"xapprove:{extra_id}"), ("❌ Reject", f"xreject:{extra_id}")]])
     _set(extra_id, status="awaiting_approval")
 

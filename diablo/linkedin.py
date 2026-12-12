@@ -474,13 +474,21 @@ def make_creative(p: dict) -> dict:
     from .config import ROOT
     from .production import carousel
 
+    from . import qc
+
     name = IDENTITIES[p["identity"]]["sub"]
+    text, p["qc"] = qc.check_text(p["text"], "LinkedIn post")  # Huracan: typos, counts, cut-offs; one redo
+    if text != p["text"]:
+        p["text"], p["hash"] = text, _hash(text)
     try:
         raw = llm.ask_json(DECK.format(name=name, text=p["text"][:2500]), max_tokens=1800) or {}
         kw = re.sub(r"[^A-Z]", "", str(raw.get("keyword") or "").upper())[:12] or "INFO"
         deck = carousel.clean_carousel(raw, kw, max_points=5)
         out = ROOT / "renders" / "linkedin" / p["id"]
-        slides = carousel._render_deck("CarouselDeck", deck["slides"], "light", out, "slide", handle="Sanjay Stephen")
+        deck["slides"], slides, left = qc.check_slides(
+            deck["slides"], lambda sl: carousel._render_deck("CarouselDeck", sl, "light", out, "slide",
+                                                             handle="Sanjay Stephen"), "LinkedIn carousel")
+        p["qc"] += left
         pdf = out / f"{re.sub(r'[^a-z0-9]+', '-', name.lower())}-{p['id']}.pdf"
         imgs = [Image.open(x).convert("RGB") for x in slides]
         imgs[0].save(pdf, save_all=True, append_images=imgs[1:], resolution=150)
@@ -511,6 +519,10 @@ def _send_deck(p: dict, how: bool = False) -> None:
 def _card(p: dict) -> fmt.Html:
     idn = IDENTITIES[p["identity"]]
     flags = "".join(f"\n⚠️ {fmt.esc(f)}" for f in p.get("flags") or [])
+    if p.get("qc"):
+        from . import qc
+
+        flags += f"\n🔍 QC still sees:\n{fmt.esc(qc.summary(p['qc']))}"
     extra = f"\n🎨 {fmt.esc(p['creative'])}" if p.get("creative") else ""
     label = (f"your profile, about {idn['sub']} ({'introduction' if p.get('focus') == 'intro' else 'client post'})"
              if p.get("on_profile") else idn["label"])

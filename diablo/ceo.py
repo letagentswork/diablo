@@ -147,6 +147,7 @@ def send_for_approval(reel_id: int) -> None:
         check = json.loads(r["factcheck_json"] or "{}")
         prod = json.loads(r["production_json"] or "{}")
     flagged = [f for f in prod.get("frames", []) if f.get("flagged")]
+    check = {**check, "qc_look": prod.get("qc") or []}
     caption = approval_caption(reel_id, s, r["keyword"], prod.get("theme", "light"), check, len(flagged), _guide_url(reel_id))
     file_id = telegram.send_video(r["video_path"], caption,
                                   buttons=[[("✅ Approve", f"approve:{reel_id}"), ("❌ Reject", f"reject:{reel_id}")]])
@@ -173,6 +174,11 @@ def approval_caption(reel_id: int, s: dict, keyword: str, theme: str, check: dic
         top.append(f"⚠️ Fact-check: {b(n)} claim{'s' if n != 1 else ''} to check")
     if n_flagged:
         top.append(f"⚠️ {b(n_flagged)} frame{'s' if n_flagged != 1 else ''} flagged")
+    from . import qc
+
+    left = list(check.get("qc") or []) + list(check.get("qc_look") or [])
+    if left:  # Huracan redid what it could; these are what it couldn't fix
+        top.append(f"🔍 QC still sees {b(len(left))} thing{'s' if len(left) != 1 else ''}:\n{esc(qc.summary(left))}")
     if guide:
         top.append(f"📘 {fmt.link('Free guide', guide)}")
     tail = ["", f"Approve → posts {esc(_when_text(reel_id))}"]

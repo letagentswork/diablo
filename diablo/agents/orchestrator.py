@@ -459,7 +459,8 @@ def weekly_plan(force: bool = False) -> list[str]:
         "together toward the goals (to = agent name, subject = short ask such as 'build kit', 'money per reel', "
         "'affiliate links', 'crosspost', 'newsletter item', 'radar topic', 'case study', 'health').\n"
         'Return JSON {"goals":[{"agent","goal","metric","target"}],"requests":[{"to","subject","body","payload":{}}],'
-        '"hire":[{"reason": "only if a goal has no owner or an agent is overloaded"}]}')
+        '"hire":[{"reason": "the gap, its evidence and what the new agent makes each run"}]}\n'
+        "Hire only by these rules:\n" + _hiring_rules())
     used_llm = True
     try:
         plan = _ask_json(prompt)
@@ -506,6 +507,12 @@ def weekly_plan(force: bool = False) -> list[str]:
                 hires += 1
             except Exception as e:  # noqa: BLE001
                 log.warning("hire proposal failed: %s", e)
+    try:
+        from . import factory
+
+        factory.review_hires()  # probation: agents that make little get a Retire? tap
+    except Exception as e:  # noqa: BLE001
+        log.warning("hire review failed: %s", e)
     _kv_set("orch.plan_week", week)
     line = f"Diablo: weekly plan {week} — {n_goals} goals, {n_req} handoffs" + (" (rule-based)" if not used_llm else "")
     return [line + (f", {hires} hire proposal" if hires else "")]
@@ -623,6 +630,12 @@ def _handoffs_today() -> int:
     return int(_count("SELECT COUNT(*) FROM messages WHERE created_at>=? AND sender!='owner'", (_utc_iso(_today()),)))
 
 
+def _hiring_rules() -> str:
+    from .factory import HIRING_RULES
+
+    return HIRING_RULES
+
+
 def morning() -> str:
     goals = _goals()
     ok, n = sum(_on_track(g) for g in goals), _handoffs_today()
@@ -633,6 +646,12 @@ def morning() -> str:
         line += "\n" + outreach.funnel()
     except Exception as e:  # noqa: BLE001
         log.warning("Client funnel failed: %s", e)
+    try:
+        from .. import qc
+
+        line += ("\n" + qc.morning()) if qc.morning() else ""
+    except Exception as e:  # noqa: BLE001
+        log.warning("QC line failed: %s", e)
     return line
 
 

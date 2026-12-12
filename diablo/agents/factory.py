@@ -38,8 +38,21 @@ MAX_ACTIONS = 8
 CAR_NAMES = ["Jesko", "Regera", "Agera", "Aventador", "Murcielago", "Gallardo", "Stratos", "Mistral", "Sesto",
              "Evija", "Nevera", "Daytona", "Valhalla", "Speedtail", "Revuelto", "Sian", "Tuatara", "Battista",
              "Countach", "Miura2", "Elva", "Purosangue"]
-RESERVED = {"diablo", "owner", "senna", "testarossa", "ultima", "carrera", "chiron", "miura", "enzo", "valkyrie",
+RESERVED = {"diablo", "owner", "huracan", "senna", "testarossa", "ultima", "carrera", "chiron", "miura", "enzo", "valkyrie",
             "veyron", "zonda", "huayra", "monza", "countach"}
+
+# Owner, 12 Dec 2026: "check diablo if he is creating agents like this [quality control], if not, give him instruction
+# on how to create useful agents". In 12 days Diablo hired one agent (a weekly transcript curator) and never a QC.
+HIRING_RULES = """How to hire a USEFUL agent (all must be true, else don't hire):
+1. It fixes a real gap on the path to money: followers, leads/clients, quality of what we publish, or revenue.
+   Name the gap with today's evidence (a number, a failure, a complaint from the owner).
+2. No current agent already owns that job (check the team list; if one does, give that agent a goal instead).
+3. Every run it produces one concrete thing someone uses: a checked draft, a list, a fix, a decision for the owner,
+   a message to a teammate with the data it needs. Never "monitor", "analyse" or "curate" with no output.
+4. Its goal is a number it can move in a week (e.g. "0 editing errors reach the owner", "10 qualified leads").
+5. It knows what it must NOT do: post, send, spend, contact people, or redo another agent's job.
+Good hires: quality control on everything public (redo before the owner sees it), a reply-drafter for comments and
+DMs, a follow-up chaser for leads who went quiet. Bad hires: curators, trackers, "strategy" agents with no output."""
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS custom_agents (
@@ -364,9 +377,12 @@ def _spec(reason: str) -> dict:
         f"Available tools (read-only data unless noted): {json.dumps(TOOLS)}\n"
         "The agent can only message teammates, update its goals, note findings, run named read-only queries, ask for "
         "reels and queue owner approvals; it can never post, send or spend by itself.\n"
+        f"{HIRING_RULES}\n"
         f"Pick a supercar model name not in use (not: {', '.join(sorted(_taken()))}).\n"
-        'Return JSON {"name","role":"one line","goal":"measurable","instructions":"5-10 lines on what to do each run",'
-        '"schedule":"daily|weekly|every_tick","tools":["..."]}')
+        'Return JSON {"name","role":"one line","goal":"a number to move this week","instructions":"5-10 lines: '
+        'what it makes each run, for whom, and what it must not do","schedule":"daily|weekly|every_tick",'
+        '"tools":["..."],"gap":"the gap + evidence","deliverable":"what each run produces","overlaps":"name of a '
+        'current agent that already does this, or empty","useful":true|false}')
     try:
         spec = orch._ask_json(prompt, who="factory", max_tokens=1200)
         if not isinstance(spec, dict) or not spec.get("role"):
@@ -376,7 +392,16 @@ def _spec(reason: str) -> dict:
         spec = {"name": "", "role": reason[:120], "goal": reason[:200],
                 "instructions": f"Each run: work toward this — {reason[:400]}. Note findings, ask teammates for data, "
                                 "queue anything public for the owner's approval.", "schedule": "daily", "tools": ["reels"]}
-    return {"name": _clean_name(spec.get("name")), "role": str(spec.get("role") or reason)[:200],
+    team = {a.lower() for a in orch.roster()}
+    worry = []
+    if str(spec.get("overlaps") or "").strip().lower() in team:
+        worry.append(f"overlaps {str(spec['overlaps']).strip()}")
+    if spec.get("useful") is False:
+        worry.append("fails the usefulness rules")
+    if "gap" in spec and not re.search(r"\d", str(spec.get("goal") or "")):  # (rule-based fallback has no gap)
+        worry.append("goal has no number")
+    return {"name": _clean_name(spec.get("name")), "role": str(spec.get("role") or reason)[:200], "worry": worry,
+            "gap": str(spec.get("gap") or "")[:300], "deliverable": str(spec.get("deliverable") or "")[:200],
             "goal": str(spec.get("goal") or "")[:300], "instructions": str(spec.get("instructions") or "")[:2000],
             "schedule": spec.get("schedule") if spec.get("schedule") in SCHEDULES else "daily",
             "tools": [t for t in (spec.get("tools") or []) if t in TOOLS][:6] or ["reels"]}
@@ -385,6 +410,9 @@ def _spec(reason: str) -> dict:
 def propose(reason: str, created_by: str = "diablo") -> dict:
     """Draft a new agent (status proposed) and queue the owner's approval 'factory.activate'."""
     s = _spec(reason)
+    if s["worry"] and created_by != "owner":  # Diablo's own idea that fails the hiring rules: no approval spam
+        log.info("Hire not proposed (%s): %s", ", ".join(s["worry"]), s["role"][:80])
+        return {"text": f"Not hired: {', '.join(s['worry'])}.", "agent_id": None, "approval_id": None, "name": ""}
     with db.connect() as conn:
         ensure_tables(conn)
         aid = conn.execute(
@@ -392,7 +420,9 @@ def propose(reason: str, created_by: str = "diablo") -> dict:
             "stats, updated_at) VALUES (?,?,?,?,?,?,'proposed',?,?,'{}',?)",
             (s["name"], s["role"], s["goal"], s["instructions"], s["schedule"], json.dumps(s["tools"]), created_by,
              db.now(), db.now())).lastrowid
-    detail = (f"Name: {s['name']}\nRole: {s['role']}\nGoal: {s['goal']}\nSchedule: {s['schedule']}\n"
+    detail = (f"Name: {s['name']}\nRole: {s['role']}\nGap: {s['gap']}\nEach run makes: {s['deliverable']}\n"
+              + (f"⚠️ {', '.join(s['worry'])}\n" if s["worry"] else "")
+              + f"Goal: {s['goal']}\nSchedule: {s['schedule']}\n"
               f"Tools: {', '.join(s['tools'])}\nAsked by: {created_by}\n\nInstructions:\n{s['instructions']}\n\n"
               "It can only message the team, note findings, read data and queue approvals; never posts or spends.")
     apid = ledger.queue_approval("diablo", "factory.activate", f"Hire new agent {s['name']} — {s['role'][:90]}",
@@ -425,6 +455,31 @@ def retire(name: str) -> bool:
         cur = conn.execute("UPDATE custom_agents SET status='retired', updated_at=? WHERE lower(name)=? "
                            "AND status!='retired'", (db.now(), (name or "").strip().lower()))
         return cur.rowcount > 0
+
+
+def review_hires() -> int:
+    """Probation, weekly: a custom agent 14+ days old whose work is mostly rejected or that made almost nothing
+    gets a 'Retire?' approval (the owner decides). Returns how many were put up."""
+    from datetime import datetime, timedelta, timezone
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=14)).isoformat()
+    n = 0
+    for r in _rows("active"):
+        st = _loads(r.get("stats"), {})
+        made, bad = int(st.get("actions", 0)), int(st.get("rejected", 0))
+        if (r.get("created_at") or "") > cutoff or int(st.get("runs", 0)) < 2:
+            continue
+        if made - bad < 3 or bad * 2 >= made:
+            ledger.queue_approval("diablo", "factory.retire_ok", f"Retire {r['name']}? Little useful work",
+                                  f"{r['name']} ({r['role'][:90]}): {st.get('runs', 0)} runs, {made} actions, {bad} "
+                                  f"rejected. Retire it so its AI calls go to agents that deliver?", {"name": r["name"]})
+            n += 1
+    return n
+
+
+@ledger.register_action("factory.retire_ok")
+def _retire_ok(payload: dict) -> None:
+    retire(str(payload.get("name") or ""))
 
 
 def listing() -> str:

@@ -272,6 +272,9 @@ def write(reel_id: int) -> dict:
         _, script, check = best
         status = "scripted" if check.get("passed") else "needs_review"
         script = humanize(script)
+        from .. import qc
+
+        script, check["qc"] = qc.check_script(script)  # Huracan: counts, repeats, typos, CTA; one redo; rest -> card
         guide_md = llm.ask(
             GUIDE_PROMPT.format(
                 keyword=reel["keyword"], brand=s["brand"]["name"], voice=s["brand"]["voice"].strip(),

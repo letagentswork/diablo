@@ -412,6 +412,23 @@ A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
   Worker). `models.pool` order: direct:groq, direct:cerebras, fallback (router), the other directs, relay, Gemma.
   Brains without a key are skipped; a failing one rests 10 min. Default models are in `DIRECT`; check with pa-test.
 
+## Quality control + useful hires (12 Dec 2026, owner: "many editing errors")
+- **Huracan** (`diablo/qc.py`) checks everything public before the owner sees it, redoes ONCE, and puts what is still
+  wrong on the approval card ("🔍 QC still sees"). Real misses it targets: reel 61 promised 4 styles and showed 3,
+  reel 60 "four tools" never named, reel 58 said one line twice. Words: rules (placeholders, encoding junk, "the
+  the", near-duplicate lines, CTA keyword mismatch) + strict-editor LLM, redo = `fix_script`/`check_text`. Pictures:
+  `review_images` (Gemini vision on ffmpeg frames at scene middles / carousel slides: cut-off, overlap, misspelt,
+  broken words, blank), redo = corrected text + re-render (reels reuse the recorded voice; the redo renders beside
+  the first and the first is kept if it fails). Wired into `script.write` (after the humanizer), `produce_motion`,
+  `carousel.make` (+ caption), `linkedin.make_creative` (post text + deck). Brain down -> rule checks only, never
+  blocks. Stats kv `qc_stats:<day>`, line in Diablo's morning message.
+- Hiring (owner: "give him instruction on how to create useful agents"): in 12 days Diablo hired one agent (Murcielago,
+  weekly transcript curator) and never a QC. `factory.HIRING_RULES` (gap with evidence, no overlap, a concrete
+  deliverable every run, a numeric weekly goal, what it must not do) is in the spec prompt and Diablo's weekly plan.
+  Diablo's own proposals that overlap an agent / fail the rules / have no number are dropped (the owner's /hire still
+  goes up, with ⚠️). `factory.review_hires()` (weekly plan): 14+ days old and mostly rejected or <3 useful actions ->
+  "Retire?" approval.
+
 ## Status on 1 Dec 2026 and what's next
 Done: all agents live, instant taps on, Calendly in, Ultima on (Gumroad), Search Console verified, affiliate
 desk built (Make, ElevenLabs, beehiiv joined; n8n, Descript, Lovable applied), plugins added (FreeLLMAPI backup
