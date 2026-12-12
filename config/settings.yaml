@@ -91,7 +91,7 @@ models:
   # free brains in order; ones without a key are skipped. direct:* = the FREELLMAPI_KEYS providers called directly
   # (12 Dec: Gemini + the router both down failed a reel), relay = Workers AI via our Worker, gemini:gemma = own allowance.
   # GitHub Models dropped 8 Dec (never answered). Check every brain: manual job pa-test
-  pool: ["direct:groq", "direct:cerebras", "fallback", "direct:nvidia", "direct:openrouter", "direct:mistral", "direct:sambanova", "direct:ovh", "relay", "gemini:gemma-4-31b-it"]
+  pool: ["direct:groq", "direct:cerebras", "fallback", "direct:groq:qwen/qwen3.8-27b", "direct:nvidia", "direct:nvidia:nvidia/nemotron-3-ultra-550b-a55b", "direct:sambanova", "direct:ovh", "relay", "gemini:gemma-4-31b-it"]   # pa-test 12 Dec: openrouter free slug gone, mistral needs billing
   # Fact-checker looks claims up with a free DuckDuckGo search before judging them.
   factcheck_web_search: true
 

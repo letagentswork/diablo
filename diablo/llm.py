@@ -231,7 +231,7 @@ GITHUB_MODELS_URL = "https://models.github.ai/inference/chat/completions"
 DIRECT = {
     "groq": ("https://api.groq.com/openai/v1/chat/completions", "openai/gpt-oss-120b"),
     "cerebras": ("https://api.cerebras.ai/v1/chat/completions", "gpt-oss-120b"),
-    "nvidia": ("https://integrate.api.nvidia.com/v1/chat/completions", "meta/llama-3.3-70b-instruct"),
+    "nvidia": ("https://integrate.api.nvidia.com/v1/chat/completions", "z-ai/glm-5.3-flash"),  # llama-3.3 retired Aug 2026
     "openrouter": ("https://openrouter.ai/api/v1/chat/completions", "meta-llama/llama-3.3-70b-instruct:free"),
     "mistral": ("https://api.mistral.ai/v1/chat/completions", "mistral-small-latest"),
     "sambanova": ("https://api.sambanova.ai/v1/chat/completions", "Meta-Llama-3.3-70B-Instruct"),

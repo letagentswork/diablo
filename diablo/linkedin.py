@@ -487,7 +487,7 @@ def make_creative(p: dict) -> dict:
         for f in (slides[0], pdf):
             media.put(f)
         p["deck"] = {"cover": str(slides[0]), "pdf": str(pdf), "slides": len(slides), "keyword": kw}
-        if kw not in p["text"].upper():
+        if f"COMMENT {kw}" not in p["text"].upper():  # the bare word (e.g. the company name) is not a CTA
             p["text"] = p["text"].rstrip() + f"\n\nComment {kw} and I'll send you the details."
             p["hash"] = _hash(p["text"])
     except Exception as e:  # noqa: BLE001
