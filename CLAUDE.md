@@ -433,6 +433,14 @@ A 404 from `gh` on this repo means the wrong one is active: `gh auth switch`.
   goes up, with ⚠️). `factory.review_hires()` (weekly plan): 14+ days old and mostly rejected or <3 useful actions ->
   "Retire?" approval.
 
+## Instagram blocked != everything blocked (12 Dec 2026, owner)
+- "Even though instagram blocks reels, let the videos still upload in multiple socials": while `ig_blocked_until` is
+  set (or a post attempt hits the block), `ceo._post_elsewhere` sends the due approved reel to YouTube (`_post_youtube`)
+  and Chiron (`chiron._queue`: Facebook/Threads/Bluesky, owner's digest tap as usual) once (kv `elsewhere:<id>`), keeps
+  it `approved` so Instagram posts it after the block, and sets `chiron:queued:<id>` so it is never cross-posted twice.
+  Paced like unslotted reels (3 h, `last_post_at`) so the backlog doesn't flood YouTube. Manual job `reject` (reel ids)
+  = tapping Reject (extras too).
+
 ## Status on 1 Dec 2026 and what's next
 Done: all agents live, instant taps on, Calendly in, Ultima on (Gumroad), Search Console verified, affiliate
 desk built (Make, ElevenLabs, beehiiv joined; n8n, Descript, Lovable applied), plugins added (FreeLLMAPI backup

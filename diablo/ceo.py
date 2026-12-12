@@ -576,13 +576,18 @@ def _post_due_reel(force: bool = False) -> str | None:
             continue
         from .publish import instagram as _ig
 
-        if _ig.blocked_until():  # Instagram's anti-spam pause: nothing goes out, nothing counts as a failed try
-            return None
+        if _ig.blocked_until():  # Instagram's anti-spam pause: the other socials still get it (Instagram later)
+            if not force and _too_soon():  # 16 overdue reels must not all hit YouTube in one day
+                return None
+            if _post_elsewhere(r):
+                return None
+            continue
         try:
             media_id, video = _publish_to_instagram(r)
         except Exception as e:
             if isinstance(e, _ig.Blocked) or _ig.is_block(e):
                 log.warning("Instagram blocked posting reel %d; paused, not counted as a try", r["id"])
+                _post_elsewhere(r)
                 return None
             with connect() as db:
                 tries = int(kv_get(db, f"post_tries:{r['id']}", "0") or 0) + 1
@@ -623,6 +628,43 @@ def _publish_to_instagram(r) -> tuple[str, str]:
     label = series.part_label(r["id"])  # "Agent Pipelines · Part 3" for a series reel, counted now
     caption = f"{label}\n\n{caption}" if label else caption
     return instagram.publish_reel(str(video), f"{caption}\n\n{tags}".strip()), video
+
+
+def _too_soon() -> bool:
+    with connect() as db:
+        last = kv_get(db, "last_post_at")
+    try:
+        return bool(last) and datetime.now(timezone.utc) - datetime.fromisoformat(last) < timedelta(hours=UNSLOTTED_GAP_H)
+    except ValueError:
+        return False
+
+
+def _post_elsewhere(r) -> bool:
+    """Instagram is blocked (owner, 12 Dec: "let the videos still upload in multiple socials"): the approved reel goes
+    to YouTube and Chiron's platforms (Facebook, Threads, Bluesky) now, and stays 'approved' so Instagram posts it once
+    the block lifts. Done once per reel (kv elsewhere:<id>); Chiron is told so it doesn't cross-post it a second time.
+    True if it went out now (counts for the posting pace), False if it already had."""
+    with connect() as db:
+        if kv_get(db, f"elsewhere:{r['id']}"):
+            return False
+        kv_set(db, f"elsewhere:{r['id']}", now())
+        kv_set(db, f"chiron:queued:{r['id']}", now())  # Chiron's own tick skips it when Instagram posts it later
+        kv_set(db, "last_post_at", datetime.now(timezone.utc).isoformat())  # keep the usual pace between reels
+    if not _guide_url(r["id"]):
+        _publish_guide(r["id"])  # the guide link the captions point to
+    yt = _post_youtube(r["id"])  # sends its own ▶️ / ⚠️ note
+    lines = []
+    try:
+        from .growth import chiron
+
+        lines = chiron._queue(dict(r))
+    except Exception as e:  # noqa: BLE001 - nothing connected yet / one platform down: YouTube still went out
+        log.warning("Cross-post of reel %d while Instagram is blocked: %s", r["id"], type(e).__name__)
+    went = (["YouTube"] if yt else []) + (["Facebook, Threads and Bluesky (in your approvals)"] if lines else [])
+    telegram.send(Html(f"📤 {b('Instagram is paused')} · Reel #{r['id']} "
+                       + (f"goes to {' and '.join(went)} now." if went else "couldn't go anywhere else yet.")
+                       + "\nInstagram gets it when the block lifts."))
+    return True
 
 
 def _after_post(r, media_id: str, video, local) -> None:

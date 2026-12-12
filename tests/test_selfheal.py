@@ -261,3 +261,43 @@ def test_pause_reminder_once_a_day_not_on_pause_day(monkeypatch, setup):
     assert len(msgs) == 1
     assert "since Thu 03 Dec" in msgs[0] or "since" in msgs[0]
     assert "/resume" in msgs[0] and "1 approved reel waiting" in msgs[0]
+
+
+def test_instagram_blocked_reel_still_goes_to_other_socials_once(monkeypatch, setup):
+    """Owner, 12 Dec: Instagram's block must not stop YouTube/Facebook/Threads/Bluesky. Instagram gets it later."""
+    from diablo.growth import chiron
+    from diablo.publish import instagram
+
+    _reel(1)
+    _reel(2)
+    with dbmod.connect() as db:
+        dbmod.kv_set(db, "ig_blocked_until", (datetime.now(timezone.utc) + timedelta(hours=5)).isoformat())
+    yt, queued = [], []
+    monkeypatch.setattr(ceo, "_post_youtube", lambda rid, *a: yt.append(rid) or "YT")
+    monkeypatch.setattr(chiron, "_queue", lambda r: queued.append(r["id"]) or ["queued"])
+    monkeypatch.setattr(instagram, "publish_reel", lambda *a, **k: pytest.fail("posted while blocked"))
+    assert ceo._post_due_reel(force=True) is None
+    assert ceo._post_due_reel(force=True) is None  # next call: the next reel, never the same one twice
+    assert ceo._post_due_reel(force=True) is None
+    assert yt == [1, 2] and queued == [1, 2]
+    assert "goes to YouTube and Facebook" in setup[-1]
+    with dbmod.connect() as db:
+        assert dbmod.kv_get(db, "chiron:queued:1")  # Chiron won't cross-post it again after Instagram
+        st = dict(db.execute("SELECT id, status FROM reels").fetchall())
+    assert st == {1: "approved", 2: "approved"}  # still waiting for Instagram
+
+
+def test_blocked_backlog_keeps_the_3_hour_pace(monkeypatch, setup):
+    from diablo.growth import chiron
+
+    _reel(1)
+    _reel(2)
+    with dbmod.connect() as db:
+        dbmod.kv_set(db, "ig_blocked_until", (datetime.now(timezone.utc) + timedelta(hours=5)).isoformat())
+    yt = []
+    monkeypatch.setattr(ceo, "_post_youtube", lambda rid, *a: yt.append(rid) or "YT")
+    monkeypatch.setattr(chiron, "_queue", lambda r: [])
+    monkeypatch.setattr(ceo, "_reel_is_due", lambda r, local, force: True)  # both slots long past
+    ceo._post_due_reel()
+    ceo._post_due_reel()
+    assert yt == [1]  # the second waits 3 hours
