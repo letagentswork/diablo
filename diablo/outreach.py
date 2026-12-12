@@ -131,7 +131,8 @@ def serve(city: str = "", note: str = "") -> str:
     wa = telegram.wa_link(x.get("phone") or "", msg)
     e = fmt.esc
     stars = f" · {x['rating']}★ · {x.get('reviews') or 0} reviews" if x.get("rating") else ""
-    head = f"{x['co_name']} · {x.get('city') or ''}" if x.get("co_name") else (x.get("city") or "")
+    town = str(x.get("city") or "").split(",")[0].strip()  # a room's "where" can list five cities
+    head = f"{x['co_name']} · {town}" if x.get("co_name") else town
     lines = ([e(note)] if note else []) + [
         f"<b>🎯 Lead · {e(head.strip(' ·'))}</b> ({len(leads) - 1} more waiting)",
         f"<b>{e(x.get('name') or '')}</b> · {e(x.get('category') or '')}{stars}",
