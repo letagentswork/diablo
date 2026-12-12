@@ -1,35 +1,24 @@
-# Claude $500 Weekly Credit Setup Guide
-Turn Anthropic's promotional credits into a free testing lab for your AI agents.
+# Get $500 Weekly in Free Claude Credits: A Step-by-Step Guide
+Build custom workflows with zero monthly software expenses.
 
 ## What You Need
-* **Anthropic Console Account:** Free to create at console.anthropic.com.
-* **Project Details:** A clear description of the AI agent you want to build.
-* **Cost:** Free to apply. If approved, $500 in weekly credits covers over 100 million input tokens using Claude 3.5 Haiku ($0.80 per million input tokens, $4.00 per million output tokens). 
+- An Anthropic developer account (free)
+- A local agent framework (free)
+- Approved API keys (free)
+- A project to submit for promotional credits (your own project idea)
 
-## Step-by-Step Setup
+## Steps to Get $500 Weekly in Free Claude Credits
+1. Open the Anthropic developer console and go to your organization settings.
+2. Submit your project details to get your weekly promotional credits: fill in the project name, description, and category.
+3. Link your approved API keys to your local agent framework: copy and paste the API key into the framework settings.
+4. Deploy tasks that run on the sponsored platform tokens: select the "Use sponsored tokens" option in the task settings.
+5. Verify your account and project details to ensure promotional credits are applied correctly.
 
-1. **Create your account**
-   Go to the Anthropic Console and set up your developer account. This part is free.
+## Common Mistakes and Fixes
+- Mistake: Not submitting project details correctly.
+  Fix: Check the Anthropic developer console for project submission guidelines.
+- Mistake: Not linking API keys correctly.
+  Fix: Check the local agent framework documentation for API key integration instructions.
 
-2. **Check your billing settings**
-   Navigate to your organization settings in the console dashboard. Locate the billing and credits section.
-
-3. **Apply for promotional credits**
-   Submit an application for the promotional credit program. Fill in your exact project details and use case. Be specific about what you are building.
-
-4. **Verify your credit balance**
-   Wait for approval. Once approved, your API dashboard will automatically apply the weekly credit balance first before charging any payment method.
-
-5. **Connect your endpoint**
-   Build your custom agent script. Point your API endpoint directly to the Anthropic API using your new credentials.
-
-6. **Run your tests**
-   Execute your test suites continuously. The weekly credits let you test agent logic without high infrastructure costs.
-
-## Common Mistakes & Fixes
-* **Mistake:** Your credit application gets rejected.
-  * **Fix:** Make sure your use case is detailed. Generic applications often get denied. Explain the exact agent workflow you are building.
-* **Mistake:** You still see charges on your card.
-  * **Fix:** Check your billing dashboard to ensure the promotional credit balance is active and selected as the primary payment source for API calls.
-
-Want to see more practical agent builds? Follow @letagentswork.
+## Next Step
+Follow @letagentswork for more updates on using Claude credits and building custom workflows with zero monthly software expenses.
