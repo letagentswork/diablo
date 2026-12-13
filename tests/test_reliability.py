@@ -113,7 +113,7 @@ def test_stale_brain_status_files_no_engineer_job(monkeypatch):
     def run(at):
         filed.clear()
         with dbmod.connect() as conn:
-            dbmod.kv_set(conn, "brain_status", json.dumps({"at": at, "fallback": "FAILED: 500"}))
+            dbmod.kv_set(conn, "brain_status", json.dumps({"at": at, "direct:groq": "FAILED: 500"}))
         out = engineer.audit()
         return " ".join(map(str, out or [])) + " ".join(map(str, filed))
 
