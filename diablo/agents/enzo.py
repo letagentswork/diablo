@@ -29,8 +29,11 @@ DEFAULT_QUERIES = [
     "remotion skill", "remotion 3d", "remotion transitions", "remotion captions", "remotion sound design",
     "open source text to speech voice", "kokoro tts alternative", "cc0 sound effects", "free sound effects library",
     "open source ai model video", "motion graphics react", "instagram growth automation",
+    "llm disk streaming memory mapped", "colibri llm", "gguf cpu inference", "llama.cpp mmap",
+    "local llm runner no gpu", "offline ai model laptop",
 ]
-DEFAULT_CODE_QUERIES = ["filename:SKILL.md remotion", "filename:SKILL.md video", "filename:SKILL.md instagram"]
+DEFAULT_CODE_QUERIES = ["filename:SKILL.md remotion", "filename:SKILL.md video", "filename:SKILL.md instagram",
+                        "filename:SKILL.md llm", "filename:SKILL.md local-ai"]
 DEFAULTS = {"every_days": 7, "min_stars": 20, "max_age_months": 12, "score_top": 15, "queue_max": 3,
             "min_score": 7, "per_query": 10, "repo_lookups": 10}
 
@@ -39,7 +42,7 @@ Shorts about AI agents. Stack: Python on GitHub Actions, Gemini free tier, Kokor
 motion graphics with captions, FFmpeg, Instagram Graph API, ReplyKaro for comment DMs.
 Score how much each open-source project would improve Diablo or Tempest's companies (better visuals, voice, sound, captions,
 business skills (founder, sales, LinkedIn, website design), lead finding, video making,
-growth, reliability) at $0. Be strict: generic or unrelated projects get 1-3.
+growth, reliability, local LLM inference with disk streaming) at $0. Be strict: generic or unrelated projects get 1-3.
 
 Candidates:
 {items}

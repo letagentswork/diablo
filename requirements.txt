@@ -13,3 +13,5 @@ faster-whisper>=1.0
 # Optional paid upgrade only: anthropic>=0.40
 cryptography      # Google Sheets service-account sign-in
 yt-dlp>=2025.1.1   # reel lab: fetch reels the owner shares
+# Optional: local LLM runner (GGUF models via llama-cpp-python, disk streaming with mmap)
+# llama-cpp-python>=0.3.0
