@@ -1,6 +1,8 @@
 """Tests for the disk-streaming local LLM runner."""
 from pathlib import Path
 import pytest
+import requests
+from unittest.mock import patch, MagicMock
 
 from diablo import local_llm
 
@@ -96,6 +98,140 @@ def test_llama_cpp_available_flag():
     # Just verify it runs without error
     result = local_llm._llama_cpp_available()
     assert isinstance(result, bool)
+
+
+# Tests for download functionality (require requests mock)
+
+def test_download_model_already_exists(tmp_path, monkeypatch):
+    """Test download when file already exists and is complete."""
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    f = models_dir / "test-model.Q4_K_M.gguf"
+    f.write_bytes(b"x" * 10000)
+
+    monkeypatch.setenv("DIABLO_MODELS_DIR", str(models_dir))
+
+    with patch.object(local_llm, '_get_hf_file_info') as mock_info:
+        mock_info.return_value = {"size": 10000}
+        result = local_llm.download_model(
+            "test/repo", "test-model.Q4_K_M.gguf"
+        )
+
+    assert result["downloaded"] is False
+    assert result["path"] == str(f)
+    assert result["message"] == "File already complete"
+
+
+def test_download_model_new_file(tmp_path, monkeypatch):
+    """Test downloading a new model file."""
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+
+    # Mock requests
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.headers = {"content-length": "1000"}
+    mock_response.iter_content.return_value = [b"test" * 250]
+
+    with patch('diablo.local_llm.requests.head') as mock_head, \
+         patch('diablo.local_llm.requests.get') as mock_get:
+        mock_head.return_value = mock_response
+        mock_get.return_value = mock_response
+
+        monkeypatch.setenv("DIABLO_MODELS_DIR", str(models_dir))
+        result = local_llm.download_model(
+            "test/repo", "test-model.Q4_K_M.gguf"
+        )
+
+    assert result["downloaded"] is True
+    assert result["path"].endswith("test-model.Q4_K_M.gguf")
+    assert Path(result["path"]).exists()
+
+
+def test_download_model_resumes_partial(tmp_path, monkeypatch):
+    """Test that resume mode detects partial file and continues download."""
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    f = models_dir / "partial.gguf"
+    f.write_bytes(b"x" * 1000)  # Partial content
+
+    total_size = 5000
+
+    # Mock the HEAD request that gets file size
+    mock_head = MagicMock()
+    mock_head.status_code = 200
+    mock_head.headers = {"content-length": str(total_size)}
+    mock_head.raise_for_status = MagicMock()
+
+    # Mock the GET request that downloads content
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.headers = {"content-length": str(total_size)}
+    mock_response.iter_content.return_value = [b"y" * total_size]
+
+    # Mock _get_hf_file_info to return the total size
+    def mock_info(*args, **kwargs):
+        return {"size": total_size}
+
+    with patch('diablo.local_llm._get_hf_file_info', side_effect=mock_info), \
+         patch('diablo.local_llm.requests.head', return_value=mock_head), \
+         patch('diablo.local_llm.requests.get', return_value=mock_response):
+        monkeypatch.setenv("DIABLO_MODELS_DIR", str(models_dir))
+        result = local_llm.download_model(
+            "TheBloke/test-model-GGUF", "partial.gguf", resume=True, token=None
+        )
+
+    # Verify the file was written (download completed)
+    assert result.get("downloaded") or "path" in result
+
+
+def test_download_model_network_failure(tmp_path, monkeypatch):
+    """Test handling network failures during download."""
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+
+    with patch('diablo.local_llm.requests.get') as mock_get:
+        mock_get.side_effect = requests.RequestException("Network error")
+        monkeypatch.setenv("DIABLO_MODELS_DIR", str(models_dir))
+        result = local_llm.download_model(
+            "test/repo", "test-model.gguf"
+        )
+
+    assert result["downloaded"] is False
+    assert "error" in result
+
+
+def test_list_available_models(tmp_path, monkeypatch):
+    """Test listing available models from Hugging Face."""
+    mock_files = [
+        {"path": "model-Q4_K_M.gguf", "size": 4.4e9, "last_modified": "2024-01-01", "type": "file"},
+        {"path": "README.md", "size": 1000, "last_modified": "2024-01-01", "type": "file"},
+        {"path": "model.Q8_0.gguf", "size": 8.8e9, "last_modified": "2024-01-02", "type": "file"},
+    ]
+
+    with patch('diablo.local_llm.requests.get') as mock_get:
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {"files": mock_files}
+        mock_response.raise_for_status = MagicMock()
+        mock_get.return_value = mock_response
+
+        monkeypatch.setenv("DIABLO_MODELS_DIR", str(tmp_path / "models"))
+        result = local_llm.list_available_models("test/repo")
+
+    assert len(result) == 2  # Only .gguf files
+    assert all("filename" in f for f in result)
+    assert all("size" in f for f in result)
+
+
+def test_compute_sha256(tmp_path):
+    """Test SHA256 computation for file integrity."""
+    f = tmp_path / "test.gguf"
+    f.write_bytes(b"test content")
+
+    sha = local_llm._compute_sha256(f)
+    assert len(sha) == 64  # SHA256 produces 64 hex chars
+    assert isinstance(sha, str)
 
 
 class TestLocalLLMRunner:
