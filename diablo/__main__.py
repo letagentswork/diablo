@@ -57,6 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("tap")          # handle new taps/messages right now (started by the relay)
     sub.add_parser("site-files")  # sitemap, robots.txt, blog index and the Search Console verification file
     sub.add_parser("longform")  # Veyron: render the next chapters of this week's long video
+    sg = sub.add_parser("segment"); sg.add_argument("--topic", required=True, help="video file path")  # Veyron: cut list
     sub.add_parser("team")      # run every team agent once + send the approvals digest
     sub.add_parser("health")    # Valkyrie's full check-up to Telegram
     sub.add_parser("crosspost-retry")  # owner-approved: retry failed Facebook/Threads/Bluesky cross-posts
@@ -184,6 +185,11 @@ def main(argv: list[str] | None = None) -> int:
         from .growth import veyron
         r = veyron._active()
         out = {"longform": veyron.produce(r["id"], 50) if r and r["status"] == "producing" else "idle"}
+    elif args.cmd == "segment":
+        from pathlib import Path
+
+        from .growth.veyron_parts import segmenter
+        out = {"segment": segmenter.run(Path(args.topic))}
     elif args.cmd == "team":
         from . import team, telegram
         out = {"tick": team.tick_all(), "digest_items": team.send_digest(force=True)}
