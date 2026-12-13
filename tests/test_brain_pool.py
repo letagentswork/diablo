@@ -56,3 +56,9 @@ def test_backup_brain_exports_direct_keys(monkeypatch, tmp_path):
         pass
     text = env_file.read_text()
     assert "FREE_KEY_GROQ=gsk_test" in text and "UNKNOWNCO" not in text and "GEMINI" not in text
+
+
+def test_failing_brains_not_in_configured_pool():
+    # pa-test 13 Dec: the router "fallback" and direct:nvidia (default model) failed
+    pool = llm.pool()
+    assert "fallback" not in pool and "direct:nvidia" not in pool
