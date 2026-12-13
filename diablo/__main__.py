@@ -75,6 +75,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("engineer-audit")
     ht = sub.add_parser("hooktest"); ht.add_argument("--topic", required=True, help="parent reel id, or 'offer'")
     pp = sub.add_parser("paper"); pp.add_argument("--topic", default="", help="backtest | tick | (scorecard)")
+    llm_cmd = sub.add_parser("local-llm", help="Disk-streaming local LLM runner (GGUF via llama-cpp-python)")
+    llm_cmd.add_argument("--topic", default="list", help="list | recommend [task] | load <model> | chat <model> <prompt>")
     sub.add_parser("qc", help="Huracan checks reels and LinkedIn drafts already waiting to go public")
     lk = sub.add_parser("linkedin"); lk.add_argument("--topic", default="", help="plan | prospects | (tick)")
     ld = sub.add_parser("leads"); ld.add_argument("--topic", default="Tirupati", help="city [100] [: types]")
@@ -350,6 +352,39 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "paper":
         from . import paperlab
         out = {"paper": paperlab.run(args.topic)}
+    elif args.cmd == "local-llm":
+        from . import local_llm
+        parts = args.topic.split()
+        if parts[0] == "list":
+            models = local_llm.list_local_models()
+            out = {"models": models}
+        elif parts[0] == "recommend":
+            task = parts[1] if len(parts) > 1 else "general"
+            out = {"recommendations": local_llm.recommend_models_for_task(task)}
+        elif parts[0] == "load":
+            if len(parts) < 2:
+                out = {"error": "Usage: local-llm load <model_name_or_path>"}
+            else:
+                model_name = " ".join(parts[1:])
+                try:
+                    runner = local_llm.load_model(model_name)
+                    out = {"loaded": model_name, "model_path": str(runner.model_path)}
+                except Exception as e:
+                    out = {"error": str(e)}
+        elif parts[0] == "chat":
+            if len(parts) < 3:
+                out = {"error": "Usage: local-llm chat <model> <prompt>"}
+            else:
+                model_name = parts[1]
+                prompt = " ".join(parts[2:])
+                try:
+                    runner = local_llm.load_model(model_name)
+                    response = runner.chat([{"role": "user", "content": prompt}], max_tokens=256)
+                    out = {"model": model_name, "prompt": prompt, "response": response}
+                except Exception as e:
+                    out = {"error": str(e)}
+        else:
+            out = {"error": f"Unknown local-llm command: {parts[0]}. Use: list, recommend [task], load <model>, chat <model> <prompt>"}
     elif args.cmd == "qc":
         from . import qc
 
