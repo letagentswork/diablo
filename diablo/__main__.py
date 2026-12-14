@@ -74,6 +74,7 @@ def main(argv: list[str] | None = None) -> int:
     ff = sub.add_parser("fix-finish"); ff.add_argument("--topic", required=True, help="engineer job id")
     sub.add_parser("engineer-audit")
     ht = sub.add_parser("hooktest"); ht.add_argument("--topic", required=True, help="parent reel id, or 'offer'")
+    ds = sub.add_parser("dirsub"); ds.add_argument("--topic", default="", help="queue | (run now)")
     pp = sub.add_parser("paper"); pp.add_argument("--topic", default="", help="backtest | tick | (scorecard)")
     llm_cmd = sub.add_parser("local-llm", help="Disk-streaming local LLM runner (GGUF via llama-cpp-python)")
     llm_cmd.add_argument("--topic", default="list", help="list | recommend [task] | load <model> | chat <model> <prompt>")
@@ -349,6 +350,9 @@ def main(argv: list[str] | None = None) -> int:
         from . import leadlist, outreach
         nxt, _, city = args.topic.partition(" ")
         out = {"leads": (outreach.serve(city) or "served") if nxt == "next" else leadlist.run(args.topic)}
+    elif args.cmd == "dirsub":
+        from .money import dirsub
+        out = {"dirsub": dirsub.queue() if args.topic == "queue" else dirsub.run()}
     elif args.cmd == "paper":
         from . import paperlab
         out = {"paper": paperlab.run(args.topic)}
