@@ -236,6 +236,7 @@ DIRECT = {
     "mistral": ("https://api.mistral.ai/v1/chat/completions", "mistral-small-latest"),
     "sambanova": ("https://api.sambanova.ai/v1/chat/completions", "Meta-Llama-3.3-70B-Instruct"),
     "ovh": ("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Meta-Llama-3_3-70B-Instruct"),
+    "huggingface": ("https://api-inference.huggingface.co/models/", "meta-llama/Llama-3.3-70B-Instruct"),  # HF Inference API
 }
 
 
@@ -245,6 +246,9 @@ def _direct(name: str) -> tuple[str, str, str] | None:
     if prov not in DIRECT:
         return None
     key = os.environ.get(f"FREE_KEY_{prov.upper()}")
+    if prov == "huggingface":
+        # Hugging Face uses HF_TOKEN or HUGGINGFACE_TOKEN as env var
+        key = key or os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACE_TOKEN")
     return (DIRECT[prov][0], key, model[0] if model else DIRECT[prov][1]) if key else None
 
 
