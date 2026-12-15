@@ -44,6 +44,14 @@ def parse_keys(text: str) -> list[dict]:
     return keys
 
 
+def export_hf_token(keys: list[dict]) -> None:
+    """Export Hugging Face token as HF_TOKEN for direct API calls and FreeLLMAPI."""
+    for k in keys:
+        if k["platform"] == "huggingface" and not os.environ.get("HF_TOKEN"):
+            _github_env("HF_TOKEN", k["key"])
+            break
+
+
 def _github_env(name: str, value: str) -> None:
     print(f"::add-mask::{value}")
     path = os.environ.get("GITHUB_ENV")
@@ -68,6 +76,9 @@ def cloudflare() -> dict:
 def up(wait_s: int = 120) -> dict:
     keys = parse_keys(os.environ.get("FREELLMAPI_KEYS", ""))
     from .llm import DIRECT
+
+    # Export HF_TOKEN for direct Hugging Face Inference API calls
+    export_hf_token(keys)
 
     for k in keys:  # the same keys, also called directly (llm "direct:<provider>"): one router down != all down
         if k["platform"] in DIRECT and not os.environ.get(f"FREE_KEY_{k['platform'].upper()}"):

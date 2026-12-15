@@ -62,3 +62,48 @@ def test_failing_brains_not_in_configured_pool():
     # pa-test 13 Dec: the router "fallback" and direct:nvidia (default model) failed
     pool = llm.pool()
     assert "fallback" not in pool and "direct:nvidia" not in pool
+
+
+def test_huggingface_direct_provider_in_direct_map():
+    # Hugging Face Inference API is now a direct provider (added for rate-limit fallback)
+    assert "huggingface" in llm.DIRECT
+    assert llm.DIRECT["huggingface"][0] == "https://api-inference.huggingface.co/models/"
+    assert "Llama" in llm.DIRECT["huggingface"][1]  # default model
+
+
+def test_huggingface_token_readiness(monkeypatch):
+    # Without HF_TOKEN, it's not ready
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.delenv("HUGGINGFACE_TOKEN", raising=False)
+    monkeypatch.delenv("FREE_KEY_HUGGINGFACE", raising=False)
+    monkeypatch.setattr(llm, "_pool_down", {})
+    assert not llm._pool_ready("direct:huggingface")
+
+    # With HF_TOKEN, it's ready
+    monkeypatch.setenv("HF_TOKEN", "hf_test_token")
+    monkeypatch.setattr(llm, "_pool_down", {})
+    assert llm._pool_ready("direct:huggingface")
+
+    # With HUGGINGFACE_TOKEN, it's ready
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.setenv("HUGGINGFACE_TOKEN", "hf_test_token_2")
+    monkeypatch.setattr(llm, "_pool_down", {})
+    assert llm._pool_ready("direct:huggingface")
+
+    # With FREE_KEY_HUGGINGFACE, it's ready
+    monkeypatch.delenv("HUGGINGFACE_TOKEN", raising=False)
+    monkeypatch.setenv("FREE_KEY_HUGGINGFACE", "free_test_token")
+    monkeypatch.setattr(llm, "_pool_down", {})
+    assert llm._pool_ready("direct:huggingface")
+
+
+def test_huggingface_model_override(monkeypatch):
+    # Test model override for Hugging Face
+    monkeypatch.setattr(llm, "_pool_down", {})
+    monkeypatch.setenv("HF_TOKEN", "test_token")  # Need token for _direct to return non-None
+    result = llm._direct("direct:huggingface:mistralai/Mistral-7B-Instruct-v0.3")
+    assert result is not None
+    url, key, model = result
+    assert url == "https://api-inference.huggingface.co/models/"
+    assert model == "mistralai/Mistral-7B-Instruct-v0.3"
+    assert key == "test_token"
