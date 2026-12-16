@@ -163,29 +163,85 @@ def test_plan_writes_drafts_and_review_sends_them(mem, monkeypatch):
     assert li.plan(datetime(2026, 12, 7, 9, 0, tzinfo=IST)).startswith("LinkedIn: nothing new")
 
 
-def test_prospects_are_deduped_and_followed_up(mem, monkeypatch):
-    import json
+def _activity(d):  # a LinkedIn post id made on that day (ids hold the time)
+    return int(d.timestamp() * 1000) << 22
 
-    monkeypatch.setattr("diablo.webtools.research", lambda q, **k: "[1] Acme - https://acme.in\n    hiring ops")
-    monkeypatch.setattr(li.llm, "ask_json", lambda prompt, **k: {"prospects": [
-        {"company": "Acme Pvt Ltd", "who": "Founder", "signal": "hiring ops", "url": "https://acme.in",
-         "note": "Hi, saw Acme is growing.", "follow1": "Just following up.", "follow2": "Closing the loop."},
-        {"company": "Old Friend Homestay", "who": "Owner", "signal": "x", "url": "", "note": "Hi"}]})
-    with dbmod.connect() as conn:
-        dbmod.kv_set(conn, "client_room_sent:stay", json.dumps(["old friend homestay"]))
-    li.find_prospects(datetime(2026, 12, 7, 11, 0, tzinfo=IST))
-    pr = li.prospects()
-    assert [p["company"] for p in pr] == ["Acme Pvt Ltd"]  # once, and never one the client room already sent
-    pid = pr[0]["id"]
+
+def test_real_people_and_posts_asking_for_help_then_the_lead_pipeline(mem, monkeypatch):
+    """16 Dec: cards said "Find: Founder" with no person, so he sent 0 requests. Fake people only (public repo)."""
+    from datetime import timedelta, timezone
+
+    from diablo import outreach, reach
+
+    now = datetime(2026, 12, 16, 11, 0, tzinfo=IST)
+    fresh, old = _activity(datetime(2026, 12, 10, tzinfo=IST)), _activity(datetime(2026, 6, 1, tzinfo=IST))
+    hits = [
+        {"title": "Looking for a web developer", "url": f"https://www.linkedin.com/posts/asha-testperson-1a2b3c_web-activity-{fresh}-x",
+         "text": "I run a design firm and need a website"},
+        {"title": "Old ask", "url": f"https://www.linkedin.com/posts/omar-oldpost_web-activity-{old}-x", "text": "need a website"},
+        {"title": "Ravi Example", "url": "https://linkedin.com/in/ravi-example-99", "text": "Founder, Example Logistics"},
+        {"title": "Junk", "url": "https://junk.example/page", "text": "x"}]
+    monkeypatch.setattr(reach, "search", lambda q, ch="web", limit=5: hits)
+    prompts = []
+
+    def brain(prompt, **k):
+        prompts.append(prompt)
+        return {"prospects": [
+            {"n": 2, "name": "Ravi Example", "who": "Founder", "org": "Example Logistics", "why_them": "runs a logistics firm",
+             "why_buy": "less manual work", "score": 9, "note": "Hi Ravi, we charge just Rs 5000", "hello": "Hi Ravi, thanks!"},
+            {"n": 1, "name": "Asha Testperson", "who": "Owner", "org": "", "why_them": "asked for a web developer",
+             "why_buy": "gets the site she asked for", "score": 7, "note": "Hi Asha, saw your post.",
+             "hello": "Hi Asha, thank you for connecting!", "inmail": "Your website\n\nHi Asha"},
+            {"n": 2, "name": "Invented Nobody", "who": "CEO", "note": "Hi"}, {"n": 9, "name": "Out Of Range", "note": "Hi"}]}
+
+    monkeypatch.setattr(li.llm, "ask_json", brain)
+    li._put("li:prospect_for", "offdefault")
+    assert "2 new people" in li.find_prospects(now)
+    assert "omar-oldpost" not in prompts[0] and "junk" not in prompts[0].lower()
+    assert "no new people" in li.find_prospects(now)  # never the same person twice
+    ps = {p["name"]: p for p in li.prospects()}
+    assert set(ps) == {"Asha Testperson", "Ravi Example"} and "5000" not in ps["Ravi Example"]["note"]
+
+    assert li.command("connect") == ""  # the one asking for help comes first
+    text, buttons = mem[-1]
+    flat = {t: d for row in buttons for t, d in row}
+    assert "Asha Testperson" in text and "Why them" in text and "Why they'd buy" in text
+    assert flat["🔗 2. Open profile"] == "https://www.linkedin.com/in/asha-testperson-1a2b3c"
+    assert flat["📋 1. Copy note"].startswith("copy:Hi Asha")
+    pid = ps["Asha Testperson"]["id"]
+    li.command(f"inmail:{pid}")
+    assert "Your website" in mem[-1][0]
     li.command(f"sent:{pid}")
-    p = li._get(f"li:prospect:{pid}")
-    p["sent_at"] = "2026-12-01"
-    li._put(f"li:prospect:{pid}", p)
-    assert li.follow_ups(datetime(2026, 12, 7, 12, 0, tzinfo=IST)) == 1
-    assert li.follow_ups(datetime(2026, 12, 7, 12, 30, tzinfo=IST)) == 0  # reminded once
-    li.command(f"fu:{pid}")
-    li.command(f"rep:{pid}")
-    assert li._get(f"li:prospect:{pid}")["status"] == "responded"
+    assert "Ravi Example" in mem[-1][0]
+    assert li.accepted_check(datetime.now(IST)) == 0  # sent today: ask from tomorrow
+    assert li.accepted_check(datetime.now(IST) + timedelta(days=1)) == 1 and f"li:acc:{pid}" in str(mem[-1][1])
+
+    assert li.command(f"acc:{pid}") == ""  # accepted -> the normal lead pipeline
+    assert "is now a lead" in mem[-1][0] and "thank you for connecting" in mem[-1][0]
+    outreach.board()
+    assert "Accepted on LinkedIn" in mem[-1][0]
+    lid = next(d for row in mem[-1][1] for _, d in row if d.startswith("lead:hello:")).split(":")[2]
+    outreach.command(f"sent:{lid}")
+    later = datetime.now(timezone.utc).replace(hour=6) + timedelta(days=4)
+    assert "1 reminders" in outreach.tick(later)
+    assert "linkedin.com/in/asha" in str(mem[-1][1]) and "wa.me" not in str(mem[-1][1])
+
+
+def test_requests_nobody_accepted_are_closed(mem):
+    li._put("li:prospect:a1", {"id": "a1", "name": "Ravi Example", "for": "stay", "status": "contacted",
+                               "profile": "https://www.linkedin.com/in/ravi", "sent_at": "2026-11-01"})
+    assert li.accepted_check(datetime(2026, 12, 16, 18, 0, tzinfo=IST)) == 0
+    assert li._get("li:prospect:a1")["status"] == "closed"
+
+
+def test_every_company_hunts():
+    assert set(li.PEOPLE) == set(li.ASKS) == set(li.PROSPECT_DEFAULT.split(",")) == set(li.IDENTITIES) - {"personal"}
+
+
+def test_copy_button_is_a_telegram_copy_button():
+    from diablo import telegram
+
+    assert '"copy_text": {"text": "Hi Asha"}' in telegram._keyboard([[("Copy", "copy:Hi Asha")]])
 
 
 def test_first_tick_opens_the_office_and_starts_a_plan(mem, monkeypatch):
@@ -239,11 +295,11 @@ def test_pages_on_profile_intros_first_then_client_posts(mem, monkeypatch):
 def test_invites_client_first_then_growth_paced_20_a_day_100_a_week(mem, monkeypatch):
     monkeypatch.setattr(li, "CLIENT_INVITES", 2)
     for i, name in enumerate(["Acme Test Ltd", "Beta Test Co"]):
-        li._put(f"li:prospect:p{i}", {"id": f"p{i}", "company": name, "who": "Founder", "for": "offdefault",
-                                      "signal": "s", "url": "", "note": "Hi", "inmail": "Subject\n\nHi", "status": "new",
+        li._put(f"li:prospect:p{i}", {"id": f"p{i}", "company": "Co", "name": name, "who": "Founder", "for": "offdefault",
+                                      "why_them": "s", "why_buy": "g", "profile": f"https://www.linkedin.com/in/p{i}", "note": "Hi", "inmail": "Subject\n\nHi", "status": "new",
                                       "found": f"2026-12-1{i}", "fu": 0})
     assert li.command("connect") == ""
-    assert "Client prospect" in mem[-1][0] and "InMail" in mem[-1][0] and "Invite 1/20" in mem[-1][0]
+    assert "Possible client" in mem[-1][0] and "InMail" in str(mem[-1][1]) and "Invite 1/20" in mem[-1][0]
     li.command("sent:p0")
     assert "Beta Test Co" in mem[-1][0] and "Invite 2/20" in mem[-1][0]
     li.command("sent:p1")

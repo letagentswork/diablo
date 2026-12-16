@@ -517,3 +517,10 @@ Owner setup guide (living doc): https://claude.ai/artifact/Vo1F4zVGsgH1dC7Fjrr62
   (same phone). After a tap the next card stays in the same company. Client room doesn't re-send an untapped card.
 - Reels: any two 3 h apart and max `MAX_REELS_DAY` (4) in 24 h, or Instagram blocks us again (14-15 Dec).
 - CEOs/officers don't propose outreach or lead reviews, and never invent reference numbers.
+
+## LinkedIn client finding, every company (owner, 16 Dec)
+- `linkedin.find_prospects`: PEOPLE (ideal clients) + ASKS (fresh public posts asking for our services, `ASK_DAYS`) through
+  the public search index, never a login, bot, cookie or feed crawl. The card has a named profile, why them, why they'd buy,
+  copy-note button. The model picks by number; the link and the name must come from the result.
+- He presses Connect himself (no API for invites/InMail; bots are banned). "Request sent" -> each evening "who accepted?"
+  -> `outreach.add_linkedin`: same pipeline as every lead (`/lead list`, follow-ups, `/lead reply:`), detail.li = profile.

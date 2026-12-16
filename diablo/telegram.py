@@ -132,7 +132,9 @@ def _keyboard(buttons) -> str | None:
     if buttons == MENU:
         return json.dumps({"keyboard": [[{"text": t} for t in row] for row in MENU_ROWS],
                            "resize_keyboard": True, "is_persistent": True})
-    return json.dumps({"inline_keyboard": [[{"text": t, **({"url": d} if str(d).startswith("https://") else {"callback_data": d})}
+    return json.dumps({"inline_keyboard": [[{"text": t, **({"url": d} if str(d).startswith("https://") else
+                                                          {"copy_text": {"text": d[5:261]}} if str(d).startswith("copy:")
+                                                          else {"callback_data": d})}
                                             for t, d in row] for row in buttons]})
 
 

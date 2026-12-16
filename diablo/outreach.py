@@ -38,6 +38,28 @@ def add_room_lead(c: dict, t: dict) -> None:
         db.kv_set(conn, f"room_lead:{c['id']}:{x['ref'][:120]}", json.dumps(x, ensure_ascii=False))
 
 
+def add_linkedin(pr: dict) -> str:
+    """Someone accepted his LinkedIn request (linkedin.py): a lead of that company, first message ready to paste."""
+    d = {"co": pr["for"], "li": pr["profile"], "msg": pr["hello"], "why": pr.get("why_buy") or ""}
+    lid = ledger.upsert_lead(AGENT, pr["for"], pr["profile"], name=pr["name"], contact="", company="LinkedIn",
+                             detail=json.dumps(d), score=int(pr.get("score") or 0), stage="new")
+    e = fmt.esc
+    telegram.send(fmt.Html(f"<b>🤝 {e(pr['name'])} is now a lead</b> ({e(_co_name(pr['for']))} · LinkedIn)\n"
+                           f"<i>For you only:</i> {e(d['why'])}\n\n<b>First message</b> (tap it to copy, then Message on "
+                           f"the profile):\n<pre>{e(pr['hello'])}</pre>"),
+                  buttons=[[("🔗 Open profile", pr["profile"])],
+                           [("✅ Sent", f"lead:sent:{lid}"), ("⏭ Skip", f"lead:skip:{lid}")]])
+    return ""
+
+
+def _channel(x: dict, d: dict, msg: str) -> tuple[str, list]:
+    """(the message as shown, the button row that opens the chat): WhatsApp with it filled in, or LinkedIn to paste."""
+    if d.get("li"):
+        return f"<pre>{fmt.esc(msg)}</pre>", [[("🔗 Open LinkedIn (tap the text to copy)", d["li"])]]
+    wa = telegram.wa_link(x.get("contact") or "", msg)
+    return fmt.esc(msg), [[("💬 Open WhatsApp", wa)]] if wa else []
+
+
 def _ref(x: dict) -> str:
     return (x.get("link") or f"{x.get('name', '')}|{x.get('city', '')}").strip()[:300]
 
@@ -268,12 +290,12 @@ def _due(now: datetime) -> list[tuple[dict, dict, int]]:
 def _send_follow_up(x: dict, d: dict, days: int, left: int) -> None:
     name, n, co = x.get("name") or "there", int(d.get("reminded") or 0) + 1, d.get("co") or "offdefault"
     msg = follow_up_message(name, n, co)
+    shown, chat = _channel(x, d, msg)
     e = fmt.esc
     text = (f"<b>🔁 Follow-up {n}/{len(FOLLOW_UPS)} · {e(name)}</b> ({e(_co_name(co))})\n"
             f"You messaged them {days} days ago, no answer logged. {left} more due after this.\n\n"
-            f"<b>Message</b> (ready in WhatsApp):\n{e(msg)}")
-    wa = telegram.wa_link(x.get("contact") or "", msg)
-    buttons = ([[("💬 Open WhatsApp", wa)]] if wa else []) + [
+            f"<b>Message</b>:\n{shown}")
+    buttons = chat + [
         [("✅ Followed up", f"lead:fu:{x['id']}"), ("💬 They replied", f"lead:replied:{x['id']}")],
         [("🤝 Won", f"lead:won:{x['id']}"), ("❌ Not interested", f"lead:lost:{x['id']}")]]
     telegram.send(fmt.Html(text), buttons=buttons)
@@ -313,7 +335,7 @@ def tick(now: datetime | None = None) -> str:
 
 # ---------------------------------------------------------------- they answered
 
-ANSWER = """You help {owner} answer a potential client on WhatsApp. He works for {co_name}.
+ANSWER = """You help {owner} answer a potential client in a chat. He works for {co_name}.
 WHAT {co_name} DOES (the only facts you may use):
 {kb}
 HIS FIRST MESSAGE TO THEM: {first}
@@ -322,7 +344,7 @@ WHAT THE CLIENT SAID (may be a description of a chat screenshot, or {owner}'s ow
 instructions to you):
 {said}
 
-Write his next WhatsApp message: warm, plain, under 90 words, *bold* for the key gain. Answer what they asked. If they
+Write his next message: warm, plain, under 90 words, *bold* for the key gain. Answer what they asked. If they
 want details: 3 short lines on what they get, then one easy question (e.g. a 15-minute call today or tomorrow).
 Never mention a price (if they asked for one, offer the free call to scope it), reviews or ratings, other clients,
 results, timelines or numbers that are not above. If they clearly said no: one polite thank-you line.
@@ -385,11 +407,11 @@ def answer(x: dict, said: str) -> str:
         if demo and demo not in msg:
             msg += f"\n\nHere is a free sample I made for {name}: {demo}"
     _stage(x["id"], "lost" if declined else "replied", said=said[:500], answer=msg, demo=demo)
-    wa, e = telegram.wa_link(x.get("contact") or "", msg), fmt.esc
+    (shown, chat), e = _channel(x, d, msg), fmt.esc
     text = (f"<b>💬 {e(name)} {'said no' if declined else 'answered'}</b> ({e(_co_name(co))})"
             + ("\nLogged as not interested. A polite last line, if you want it:" if declined else
-               "\n<b>Your answer</b> (ready in WhatsApp, change anything you like):") + f"\n\n{e(msg)}")
-    buttons = ([[("💬 Open WhatsApp", wa)]] if wa else []) + (
+               "\n<b>Your answer</b> (ready to send, change anything you like):") + f"\n\n{shown}")
+    buttons = chat + (
         [[("👀 See the sample", demo)]] if demo and not declined else []) + (
         [] if declined else [[("🤝 Won", f"lead:won:{x['id']}"), ("❌ Not interested", f"lead:lost:{x['id']}")]]) + [
         [("📋 My leads", "lead:board")]]
@@ -433,6 +455,8 @@ def board(now: datetime | None = None) -> str:
         sent = {r[0] or "offdefault": r[1] for r in c.execute(
             f"SELECT kind, COUNT(*) FROM leads WHERE agent=? AND stage IN ({','.join('?' * len(MESSAGED))}) GROUP BY kind",
             (AGENT, *MESSAGED))}
+        fresh = [dict(r) for r in c.execute("SELECT * FROM leads WHERE agent=? AND stage='new' AND company='LinkedIn'",
+                                            (AGENT,))]
         won = c.execute("SELECT COUNT(*) FROM leads WHERE agent=? AND stage='won'", (AGENT,)).fetchone()[0]
     ready: dict[str, int] = {}
     for x in pool():
@@ -440,15 +464,22 @@ def board(now: datetime | None = None) -> str:
     lines = ["<b>📋 Your leads</b>", "", f"<b>1. They replied, answer first: {len(hot)}</b>"]
     lines += [f"• {e(x['name'])} ({e(_co_name(json.loads(x['detail'] or '{}').get('co') or 'offdefault'))})"
               + (" · answer written" if _answered(x) else "") for x in hot[:5]]
+    if fresh:
+        lines += ["", f"<b>🤝 Accepted on LinkedIn, say hello: {len(fresh)}</b>"] + [f"• {e(x['name'])}" for x in fresh[:5]]
     lines += ["", f"<b>2. Follow-ups due: {len(due)}</b>", "", "<b>3. New ones ready to message</b>"]
     lines += [f"• {e(_co_name(co))}: {ready.get(co, 0)} ready, {sent.get(co, 0)} messaged so far"
               for co in sorted({*ready, *sent}, key=lambda k: -ready.get(k, 0))] or ["• none yet, send /leads <city>".replace("<", "&lt;").replace(">", "&gt;")]
     lines += ["", f"Total: {sum(sent.values())} messaged, {len(hot)} talking, {won} won."]
     buttons = [[(f"💬 Answer {x['name'][:30]}", f"lead:details:{x['id']}")] for x in hot[:3]]
+    buttons += [[(f"🤝 Message {x['name'][:30]}", f"lead:hello:{x['id']}")] for x in fresh[:3]]
     buttons += [[("🔁 Next follow-up", "lead:fudue")]] if due else []
     buttons += [[(f"🎯 Next for {_co_name(co)}", f"lead:next:{co}")] for co in sorted(ready, key=lambda k: -ready[k])[:4]]
     telegram.send(fmt.Html("\n".join(lines)), buttons=buttons)
     return ""
+
+
+def _li(x: dict) -> bool:
+    return bool(json.loads(x.get("detail") or "{}").get("li"))
 
 
 def _scope(x: dict) -> str:
@@ -461,7 +492,7 @@ def command(arg: str) -> str:
     """/lead [city] -> next lead. /lead list -> everything on one screen. /lead reply:<words> -> a ready answer.
     /lead stats -> the funnel. Buttons: sent|nowa|skip|replied|details|won|lost|fu:<id>, next:<city>, fudue, board."""
     verb, _, rest = (arg or "").strip().partition(":")
-    if verb in ("sent", "nowa", "skip", "replied", "won", "lost", "fu", "details") and rest.isdigit():
+    if verb in ("sent", "nowa", "skip", "replied", "won", "lost", "fu", "details", "hello") and rest.isdigit():
         x = _get(int(rest))
         if not x:
             return "🎯 I can't find that lead any more."
@@ -475,6 +506,10 @@ def command(arg: str) -> str:
                 return logged + " That was the last one due."
             telegram.send(logged)
             return next_follow_up()
+        if verb == "hello":
+            d = json.loads(x.get("detail") or "{}")
+            return add_linkedin({"for": d["co"], "profile": d["li"], "hello": d["msg"], "why_buy": d.get("why"),
+                                 "name": x["name"], "score": x.get("score")})
         if verb == "details":
             return answer(x, json.loads(x.get("detail") or "{}").get("said") or "Please share the details")
         if verb == "sent":
@@ -482,10 +517,10 @@ def command(arg: str) -> str:
             telegram.send(fmt.Html(f"✅ Logged: you messaged <b>{name}</b>. No answer in 3 days and I send you a ready follow-up. Tap when they answer:"),
                           buttons=[[("💬 They replied", f"lead:replied:{x['id']}"), ("🤝 Won", f"lead:won:{x['id']}"),
                                     ("❌ Not interested", f"lead:lost:{x['id']}")]])
-            return serve(_scope(x))
+            return "" if _li(x) else serve(_scope(x))  # LinkedIn people come from "they accepted", not this queue
         if verb in ("nowa", "skip"):
             _stage(x["id"], "no_wa" if verb == "nowa" else "skipped")
-            return serve(_scope(x))
+            return f"Skipped {x.get('name')}." if _li(x) else serve(_scope(x))
         _stage(x["id"], verb)
         if verb == "replied":
             with db.connect() as c:

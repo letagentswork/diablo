@@ -58,11 +58,12 @@ ACTIONS = [
     {"cmd": "/paper", "arg": "<'' | backtest>", "does": "AI Trading Lab (NSE, fake money only, never real orders or "
      "advice): the paper account's scorecard, or test the rule on ~5 past years vs Nifty"},
     {"cmd": "/li", "arg": "<'' | plan | prospects | pause | resume | show <id> | rewrite <id>: <change> | edit <id>: "
-     "<text> | for <companies> | pages on|off | connect>", "does": "LinkedIn AI Agent (CEO Shion): office status; connect = "
-     "the next connection request to send (his 100 a week: client prospects with note + InMail draft, then network "
-     "invites; he sends them himself, one at a time); write the week's drafts now (with a PDF carousel) "
+     "<text> | for <companies> | pages on|off | connect | accepted <name>>", "does": "LinkedIn AI Agent (CEO Shion): office status; connect = "
+     "the next person to send a request to (named profile, why them, why they'd buy, note, InMail; he presses Connect "
+     "himself: LinkedIn bans bots, so Diablo can't send requests or read his feed); accepted <name> = they accepted: "
+     "starts their lead with the first message; write the week's drafts now (with a PDF carousel) "
      "(pages on = company posts on HIS profile, intros first then client posts; the default); "
-     "find prospects now (public web only); pause/resume all LinkedIn work; rewrite or replace a draft (needs a new "
+     "prospects = find people now for every company: ideal clients + public posts asking for our services; pause/resume all LinkedIn work; rewrite or replace a draft (needs a new "
      "approval). Posts only after the owner's tap; company pages are posted by the owner (ready-to-paste message)"},
     {"cmd": "/lead", "arg": "<'' | city | company id: offdefault/stay/socialhouse/snout | list | reply:<words> | stats>",
      "does": "the next sales lead, one at a time, with its WhatsApp message ready and Sent/No WhatsApp/Skip buttons "
