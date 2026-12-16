@@ -147,7 +147,8 @@ PEOPLE AND POSTS (numbered; "POST" = this person publicly asked for something; "
 
 Pick up to 4, best first. A POST only if the writer NEEDS what {company} sells; never someone selling the same service,
 a job seeker, or a company hiring a full-time employee. A PROFILE only if this person decides or owns the business. Use
-only facts from the result; never invent. Return JSON:
+only facts from the result; never invent. Call the person "they", never he or she. Never claim he met them, used their
+product, attended or enjoyed anything of theirs: he only saw their post or profile. Return JSON:
 {{"prospects": [{{"n": the result's number, "name": "the person's name exactly as written", "who": "their role",
 "org": "their business, or ''", "why_them": "why this person fits who {company} serves, one plain line with the fact from
 the result", "why_buy": "what they would gain and so why they would buy from {company}, one plain line", "score": 1-10,
@@ -845,6 +846,28 @@ def find_prospects(now: datetime | None = None) -> str:
         f"{IDENTITIES[c]['label'].replace(' page', '')} {n}" for c, n in sent.items()) + ")."
 
 
+FAKED = re.compile(r"\b(enjoyed|attended|loved|inspired by|impressed|big fan|met (?:you )?at|your (?:recent )?(?:session|talk|webinar))\b", re.I)
+
+
+def _ready(pr: dict) -> dict:
+    """The card's last check: a link that opens the person, and no experience he never had."""
+    words = re.findall(r"\w{4,}", pr["name"].lower())
+    slug = pr["profile"].rsplit("/", 1)[-1].lower()
+    out = dict(pr)
+    if not any(w in slug for w in words):  # the post came from a company page: /in/<company> is a dead link
+        out["profile"] = "https://www.linkedin.com/search/results/people/?keywords=" + quote(f"{pr['name']} {pr.get('company', '')}".strip())
+    first = next((w for w in pr["name"].split() if len(w.strip(".")) > 2), pr["name"])
+    if FAKED.search(pr["note"]):
+        out["note"] = f"Hi {first}, came across your work" + (f" at {pr['company']}" if pr.get("company") else "") + \
+            ". Would love to connect and exchange ideas."
+    if FAKED.search(pr["hello"]) or (pr.get("post") and "focused on growing this quarter" in pr["hello"]):
+        co = IDENTITIES[pr["for"]]["label"].replace(" page", "")
+        out["hello"] = (f"Hi {first}, thank you for connecting! " + ("I saw your post about what you're looking for, and it's "
+                        f"what we do at {co}. " if pr.get("post") else f"I'm with {co}. ")
+                        + "Would a quick 15-minute call this week help?")
+    return out
+
+
 def _queue(now: datetime) -> list[dict]:
     """New people: those asking for help first, then the company he has contacted least this week, then best fit."""
     mon, ps = _monday(now.date()).isoformat(), prospects()
@@ -854,7 +877,7 @@ def _queue(now: datetime) -> list[dict]:
 
 
 def _send_prospect(pr: dict, head: str = "") -> None:
-    e = fmt.esc
+    pr, e = _ready(pr), fmt.esc
     org = f" · {e(pr['company'])}" if pr.get("company") else ""
     telegram.send(fmt.Html(
         f"{head}<b>{'🙋 Asking for this' if pr.get('post') else '🎯 Possible client'} · "
@@ -918,7 +941,7 @@ def _accepted(pr: dict) -> str:
 
     pr.update(status="accepted", accepted_at=datetime.now(IST).date().isoformat())
     _put(f"li:prospect:{pr['id']}", pr)
-    return outreach.add_linkedin(pr)
+    return outreach.add_linkedin(_ready(pr))
 
 
 def prospect_tap(kind: str, pid: str) -> str:
@@ -929,7 +952,7 @@ def prospect_tap(kind: str, pid: str) -> str:
     if kind == "inmail":
         telegram.send(fmt.Html(f"✉️ <b>InMail for {fmt.esc(name)}</b> (tap to copy, then Message on the profile):\n"
                                f"<pre>{fmt.esc(pr.get('inmail') or pr['note'])}</pre>"),
-                      buttons=[[("🔗 Open profile", pr["profile"])], [("✅ InMail sent", f"li:sent:{pid}")]])
+                      buttons=[[("🔗 Open profile", _ready(pr)["profile"])], [("✅ InMail sent", f"li:sent:{pid}")]])
         return ""
     if kind == "acc":
         return f"{name} is already in your leads." if pr.get("status") == "accepted" else _accepted(pr)

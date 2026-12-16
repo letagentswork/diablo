@@ -296,7 +296,7 @@ def test_invites_client_first_then_growth_paced_20_a_day_100_a_week(mem, monkeyp
     monkeypatch.setattr(li, "CLIENT_INVITES", 2)
     for i, name in enumerate(["Acme Test Ltd", "Beta Test Co"]):
         li._put(f"li:prospect:p{i}", {"id": f"p{i}", "company": "Co", "name": name, "who": "Founder", "for": "offdefault",
-                                      "why_them": "s", "why_buy": "g", "profile": f"https://www.linkedin.com/in/p{i}", "note": "Hi", "inmail": "Subject\n\nHi", "status": "new",
+                                      "why_them": "s", "why_buy": "g", "profile": f"https://www.linkedin.com/in/p{i}", "note": "Hi", "hello": "Hi!", "inmail": "Subject\n\nHi", "status": "new",
                                       "found": f"2026-12-1{i}", "fu": 0})
     assert li.command("connect") == ""
     assert "Possible client" in mem[-1][0] and "InMail" in str(mem[-1][1]) and "Invite 1/20" in mem[-1][0]
@@ -338,3 +338,14 @@ def test_profile_post_gets_a_carousel_pdf(mem, monkeypatch, tmp_path):
     p = li.make_creative(make("1214o", "offdefault", "2026-12-14", on_profile=True, focus="intro"))
     assert p["deck"]["slides"] == 5 and p["deck"]["pdf"].endswith(".pdf")
     assert "Comment WEBSITE" in p["text"] and p["hash"] == li._hash(p["text"])
+
+
+def test_no_dead_links_or_made_up_experiences():
+    pr = {"name": "Ravi Example", "company": "Testco Labs", "for": "offdefault", "post": "https://www.linkedin.com/posts/testco-labs_x",
+          "profile": "https://www.linkedin.com/in/testco-labs", "note": "Hi Ravi, enjoyed your recent session.",
+          "hello": "Hi Ravi, thank you for connecting! What are you focused on growing this quarter?"}
+    r = li._ready(pr)
+    assert "search/results/people" in r["profile"] and "Ravi%20Example" in r["profile"]  # posted by the company page
+    assert "enjoyed" not in r["note"] and "15-minute call" in r["hello"] and "OFFDEFAULT" in r["hello"]
+    ok = {**pr, "profile": "https://www.linkedin.com/in/ravi-example-9", "note": "Hi Ravi, saw your post.", "hello": "Hi Ravi, thanks!"}
+    assert li._ready(ok) == ok
