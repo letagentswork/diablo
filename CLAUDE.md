@@ -507,3 +507,13 @@ Ideas in progress:
 - **Second brain per company** from the owner's ChatGPT/Claude chats (owner exports them first).
 
 Owner setup guide (living doc): https://claude.ai/artifact/Vo1F4zVGsgH1dC7Fjrr62A
+
+## Leads, one clear system (owner, 16 Dec: "there is no clarity in the leads system")
+- `/lead list` = the one screen: who replied (answer first), follow-ups due, new ones ready per company. `/lead <company id>`
+  = next card for that company. `lead:board`, `lead:fudue`, `lead:next:<id>`, `lead:details:<id>` are its buttons.
+- A lead answered him: `/lead reply:<words>` (worker.js `leadReply`, brief line OPEN LEAD REPLY) drafts his answer with a
+  WhatsApp button, never a new lead. No price, no reviews; a no is logged as lost.
+- Every card has a WhatsApp mobile (`telegram.wa_link`: Indian, or UAE 971 5x) and names its company; one business once
+  (same phone). After a tap the next card stays in the same company. Client room doesn't re-send an untapped card.
+- Reels: any two 3 h apart and max `MAX_REELS_DAY` (4) in 24 h, or Instagram blocks us again (14-15 Dec).
+- CEOs/officers don't propose outreach or lead reviews, and never invent reference numbers.

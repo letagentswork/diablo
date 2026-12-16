@@ -104,7 +104,9 @@ export function buildPrompt(brief, history, notes, text) {
     "(you'll tell him when it's live), never that it's done. Running a command once is not a standing change.",
     "/leads takes a CITY (e.g. Tirupati). For a company's clients (StayEdge, Offdefault) use /clients <company>.",
     "\"Leads for <company> in <city>\" (or just a city after you asked which city): action /leads <city>, now. Leads with",
-    "no city (\"give me leads\", \"next lead\", \"leads to message\"): action /lead, now (one at a time, message ready). Never",
+    "no city (\"give me leads\", \"next lead\", \"leads to message\"): action /lead, now (one at a time, message ready).",
+    "A lead ANSWERED him (\"they asked to share the details\", their pasted words, a screenshot of a WhatsApp chat): action",
+    "/lead reply:<name if known> said <their words>. Who is next / how are leads going: /lead list. Never",
     "type lead names, numbers or messages yourself: only the command's own message has real, checked leads.",
     "If there is an OPEN REEL LAB in the facts and his message reacts to it (answers, corrections, what he wants from",
     "that reel), your action is /reelbuild with his words: that turns them into real builds.",
@@ -139,6 +141,15 @@ export function leadAsk(text) {
   if (!/\bleads?\b/i.test(t) || /^\s*\//.test(t)) return null;
   const m = t.match(/\bin\s+([A-Za-z][A-Za-z .-]{2,30}?)\s*[.!?]*\s*$/i);
   return m ? {cmd: "/leads", arg: m[1].trim()} : {cmd: "/lead", arg: ""};
+}
+
+// A lead answered him: never serve a new lead then (15 Dec: "They asked to share the details" got him an unrelated one).
+export function leadReply(text) {
+  const t = String(text || "");
+  if (/^\s*\//.test(t)) return null;
+  const said = /\b(they|he|she|client|customer|lead|hotel|owner)\b[^.!?\n]{0,60}\b(replied|answered|responded|asked|asking|wants?|said|says|interested)\b/i.test(t);
+  const chat = /whats\s?app/i.test(t) && /\b(chat|conversation|repl(y|ied)|message)\b/i.test(t) && /picture|image|screenshot/i.test(t);
+  return said || chat ? {cmd: "/lead", arg: ("reply:" + t.replace(/\s+/g, " ").trim()).slice(0, 1200)} : null;
 }
 
 export function brokenPromise(out) {
@@ -217,6 +228,10 @@ export async function chat(env, text, {updateId = null} = {}) {
         out.reply.slice(0, 300) + "\". Either set the action that does it now, or say plainly you can't yet (and /fix it).", brief), allowed);
       out = brokenPromise(again) ? {...again, reply: again.reply + " (Nothing started yet: tell me which command to run, or send /help.)"} : again;
     }
+    // the brain chose "a new lead" (or nothing) for a lead's answer: draft that answer instead
+    const answered = out.action && out.action.cmd === "/lead" && !out.action.arg || (brief.text || "").includes("OPEN LEAD REPLY") && !out.action
+      ? leadReply(text) : null;
+    if (answered && allowed.includes("/lead")) out = {...out, action: answered, reply: "They answered. Writing your reply now."};
     const ask = !out.action && allowed.includes("/lead") ? leadAsk(text) : null;
     if (ask) out = {...out, action: ask, reply: ask.cmd === "/lead" ? "Here's the next lead, message ready." : `Leads in ${ask.arg}: on it.`};
   } catch (e) {

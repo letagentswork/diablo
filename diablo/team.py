@@ -381,9 +381,10 @@ def handle_tap(kind: str, arg: str) -> str | None:
         _review_each()
         return None
     if kind in ("ap", "rj") and arg.isdigit():
+        what = next((f" {i['title'][:90]}" for i in ledger.pending_approvals() if i["id"] == int(arg)), "")
         st = ledger.decide(int(arg), kind == "ap")
-        return {"done": "✅ Done.", "rejected": "❌ Skipped.", "failed": "⚠️ Approved, but it failed. See the Sheet."}.get(
-            st, f"Already {st}.")
+        return {"done": f"✅ Done.{what}", "rejected": f"❌ Skipped.{what}",
+                "failed": f"⚠️ Approved, but it failed.{what} See the Sheet."}.get(st, f"Already {st}.{what}")
     return None
 
 

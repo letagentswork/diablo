@@ -147,7 +147,8 @@ def wa_link(phone: str, text: str) -> str | None:
     digits = re.sub(r"\D", "", phone or "").lstrip("0")
     if len(digits) == 10 and digits[0] in "6789":  # an Indian mobile without the country code
         digits = "91" + digits
-    if not (len(digits) == 12 and digits.startswith("91") and digits[2] in "6789"):
+    uae = len(digits) == 12 and digits.startswith("9715")  # Social House hunts in Dubai too: 971 5x is a mobile
+    if not uae and not (len(digits) == 12 and digits.startswith("91") and digits[2] in "6789"):
         return None  # landlines and anything odd: no button (WhatsApp needs a mobile)
     return f"https://wa.me/{digits}?text={quote(text[:1500])}"
 

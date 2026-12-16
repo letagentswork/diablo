@@ -103,13 +103,14 @@ def test_no_website_filter():
 def test_client_room_needs_proof_and_7_of_12_votes(monkeypatch, setup):
     from diablo import client_room
 
-    monkeypatch.setattr(webtools, "research", lambda qs, **k: "SEARCH: x\n[1] Hill View Stay - Google reviews - https://maps.example/a\n[2] Weather in Tirupati - https://jobs.example/b\n")
+    monkeypatch.setattr(webtools, "research", lambda qs, **k: "SEARCH: x\n[1] Hill View Stay - Google reviews +91 98765 43210 - https://maps.example/a\n[2] Weather in Tirupati - https://jobs.example/b\n")
 
     def brain(p, **k):
         if p.startswith("From this company's knowledge"):
             return {"sells": "Airbnb listing audits", "where": "Tirupati", "price": "Rs 4,999",
                     "searches": {"reviews": ["airbnb tirupati reviews"], "jobs": ["airbnb manager wanted"]}}
-        return {"leads": [{"n": 1, "name": "Hill View Stay", "need": "guests say photos look old", "source": 1},
+        return {"leads": [{"n": 1, "name": "Hill View Stay", "need": "guests say photos look old", "source": 1,
+                           "contact": "+91 98765 43210"},
                           {"n": 2, "name": "No Proof Inn", "need": "x", "source": 9},
                           {"n": 3, "name": "Few Votes", "need": "y", "source": 2}],
                 "votes": {"1": 9, "2": 12, "3": 8}, "messages": {"1": "Hi, a guest wrote your photos look old..."}}

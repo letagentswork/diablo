@@ -115,21 +115,95 @@ def test_no_follow_up_once_they_replied(sent):
     assert outreach.tick(datetime.now(timezone.utc).replace(hour=6) + timedelta(days=4, hours=1)) == ""
 
 
+def _room(name, phone, co="snout", co_name="SnoutSync", **kw):
+    outreach.add_room_lead({"id": co, "name": co_name},
+                           {"name": name, "need": "no booking page", "votes": 9, "contact": phone,
+                            "message": f"Hi {name}! Get *verified* on SnoutSync. Only Rs 999 a month. Pet parents find you "
+                                       "and *book on WhatsApp*, free to try. Shall I add you to the first list in your city?",
+                            "where": "Bengaluru, Chennai, Kochi", "link": f"https://maps.example/{name}",
+                            "address": "1 Test Rd, Anna Nagar, Chennai, Tamil Nadu 600001, India", **kw})
+
+
 def test_client_room_leads_of_any_company_come_one_by_one(sent):
-    """Owner, 12 Dec: client-room picks for every company get the same cards; one with no phone shows where it was found."""
-    outreach.add_room_lead({"id": "snout", "name": "SnoutSync"},
-                           {"name": "Paws Test Clinic", "need": "new clinic, no booking page", "votes": 9,
-                            "message": "Hi Paws Test Clinic! Get *verified* on SnoutSync. Only Rs 999 a month. "
-                                       "Pet parents find you and *book on WhatsApp*, free to try. Shall I add you?",
-                            "contact": "", "proof": "https://example.org/paws-opening", "where": "Chennai"})
+    """Owner, 12 Dec: client-room picks for every company get the same cards; 13 Dec: only with a WhatsApp button, and
+    the same business listed twice on Maps comes once."""
+    _room("Paws Test Clinic", "+91 98888 77777")
+    _room("Paws Test Clinic & Spa", "+91 98888 77777")  # the same number
+    _room("No Phone Pets", "")
     assert outreach.serve("snout") == ""
     text, buttons = sent[-1]
-    assert "SnoutSync · Chennai" in text and "Paws Test Clinic" in text
-    assert "Rs 999" not in text and "example.org/paws-opening" in text  # no price; the proof instead of WhatsApp
-    assert not any(str(u).startswith("https://wa.me") for row in buttons for _, u in row)
-    lid = next(d for d in _ids(buttons) if d.startswith("lead:sent:")).split(":")[2]
+    assert "Lead for SnoutSync · Chennai" in text and "0 more waiting" in text and "Rs 999" not in text
+    assert buttons[0][0][1].startswith("https://wa.me/919888877777")
+    outreach.command("sent:" + next(d for d in _ids(buttons) if d.startswith("lead:sent:")).split(":")[2])
+    assert "No unsent WhatsApp leads" in outreach.command("next:snout")  # the next card stays with the same company
+
+
+def _contacted(sent):
+    outreach.serve("Testcity")
+    lid = next(d for d in _ids(sent[-1][1]) if d.startswith("lead:sent:")).split(":")[2]
     outreach.command(f"sent:{lid}")
-    assert "No unsent WhatsApp leads" in sent[-1][0] or "snout" not in sent[-1][0].lower()
+    return lid
+
+
+def test_a_reply_gets_an_answer_not_another_lead(sent, monkeypatch):
+    """15 Dec: a lead wrote "Share me the details"; Diablo twice answered him with an unrelated new lead."""
+    from diablo import llm
+
+    asked = []
+    monkeypatch.setattr(outreach, "_make_demo", lambda x: "https://example.github.io/demo/y.html")
+    monkeypatch.setattr(llm, "ask_json", lambda p, **k: asked.append(p) or {"declined": False, "message":
+        "Thank you! You get a *simple website* and a *WhatsApp button* so customers reach you in one tap.\n"
+        "It costs just Rs 5,000.\nCan we do a quick 15-minute call today or tomorrow?"})
+    lid = _contacted(sent)
+    assert outreach.command(f"replied:{lid}") == "" and f"lead:details:{lid}" in _ids(sent[-1][1])
+    assert outreach.command("reply:They asked to share the details") == ""
+    text, buttons = sent[-1]
+    assert "Test Biz 2" in text and "share the details" in asked[0] and "5,000" not in text  # never a price
+    assert buttons[0][0][1].startswith("https://wa.me/919000000002") and "demo/y.html" in unquote(buttons[0][0][1])
+    outreach.command("list")
+    assert "answer written" in sent[-1][0]
+
+
+def test_reply_finds_the_lead_by_name_and_logs_a_no(sent, monkeypatch):
+    from diablo import llm
+
+    lid = _contacted(sent)
+    monkeypatch.setattr(llm, "ask_json", lambda p, **k: {"declined": True, "message": "Thank you, all the best!"})
+    outreach.command("reply:A WhatsApp chat with Test Biz 2: not interested")
+    assert outreach._get(int(lid))["stage"] == "lost" and "said no" in sent[-1][0]
+
+
+def test_reply_still_works_when_every_brain_is_busy(sent, monkeypatch):
+    from diablo import llm
+
+    def busy(*a, **k):
+        raise RuntimeError("429")
+
+    monkeypatch.setattr(llm, "ask_json", busy)
+    monkeypatch.setattr(outreach, "_make_demo", lambda x: "")
+    lid = _contacted(sent)
+    outreach.command(f"details:{lid}")
+    assert "simple website" in sent[-1][0] and "15-minute call" in sent[-1][0]
+
+
+def test_board_shows_everything_on_one_screen(sent):
+    from datetime import datetime, timedelta, timezone
+
+    _room("Paws Test Clinic", "+91 98888 77777")
+    lid = _contacted(sent)
+    assert outreach.board(datetime.now(timezone.utc) + timedelta(days=4)) == ""
+    text, buttons = sent[-1]
+    assert "Follow-ups due: 1" in text and "SnoutSync: 1 ready, 0 messaged" in text and "Offdefault: 1 ready, 1 messaged" in text
+    assert {"lead:fudue", "lead:next:snout", "lead:next:offdefault"} <= set(_ids(buttons))
+    outreach.command(f"replied:{lid}")
+    assert "Waiting for your answer: Test Biz 2" in outreach.funnel()
+    outreach.command("list")
+    assert "answer first: 1" in sent[-1][0] and f"lead:details:{lid}" in _ids(sent[-1][1])
+
+
+def test_follow_up_of_another_company_never_offers_a_website(sent):
+    assert "website" not in outreach.follow_up_message("Paws", 1, "snout").lower()
+    assert "SnoutSync" in outreach.follow_up_message("Paws", 2, "snout")
 
 
 def test_website_lead_gets_its_own_demo_site_in_the_message(sent, monkeypatch):

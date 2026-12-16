@@ -64,9 +64,12 @@ ACTIONS = [
      "(pages on = company posts on HIS profile, intros first then client posts; the default); "
      "find prospects now (public web only); pause/resume all LinkedIn work; rewrite or replace a draft (needs a new "
      "approval). Posts only after the owner's tap; company pages are posted by the owner (ready-to-paste message)"},
-    {"cmd": "/lead", "arg": "<'' | city | stats>", "does": "the next sales lead for Offdefault, one at a time, with "
-     "its WhatsApp message ready and Sent/No WhatsApp/Skip buttons (from leads already found); stats = the client "
-     "funnel. Use whenever he asks for leads or people to message"},
+    {"cmd": "/lead", "arg": "<'' | city | company id: offdefault/stay/socialhouse/snout | list | reply:<words> | stats>",
+     "does": "the next sales lead, one at a time, with its WhatsApp message ready and Sent/No WhatsApp/Skip buttons "
+     "(from leads already found). list = everything on one screen: who to answer, follow-ups due, new ones per company "
+     "(use when he asks how leads are going or who is next). reply:<what the lead said, with their name> = a lead "
+     "ANSWERED him (his words, their words pasted, or a chat screenshot): writes his answer to that lead; never send "
+     "him a new lead then. stats = the client funnel"},
     {"cmd": "/leads", "arg": "<city> [100]", "does": "leads in a CITY: the next one at once if we have some there, "
      "else search Google Maps (10-20 min; 100 = the CSV). Never a company name"},
     {"cmd": "/clients", "arg": "<company>", "does": "run the client room for a company now: find its top 3 paying "
@@ -293,8 +296,11 @@ def _facts() -> str:
     cal = [e for e in snap.get("calendar", []) if e.get("status") != "failed"][:4]
     if cal:
         lines.append("Coming up: " + "; ".join(f"{e['date']} {e['time']} {e['format']}: {(e['topic'] or 'open slot')[:50]}" for e in cal))
-    from . import reel_lab
+    from . import outreach, reel_lab
 
+    for x in outreach.waiting()[:3]:
+        lines.append(f"OPEN LEAD REPLY: {x['name']} answered his message. If he pastes their words, says what they asked, "
+                     "or sends that chat's screenshot, use /lead reply:<name> said <words>, not a new lead")
     for n, lab in enumerate(reel_lab.open_labs(), 1):
         lines.append(f"OPEN REEL LAB {n} (he shared a reel; when he answers or picks builds, use /reelbuild with his "
                      f"words): {hq.scrub(lab.get('summary', ''), 200)} | {len(lab.get('builds') or [])} builds: "

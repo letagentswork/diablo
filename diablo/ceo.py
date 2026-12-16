@@ -562,6 +562,7 @@ def _reel_is_due(r, local, force: bool) -> bool:
 
 
 UNSLOTTED_GAP_H = 3
+MAX_REELS_DAY = 4  # any 24 hours; a backlog clears slowly instead of looking like spam
 POST_TRIES = 3  # Instagram rejecting the same reel this many times: give up on it so the reels behind it still go out
 
 
@@ -569,6 +570,8 @@ def _post_due_reel(force: bool = False) -> str | None:
     """Post the first due approved reel. A reel Instagram keeps rejecting is set aside ('post_failed') after
     POST_TRIES failed attempts (kv post_tries:<id>), the owner is told once, and the next due reel goes instead."""
     local = _local_now()
+    if not force and (_too_soon() or _posted_24h() >= MAX_REELS_DAY):
+        return None  # 14 Dec: 7 overdue reels went out hourly after a block lifted, and Instagram blocked us again
     with connect() as db:
         approved = db.execute("SELECT * FROM reels WHERE status='approved' AND parent_id IS NULL ORDER BY id").fetchall()
     for r in approved:
@@ -577,8 +580,6 @@ def _post_due_reel(force: bool = False) -> str | None:
         from .publish import instagram as _ig
 
         if _ig.blocked_until():  # Instagram's anti-spam pause: the other socials still get it (Instagram later)
-            if not force and _too_soon():  # 16 overdue reels must not all hit YouTube in one day
-                return None
             if _post_elsewhere(r):
                 return None
             continue
@@ -628,6 +629,12 @@ def _publish_to_instagram(r) -> tuple[str, str]:
     label = series.part_label(r["id"])  # "Agent Pipelines · Part 3" for a series reel, counted now
     caption = f"{label}\n\n{caption}" if label else caption
     return instagram.publish_reel(str(video), f"{caption}\n\n{tags}".strip()), video
+
+
+def _posted_24h() -> int:
+    since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat(timespec="seconds")
+    with connect() as db:
+        return db.execute("SELECT COUNT(*) FROM reels WHERE posted_at>=?", (since,)).fetchone()[0]
 
 
 def _too_soon() -> bool:

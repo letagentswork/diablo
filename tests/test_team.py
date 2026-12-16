@@ -19,7 +19,7 @@ def test_digest_and_taps(tmp_path, monkeypatch):
     assert team.send_digest() == 0  # same items: not sent twice
     team.handle_tap("dg", "review")
     assert sent[-1][1][0][0][1].startswith("ap:")
-    assert team.handle_tap("rj", str(a)) == "❌ Skipped."
+    assert team.handle_tap("rj", str(a)) == "❌ Skipped. Launch kit"
     assert team.handle_tap("dg", "all").startswith("✅ Approved 1") and ran == [2]
 
 

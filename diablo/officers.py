@@ -127,7 +127,9 @@ Do today's most useful piece of your job. Return JSON only:
 Rules: answer the requests in your inbox first. Anything that needs real facts from the web (leads, prices,
 competitors, grants, trends) goes to a specialist with searches; never present guesses as research. At most 2
 requests and 2 delegations. Private work is fine; anything public, any money, any contact
-with a person goes in "proposal" for the owner's tap. Never invent clients, numbers or results. At most 2
+with a person goes in "proposal" for the owner's tap. Never invent clients, numbers or results. Finding and messaging clients already runs through the
+owner's lead cards (/lead): never propose approving outreach, reviewing leads or writing cold messages. Never write a
+reference number, application id, deadline, amount or deck figure you were not given: use [placeholders]. At most 2
 requests."""
 
 

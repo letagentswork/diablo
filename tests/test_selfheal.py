@@ -301,3 +301,28 @@ def test_blocked_backlog_keeps_the_3_hour_pace(monkeypatch, setup):
     ceo._post_due_reel()
     ceo._post_due_reel()
     assert yt == [1]  # the second waits 3 hours
+
+
+def test_overdue_reels_go_out_slowly_after_a_block(monkeypatch, setup):
+    """14 Dec: 7 overdue reels in 7 hours, then Instagram blocked us again."""
+    for i in range(1, 7):
+        _reel(i)
+    posted = []
+    monkeypatch.setattr(ceo, "_reel_is_due", lambda r, local, force: True)
+    monkeypatch.setattr(ceo, "_publish_to_instagram", lambda r: posted.append(r["id"]) or (f"IG{r['id']}", "v.mp4"))
+    monkeypatch.setattr(ceo, "_post_youtube", lambda *a: None)
+    ceo._post_due_reel()
+    ceo._post_due_reel()
+    assert posted == [1]  # 3 hours between any two reels
+    for _ in range(6):
+        with dbmod.connect() as db:
+            dbmod.kv_set(db, "last_post_at", "2026-01-01T00:00:00+00:00")
+        ceo._post_due_reel()
+    assert posted == [1, 2, 3, 4]  # and no more than 4 in 24 hours
+
+
+def test_a_quota_error_is_never_the_summary_he_approves():
+    from diablo import engineer
+
+    assert engineer.BROKEN_SUMMARY.search("eeded your current quota ... You exceeded your current quota (Status: 429)")
+    assert not engineer.BROKEN_SUMMARY.search("Added quota tracking and rate limit retries")

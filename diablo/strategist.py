@@ -149,6 +149,9 @@ def execute(payload: dict) -> None:
     elif kind == "owner":
         from .pa import title
 
+        if not any(str(s).strip() for s in payload.get("steps") or []):  # 15 Dec: he got an empty "Your part"
+            telegram.send(f"👤 {payload.get('title') or 'That one'}: no steps came with it, so there is nothing for you to do.")
+            return
         steps = "\n".join(f"{i}. {fmt.esc(s)}" for i, s in enumerate(payload.get("steps") or [], 1))
         telegram.send(fmt.Html(f"👤 <b>Your part, {fmt.esc(title())}</b>\n{steps}"))
     elif kind == "build":

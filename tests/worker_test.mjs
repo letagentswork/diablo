@@ -60,6 +60,10 @@ assert.deepEqual(mod.leadAsk("Give me 3 more offdefault leads in tirupati"), {cm
 assert.deepEqual(mod.leadAsk("Give me leads to message for offdefault"), {cmd: "/lead", arg: ""});
 assert.equal(mod.leadAsk("How is Diablo doing?"), null);
 assert.equal(mod.leadAsk("/leads Tirupati"), null);
+assert.match(mod.leadReply("They asked to share the details").arg, /^reply:They asked/);  // 15 Dec: got a new lead instead
+assert.match(mod.leadReply("(no words, just the picture)\n[What his picture shows: a WhatsApp chat. Reply: Share me the details]").arg, /^reply:/);
+assert.equal(mod.leadReply("Give me the next lead"), null);
+assert.equal(mod.leadReply("/lead"), null);
 assert.equal(mod.parseBrain('```json\n{"reply":"hi","action":null}\n```', allowed).reply, "hi");
 
 // Telegram Mini App sign-in check (same algorithm Telegram documents)

@@ -137,7 +137,10 @@ def _maps_room(c: dict, case: dict) -> list[dict] | None:
     queries = [str(q) for q in (case.get("maps_queries") or [case.get("maps_query")]) if q][:2]
     found = maps.search(queries, timeout=480) if queries else []
     seen = sent_before(c)
-    cands = candidates([x for x in found if str(x.get("name", "")).lower() not in seen])
+    # only businesses he can really message (owner, 13 Dec: "give me the whatsapp button to this"): most Airbnb-style
+    # listings have no number, so their cards were dead ends
+    cands = candidates([x for x in found if str(x.get("name", "")).lower() not in seen
+                        and telegram.wa_link(x.get("phone") or "", "x")])
     log.info("Client room Maps hunt: %d listings, %d with a visible need", len(found), len(cands))
     if not cands:
         return None
@@ -252,11 +255,17 @@ def run(c: dict) -> dict:
 
     for t in top:
         outreach.add_room_lead(c, {**t, "contact": checked_phone(t), "where": case.get("where") or ""})
-    if top:
-        outreach.serve(c["id"], note=f"🚪 Client room · {c['name']}: {len(top)} new lead{'s' if len(top) != 1 else ''}, "
+    reach = [t for t in top if telegram.wa_link(checked_phone(t), "x")]
+    if reach and (waiting := [x for x in outreach.pool(c["id"]) if outreach._shown(x["ref"])]):
+        # yesterday's card is still untapped: don't send it again under "3 new leads"
+        telegram.send(f"🚪 Client room · {c['name']}: {len(reach)} new lead{'s' if len(reach) != 1 else ''} added. "
+                      f"{waiting[0]['name']} is still waiting for your tap, then these come next.",
+                      buttons=[[("🎯 Show it again", f"lead:next:{c['id']}")], [("📋 My leads", "lead:board")]])
+    elif reach:
+        outreach.serve(c["id"], note=f"🚪 Client room · {c['name']}: {len(reach)} new lead{'s' if len(reach) != 1 else ''}, "
                                        "one at a time. Check each before you write: a review or post can be old.")
     else:
-        telegram.send(f"🚪 Client room · {c['name']}: the door stayed shut today (no lead got {DOOR} of 12 votes).")
+        telegram.send(f"🚪 Client room · {c['name']}: no lead today (none had a WhatsApp number and {DOOR} of 12 votes).")
     return {"top": top, "leads": case.get("_found", len(room.get("leads") or []))}
 
 

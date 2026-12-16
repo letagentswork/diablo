@@ -236,7 +236,7 @@ DIRECT = {
     "mistral": ("https://api.mistral.ai/v1/chat/completions", "mistral-small-latest"),
     "sambanova": ("https://api.sambanova.ai/v1/chat/completions", "Meta-Llama-3.3-70B-Instruct"),
     "ovh": ("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Meta-Llama-3_3-70B-Instruct"),
-    "huggingface": ("https://api-inference.huggingface.co/models/", "meta-llama/Llama-3.3-70B-Instruct"),  # HF Inference API
+    "huggingface": ("https://router.huggingface.co/v1/chat/completions", "meta-llama/Llama-3.3-70B-Instruct"),  # HF Inference API
 }
 
 

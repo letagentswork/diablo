@@ -253,12 +253,18 @@ def risk(files: list[str], lines_changed: int) -> list[str]:
     return why
 
 
+BROKEN_SUMMARY = re.compile(r"exceeded your current quota|Status: [45]\d\d|Traceback \(most", re.I)
+
+
 def finish(job_id: int, branch: str, files: list[str], lines_changed: int, tests_ok: bool, summary: str) -> str:
     """Called by fix.yml after the coding agent. Returns what happened."""
     j = get(job_id)
     if not j:
         return "missing"
     summary = (summary or "").strip()[:900]
+    if not summary or BROKEN_SUMMARY.search(summary):  # 15 Dec: a Gemini quota error became the text he approved
+        summary = ("The coding tool left no summary, so read the change itself before you ship it.\n"
+                   f"Changed: {', '.join(files)[:400]}")
     if not files or not tests_ok:
         reason = "no change was made" if not files else "the tests failed"
         if files and branch:

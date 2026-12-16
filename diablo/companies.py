@@ -81,7 +81,9 @@ Think like an owner-operator: what moves {name} toward its goal THIS WEEK? Retur
                           "steps": ["for owner: things only he can do, under 30 minutes"]{code_fields}}}}}]}}
 "moves" = your OWN extra moves (max 1 when officers proposed, else max 2). "draft" = you write it the moment he taps Approve and send it to him; nothing
 goes out to anyone without his tap. Never spend money, spam, or contact people without his tap. Never invent
-clients, numbers or results: if you don't know, say so. If nothing is worth his time today, return no moves."""
+clients, numbers or results: if you don't know, say so. Finding and messaging clients already runs through the
+owner's lead cards (/lead): never propose approving outreach, reviewing leads or writing cold messages. Never write a
+reference number, application id, deadline, amount or deck figure you were not given: use [placeholders]. If nothing is worth his time today, return no moves."""
 
 ASK = """You are {ceo}, the AI CEO of {name} (Tempest, the owner's group of AI-run companies; budget $0).
 WHAT YOU KNOW:
@@ -102,7 +104,7 @@ THE OWNER'S STANDING INSTRUCTIONS: {notes}
 The owner approved this: {title}
 Write it now, ready to use: {request}
 Plain text, no markdown headings, in the company's voice. Use [placeholders] for anything you don't know
-(names, prices, links). Never invent clients, numbers or results. Max 2500 characters."""
+(names, prices, links, reference numbers, amounts). Never invent clients, numbers, ids or results. Max 2500 characters."""
 
 
 def _local_now() -> datetime:

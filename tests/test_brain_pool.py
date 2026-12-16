@@ -67,7 +67,7 @@ def test_failing_brains_not_in_configured_pool():
 def test_huggingface_direct_provider_in_direct_map():
     # Hugging Face Inference API is now a direct provider (added for rate-limit fallback)
     assert "huggingface" in llm.DIRECT
-    assert llm.DIRECT["huggingface"][0] == "https://api-inference.huggingface.co/models/"
+    assert llm.DIRECT["huggingface"][0] == "https://router.huggingface.co/v1/chat/completions"
     assert "Llama" in llm.DIRECT["huggingface"][1]  # default model
 
 
@@ -104,6 +104,6 @@ def test_huggingface_model_override(monkeypatch):
     result = llm._direct("direct:huggingface:mistralai/Mistral-7B-Instruct-v0.3")
     assert result is not None
     url, key, model = result
-    assert url == "https://api-inference.huggingface.co/models/"
+    assert url == "https://router.huggingface.co/v1/chat/completions"
     assert model == "mistralai/Mistral-7B-Instruct-v0.3"
     assert key == "test_token"
