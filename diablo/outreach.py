@@ -436,7 +436,7 @@ def reply(text: str) -> str:
     if x:
         return answer(x, text)
     recent = waiting()[:3]
-    if len(recent) == 1:  # only one conversation is open: it's that one (its name is on the card)
+    if len(recent) == 1 and not _answered(recent[0]):  # the only open question: it's that one (its name is on the card)
         return answer(recent[0], text)
     if not recent:
         return "💬 Which lead is that? Send it as: /lead reply:<their name> said <their words>"

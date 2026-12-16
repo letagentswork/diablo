@@ -143,14 +143,15 @@ def wa_link(phone: str, text: str) -> str | None:
     click-to-chat). He presses send himself: first contact stays his. None without a usable number."""
     from urllib.parse import quote
 
+    if re.fullmatch(r"9715\d{8}", re.sub(r"\D", "", phone or "")):  # a Dubai mobile: Social House hunts there too
+        return f"https://wa.me/{re.sub(r'[^0-9]', '', phone)}?text={quote(text[:1500])}"
     groups = re.findall(r"\d+", re.sub(r"^\s*\+?91[\s-]+", "", phone or ""))
     if len(groups) > 1 and 2 <= len(groups[0].lstrip("0")) <= 4:  # "+91 877 222 3333", "080 2222 3333": an STD
         return None  # area code, so a landline (Maps writes mobiles as "+91 98490 12345")
     digits = re.sub(r"\D", "", phone or "").lstrip("0")
     if len(digits) == 10 and digits[0] in "6789":  # an Indian mobile without the country code
         digits = "91" + digits
-    uae = len(digits) == 12 and digits.startswith("9715")  # Social House hunts in Dubai too: 971 5x is a mobile
-    if not uae and not (len(digits) == 12 and digits.startswith("91") and digits[2] in "6789"):
+    if not (len(digits) == 12 and digits.startswith("91") and digits[2] in "6789"):
         return None  # landlines and anything odd: no button (WhatsApp needs a mobile)
     return f"https://wa.me/{digits}?text={quote(text[:1500])}"
 

@@ -216,3 +216,20 @@ def test_website_lead_gets_its_own_demo_site_in_the_message(sent, monkeypatch):
     assert ("👀 See the demo", "https://example.github.io/demo/x.html") in [b for row in buttons for b in row]
     outreach.serve("Testcity")  # shown again (untapped): the same demo, not a new one
     assert made == ["Test Biz 2"]
+
+
+def test_dubai_mobile_gets_a_whatsapp_button_but_a_landline_does_not():
+    assert telegram.wa_link("+971 55 000 8039", "x") == "https://wa.me/971550008039?text=x"
+    assert telegram.wa_link("+971 4 000 2333", "x") is None
+
+
+def test_later_chat_is_not_taken_as_an_answered_leads_reply(sent, monkeypatch):
+    from diablo import llm
+
+    monkeypatch.setattr(llm, "ask_json", lambda p, **k: {"declined": False, "message": "word " * 15})
+    monkeypatch.setattr(outreach, "_make_demo", lambda x: "")
+    lid = _contacted(sent)
+    outreach.command(f"details:{lid}")
+    n = outreach._get(int(lid))["detail"]
+    outreach.command("reply:they said the reel looks good")
+    assert "Which lead is that?" in sent[-1][0] and outreach._get(int(lid))["detail"] == n

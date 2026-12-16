@@ -299,7 +299,7 @@ def _facts() -> str:
         lines.append("Coming up: " + "; ".join(f"{e['date']} {e['time']} {e['format']}: {(e['topic'] or 'open slot')[:50]}" for e in cal))
     from . import outreach, reel_lab
 
-    for x in outreach.waiting()[:3]:
+    for x in [x for x in outreach.waiting() if not outreach._answered(x)][:3]:
         lines.append(f"OPEN LEAD REPLY: {x['name']} answered his message. If he pastes their words, says what they asked, "
                      "or sends that chat's screenshot, use /lead reply:<name> said <words>, not a new lead")
     for n, lab in enumerate(reel_lab.open_labs(), 1):

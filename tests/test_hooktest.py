@@ -118,7 +118,7 @@ def test_weekly_offer_asks_first_then_the_run_posts_trial_reels(monkeypatch):
     monkeypatch.setattr(instagram, "check_not_blocked", lambda: None)
     monkeypatch.setattr(instagram, "publish_reel", lambda path, cap, trial=None: posts.append((path, trial)) or f"T{len(posts)}")
     out = hooktest.run(1)
-    assert len(out["posted"]) == 2 and all(t == "MANUAL" for _, t in posts) and "2 trial reels posted" in sent[-1]
+    assert len(out["posted"]) == 2 and not out["failed"] and all(t == "MANUAL" for _, t in posts) and "2 trial reels posted" in sent[-1]
     assert hooktest.pick() is None  # tested reels aren't offered again
 
 
@@ -146,3 +146,23 @@ def test_trial_reels_always_go_by_hosted_link(monkeypatch):
     assert instagram.publish_reel("v.mp4", "cap", trial="MANUAL") == "MEDIA1"
     assert "rupload" not in calls and calls[0]["video_url"] == "https://example.org/v.mp4"
     assert "trial_params" in calls[0] and ("deleted", "asset1") in calls
+
+
+def test_no_hook_test_within_a_day_of_a_block(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from diablo import telegram
+    from diablo.db import connect, kv_get, kv_set
+
+    class Wed(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 16, 6, 30, tzinfo=timezone.utc).astimezone(tz or timezone.utc)  # 12:00 IST
+
+    monkeypatch.setattr(hooktest, "datetime", Wed)
+    monkeypatch.setattr(telegram, "send", lambda t, buttons=None: None)
+    with connect() as db:
+        kv_set(db, "ig_blocked_until", "2026-12-16T04:32:00+00:00")  # lifted two hours ago
+    assert hooktest.tick() is None
+    with connect() as db:
+        assert kv_get(db, "hooktest:week") is None  # still to come this week

@@ -81,8 +81,8 @@ ASKS = {  # people posting that they need what the company sells; two a day, in 
              "looking for hotel marketing agency direct bookings India", "new homestay opened looking for guests Andhra Pradesh"],
     "snout": ["looking for a trusted vet or pet boarding recommendation Bengaluru", "opened a new pet clinic India",
               "opened a new pet grooming salon India", "pet care startup looking for partners India"],
-    "sol": ["looking for technology partner for startup India", "looking for startup partnerships India incubator",
-            "looking for agency partners collaboration India", "looking for business partner digital services India"],
+    "sol": ["looking for startup partnerships India incubator", "looking for agency partners collaboration India",
+            "looking for strategic partners startup ecosystem India", "looking for startups to invest in India"],
 }
 ASK_DAYS = 45  # an older "looking for" post has usually been answered
 GIVE_UP_DAYS = 21  # not accepted by then: closed
@@ -147,7 +147,8 @@ PEOPLE AND POSTS (numbered; "POST" = this person publicly asked for something; "
 
 Pick up to 4, best first. A POST only if the writer NEEDS what {company} sells; never someone selling the same service,
 a job seeker, or a company hiring a full-time employee. A PROFILE only if this person decides or owns the business. Use
-only facts from the result; never invent. Call the person "they", never he or she. Never claim he met them, used their
+only facts from the result; never invent. Call the person "they", never he or she. {company} sells only what the
+brief above says: never offer another company's service. Never claim he met them, used their
 product, attended or enjoyed anything of theirs: he only saw their post or profile. Return JSON:
 {{"prospects": [{{"n": the result's number, "name": "the person's name exactly as written", "who": "their role",
 "org": "their business, or ''", "why_them": "why this person fits who {company} serves, one plain line with the fact from

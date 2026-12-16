@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .. import craft, llm
 from ..config import settings
-from ..db import connect, now, to_json
+from ..db import connect, kv_set, now, to_json
 from ..publish import instagram
 
 log = logging.getLogger("diablo.hooktest")
@@ -187,7 +187,8 @@ def spr_lines(days: int = 14, n: int = 5) -> list[str]:
 
 
 def tick(force: bool = False) -> str | None:
-    """Once a week (Wednesdays from 11:00 IST): sends-per-reach note + a hook-test offer for his tap."""
+    """Once a week (Wednesday from 11:00 IST; later in the week if Instagram blocked us in the last 24 h, since three trial
+    reels at once right after a block would bring it back): sends-per-reach note + a hook-test offer for his tap."""
     from zoneinfo import ZoneInfo
 
     from .. import db as dbmod
@@ -197,7 +198,10 @@ def tick(force: bool = False) -> str | None:
     local = datetime.now(ZoneInfo(settings().get("timezone", "Asia/Kolkata")))
     week = local.strftime("%G-W%V")
     with connect() as db:
-        if not force and (local.weekday() != 2 or local.hour < 11 or dbmod.kv_get(db, "hooktest:week") == week):
+        if not force and (local.weekday() < 2 or local.hour < 11 or dbmod.kv_get(db, "hooktest:week") == week):
+            return None
+        block = dbmod.kv_get(db, "ig_blocked_until")
+        if not force and block and datetime.fromisoformat(block) > datetime.now(timezone.utc) - timedelta(hours=24):
             return None
         dbmod.kv_set(db, "hooktest:week", week)
     spr = spr_lines()
@@ -258,6 +262,8 @@ def run(parent: int) -> dict:
             video = path["video_path"] if ready else produce(vid)["video"]
             post_trial(vid, video)
             posted.append(vid)
+            with connect() as db:
+                kv_set(db, "last_post_at", datetime.now(timezone.utc).isoformat())  # the normal queue keeps its 3 h gap
         except Exception as e:  # noqa: BLE001 - one variant failing must not lose the others
             log.warning("Hook variant %d failed: %s", vid, type(e).__name__)
             failed.append(vid)
