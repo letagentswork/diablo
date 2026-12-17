@@ -127,7 +127,7 @@ def test_per_minute_429_retries_the_same_model_with_exponential_backoff(gemini, 
     OK = _Resp(200, {"candidates": [{"content": {"parts": [{"text": "hi"}]}}]})
     assert run(limit, limit, OK) == "hi"
     # stayed on flash (no fallback to lite): 3 tries, all on the same model
-    assert calls.count("flash:") == 3
+    assert [u.split("/models/")[1].split(":")[0] for u in calls] == ["flash"] * 3
     # 1s, then 2s: exponential backoff that clears the queue instead of failing fast
     assert sleeps == [1.0, 2.0]
 
@@ -137,7 +137,7 @@ def test_per_minute_429_honors_the_server_retry_delay(gemini, monkeypatch):
     limit = _limit("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "40s")
     OK = _Resp(200, {"candidates": [{"content": {"parts": [{"text": "hi"}]}}]})
     assert run(limit, limit, OK) == "hi"
-    assert calls.count("flash:") == 3
+    assert [u.split("/models/")[1].split(":")[0] for u in calls] == ["flash"] * 3
     # Google's retryDelay wins over the exponential when it's larger
     assert sleeps == [40.0, 40.0]
 
