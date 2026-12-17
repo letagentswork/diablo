@@ -102,3 +102,50 @@ def test_chain_walks_every_video_model(monkeypatch):
 
 def test_json_with_raw_newlines_inside_strings_is_accepted():
     assert llm.extract_json('{"title": "line one\nline two"}') == {"title": "line one\nline two"}
+
+
+def _gemini_no_fallback(monkeypatch, delay):
+    calls, sleeps = [], []
+    monkeypatch.setattr(llm, "_slow_models", set())
+    monkeypatch.setattr(llm, "_cooldown_until", 0.0)
+    monkeypatch.setattr(llm, "TEAM_MODE", False)
+    monkeypatch.setattr(llm, "env", lambda *a, **k: "key")
+    monkeypatch.setattr(llm, "settings", lambda: {"models": {}})  # no fallback model
+    monkeypatch.setattr(llm.time, "sleep", sleeps.append)
+
+    def run(*responses):
+        queue = list(responses)
+        monkeypatch.setattr(llm.requests, "post", lambda url, **kw: calls.append(url) or queue.pop(0))
+        return llm._gemini("p", "", "flash", 100, False)
+
+    return run, calls, sleeps
+
+
+def test_per_minute_429_retries_the_same_model_with_exponential_backoff(gemini, monkeypatch):
+    run, calls, sleeps = _gemini_no_fallback(monkeypatch, "1s")
+    limit = _limit("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "1s")
+    OK = _Resp(200, {"candidates": [{"content": {"parts": [{"text": "hi"}]}}]})
+    assert run(limit, limit, OK) == "hi"
+    # stayed on flash (no fallback to lite): 3 tries, all on the same model
+    assert calls.count("flash:") == 3
+    # 1s, then 2s: exponential backoff that clears the queue instead of failing fast
+    assert sleeps == [1.0, 2.0]
+
+
+def test_per_minute_429_honors_the_server_retry_delay(gemini, monkeypatch):
+    run, calls, sleeps = _gemini_no_fallback(monkeypatch, "40s")
+    limit = _limit("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "40s")
+    OK = _Resp(200, {"candidates": [{"content": {"parts": [{"text": "hi"}]}}]})
+    assert run(limit, limit, OK) == "hi"
+    assert calls.count("flash:") == 3
+    # Google's retryDelay wins over the exponential when it's larger
+    assert sleeps == [40.0, 40.0]
+
+
+def test_per_minute_429_capped_at_60_seconds(gemini, monkeypatch):
+    run, calls, sleeps = _gemini_no_fallback(monkeypatch, "1s")
+    limit = _limit("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "1s")
+    # never succeeds: backoff grows but never exceeds 60 s
+    with pytest.raises(RuntimeError, match="rate-limiting"):
+        run(*([limit] * 10))
+    assert all(s <= 60 for s in sleeps)

@@ -65,6 +65,14 @@ def _note(model: str, status: int) -> None:
 _cooldown_until = 0.0  # set after Gemini keeps rate-limiting; calls fail fast until then
 
 
+def _backoff(attempt: int, wait: float) -> float:
+    """How long to sleep before retrying the same model after a per-minute 429.
+
+    Honors Google's retryDelay first, then doubles with each retry, capped at 60 s,
+    so a rate-limited Gemini call clears the queue instead of hammering the API."""
+    return min(60, max(wait, 2 ** attempt))
+
+
 TEAM_MODE = False  # True while the business/growth agents run (team.tick_all); reels never count
 
 
@@ -159,7 +167,7 @@ def _gemini(prompt: str, system: str, model: str, max_tokens: int, want_json: bo
                 continue
             if "PerDay" in quota:
                 break  # today's allowance is gone: retrying only burns Actions minutes
-            time.sleep(min(60, max(wait, 10 * 2**fails)))
+            time.sleep(_backoff(fails, wait))
             fails += 1
             continue
         if r.status_code in (500, 502, 503, 504):  # Google is overloaded: one quick retry, then the next model
