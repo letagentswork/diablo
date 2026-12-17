@@ -80,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     llm_cmd.add_argument("--topic", default="list", help="list | recommend [task] | load <model> | chat <model> <prompt>")
     sub.add_parser("qc", help="Huracan checks reels and LinkedIn drafts already waiting to go public")
     lk = sub.add_parser("linkedin"); lk.add_argument("--topic", default="", help="plan | prospects | (tick)")
+    cm = sub.add_parser("coldmail"); cm.add_argument("--topic", default="", help="find [company] | (tick)")
     ld = sub.add_parser("leads"); ld.add_argument("--topic", default="Tirupati", help="city [100] [: types]")
     stt = sub.add_parser("style-test"); stt.add_argument("--topic", default="", help="reel id, or a series id (repo) for a fresh sample of that series in its new look")
     vc = sub.add_parser("voices"); vc.add_argument("--topic", default="", help="which voices, e.g. gemini")
@@ -396,6 +397,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "linkedin":  # drafts and prospects go to Telegram only, never the public log
         from . import linkedin
         out = {"linkedin": linkedin.run(args.topic)[:80]}
+    elif args.cmd == "coldmail":  # drafts go to Telegram only, never the public log
+        from . import coldmail
+        out = {"coldmail": coldmail.run(args.topic)[:80]}
     elif args.cmd == "style-test":
         from .production import style_test
         out = {"style_test": style_test.run(args.topic)}

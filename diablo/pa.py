@@ -57,6 +57,10 @@ ACTIONS = [
     {"cmd": "/skills", "arg": "", "does": "list Tempest's shared skills and tools"},
     {"cmd": "/paper", "arg": "<'' | backtest>", "does": "AI Trading Lab (NSE, fake money only, never real orders or "
      "advice): the paper account's scorecard, or test the rule on ~5 past years vs Nifty"},
+    {"cmd": "/mail", "arg": "<'' | setup | review <offdefault|socialhouse> | find [company] | pause | resume [company]>",
+     "does": "cold email desk (Veneno) for OFFDEFAULT and Social House: status (contacted, replies, opt-outs); setup = how "
+     "to connect the sending mailbox; review = the emails waiting for his approval one by one; find = write new ones "
+     "now. Nothing is emailed without his approval; about 25 a day per company"},
     {"cmd": "/li", "arg": "<'' | plan | prospects | pause | resume | show <id> | rewrite <id>: <change> | edit <id>: "
      "<text> | for <companies> | pages on|off | connect | accepted <name>>", "does": "LinkedIn AI Agent (CEO Shion): office status; connect = "
      "the next person to send a request to (named profile, why them, why they'd buy, note, InMail; he presses Connect "

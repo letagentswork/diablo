@@ -524,3 +524,22 @@ Owner setup guide (living doc): https://claude.ai/artifact/Vo1F4zVGsgH1dC7Fjrr62
   copy-note button. The model picks by number; the link and the name must come from the result.
 - He presses Connect himself (no API for invites/InMail; bots are banned). "Request sent" -> each evening "who accepted?"
   -> `outreach.add_linkedin`: same pipeline as every lead (`/lead list`, follow-ups, `/lead reply:`), detail.li = profile.
+
+## Cold email desk, OFFDEFAULT + Social House (owner, 18 Dec 2026: free version, he approves each day's batch)
+- `diablo/coldmail.py` (agent **Veneno**), `coldmail.tick()` in `ceo.hourly`. Weekdays 07:00 IST (only once a company has
+  a mailbox) manual job `coldmail` topic `find`: Google Maps (`maps.search`, busiest local businesses with a website,
+  20+ reviews; web search only without Docker) -> home/contact/about pages -> addresses on the site's own domain ->
+  the model writes first email + 2 follow-ups, picking an address BY NUMBER from the site's list (a name not on the
+  site is dropped) -> `qc.check_text` + rule flags (price, reviews/faults, invented experiences, links, placeholders).
+  09:00 card per company: Approve all (clean only) / one by one / not today. `/mail [setup|review <co>|find|pause|resume]`,
+  buttons `cm:ok|skip|all|next|later|send|self:<id|co>`.
+- Sending: secret `COLD_MAIL_<COMPANY>` = `address|app password[|smtp|imap]` (a separate free Gmail with an app
+  password; never the owner's main account; hourly/manual/tap workflows pass it). Mon-Fri 10:00-17:30 IST, spread
+  over the 30-minute runs, 20-45 s apart; warm-up 10 on the first sending day +3 a day to 25 (`cm:days:<co>`),
+  follow-ups (day 3, day 7, same thread) count too. Plain text, signature, opt-out line on the first email only.
+- One business once: kv `cm:dom:<domain>` across both companies. Replies (IMAP, read-only, last 4 days, `cm:seen:*`):
+  a reply from anyone at the domain stops everything there, becomes a `leads` row (`mailto:<address>`, stage replied)
+  and a Telegram card with a drafted answer (`cm:send` sends it in the thread); "no/stop/unsubscribe/not interested"
+  (quoted text ignored) -> `cm:stop:<address>` forever; out-of-office ignored; 3 bounces in the last 40 sends ->
+  `cm:hold:<co>` + owner told (`/mail resume <co>`). Saturday 18:00 status. Never log names or addresses.
+- Stage 2 (paid mailboxes/domains toward 1,000 a day) only if 2%+ reply over 200+ companies; that costs money: ask.

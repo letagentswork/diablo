@@ -873,6 +873,12 @@ def _handle_action(a: dict, done: list) -> None:
                       "newest format fix included." if ids else "No failed reels to retry.")
     elif t == "repost_no":
         telegram.send("OK, the failed reels stay aside.")
+    elif t in ("mail", "cm"):  # cold email desk (Veneno): /mail [status|setup|pause|resume|review|find], cm:<kind>:<id>
+        from . import coldmail
+
+        out = coldmail.command(str(a.get("arg") or ""))
+        if out:  # '' = the next email card already went out
+            telegram.send(out)
     elif t == "li":  # LinkedIn AI Agent (Shion): /li [plan|pause|resume|rewrite|...] and its buttons (li:ok:<id>, ...)
         from . import linkedin
 
@@ -1098,6 +1104,14 @@ def hourly() -> dict:
             done.append(line)
     except Exception as e:  # noqa: BLE001
         log.warning("LinkedIn office failed: %s", e)
+    try:  # cold email (Veneno): morning drafts for his approval, sending, follow-ups, replies
+        from . import coldmail
+
+        line = coldmail.tick()
+        if line:
+            done.append(line)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Cold email failed: %s", e)
     try:  # Diablo's daily growth moves for Tempest, each waiting for the owner's tap
         from . import strategist
 

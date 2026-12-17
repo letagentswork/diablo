@@ -53,6 +53,8 @@ jobs:
       LINKEDIN_TOKEN: ${{ secrets.LINKEDIN_TOKEN }}
       LINKEDIN_PERSON_URN: ${{ secrets.LINKEDIN_PERSON_URN }}
       LINKEDIN_TOKEN_EXPIRES: ${{ secrets.LINKEDIN_TOKEN_EXPIRES }}
+      COLD_MAIL_OFFDEFAULT: ${{ secrets.COLD_MAIL_OFFDEFAULT }}   # cold email mailboxes: address|app password
+      COLD_MAIL_SOCIALHOUSE: ${{ secrets.COLD_MAIL_SOCIALHOUSE }}
       X_ACCESS_TOKEN: ${{ secrets.X_ACCESS_TOKEN }}
       NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
       DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}

@@ -10,7 +10,8 @@ LIVE = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "GITHUB_TOKEN", "GITHUB_REPOSI
         "DISCORD_WEBHOOK_URL", "FREELLMAPI_KEYS", "GH_GUIDES_TOKEN", "GOOGLE_SA_JSON", "GOOGLE_REFRESH_TOKEN",
         "YT_REFRESH_TOKEN", "KIT_API_KEY", "GUMROAD_TOKEN", "THREADS_TOKEN", "BSKY_APP_PASSWORD",
         "META_PAGE_TOKEN", "META_USER_TOKEN", "META_SHORT_LIVED_TOKEN", "TAP_UPDATE", "GITHUB_WORKFLOW",
-        "LINKEDIN_TOKEN", "LINKEDIN_PERSON_URN", "LINKEDIN_TOKEN_EXPIRES", "LLM_FALLBACK_URL", "LLM_FALLBACK_KEY")
+        "LINKEDIN_TOKEN", "LINKEDIN_PERSON_URN", "LINKEDIN_TOKEN_EXPIRES", "LLM_FALLBACK_URL", "LLM_FALLBACK_KEY",
+        "COLD_MAIL_OFFDEFAULT", "COLD_MAIL_SOCIALHOUSE")
 
 
 @pytest.fixture(autouse=True)
@@ -53,3 +54,10 @@ def _fresh_brain_state(monkeypatch):
 
     monkeypatch.setattr(llm, "_pool_down", {})
     monkeypatch.setattr(llm, "_backup_down_until", 0.0)
+
+
+@pytest.fixture(autouse=True)
+def _no_cold_email(monkeypatch, request):
+    """The cold email desk stays out of other tests' 30-minute checks (its own tests drive it directly)."""
+    if not request.module.__name__.endswith("test_coldmail"):
+        monkeypatch.setattr("diablo.coldmail.tick", lambda now=None: None)
