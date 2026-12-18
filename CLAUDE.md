@@ -284,6 +284,15 @@ un` and
   other composition fails, except on a timeout (render limit 1200 s). `planner.tag_series` tags days planned before
   the series existed (no replan needed).
 - Still to build as styles: AI-systems presenter + diagram (optional).
+- **Glow look (19 Dec 2026, from the owner's reference reels)**: `motion.STYLES["glow"]` = `remotion/src/Glow.tsx`.
+  Black space (stars, perspective floor), the catalogue visuals in `applyTheme("glow")` (white cards, one orange
+  accent, soft glow instead of hard mint shadows), hook title big for the first part of scene 1, then each scene's
+  `on_screen_text` as a fitted headline (`fitLines`: shrinks and wraps, never cuts), counting mono counter + section,
+  captions with the spoken word in a white box, chapter bar (numbered flags per section, next chapter as a teaser
+  under the bar), Orbit + handle. Labels are now cut only at a word (`motion._whole_words`, 30 chars): the old
+  `[:26]` made "Stop payin"-style QC flags; Pipeline nodes wrap labels instead of "...". Preview: manual job
+  `style-test` topic `<reel id> glow` (any word in `motion.STYLES` picks the look); every style test now runs
+  Huracan's picture check and puts "🔍 QC" on the preview. Fallback to `Reel` as for every look.
 
 ## Google logins (two, because Google won't mix YouTube with Drive/Gmail)
 - `YT_REFRESH_TOKEN`: YouTube (working).

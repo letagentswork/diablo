@@ -19,7 +19,7 @@ const GLYPH: Record<string, string> = {
   flow: "⇢", compare: "⇄", orbit: "✦", cta: "★",
 };
 const STEP_X = 640;
-const NODE_W = 330;
+const NODE_W = 380;
 const NODE_H = 118;
 const CX = 540; // where the camera puts the focus point on screen
 const CY = 1060;
@@ -58,8 +58,8 @@ const Node: React.FC<{ b: Beat; i: number; state: "done" | "active" | "next"; pu
         fontFamily: theme.fonts.mono, fontSize: 32, fontWeight: 700,
       }}>{GLYPH[b.visual?.type] || "✦"}</div>
       <div style={{ overflow: "hidden" }}>
-        <div style={{ fontFamily: theme.fonts.display, fontWeight: 700, fontSize: 30, color: P.text, whiteSpace: "nowrap",
-          textOverflow: "ellipsis", overflow: "hidden" }}>{b.label || b.section}</div>
+        <div style={{ fontFamily: theme.fonts.display, fontWeight: 700, fontSize: (b.label || b.section).length > 15 ? 23 : 30,
+          lineHeight: 1.12, color: P.text }}>{b.label || b.section}</div>
         <div style={{ fontFamily: theme.fonts.mono, fontSize: 19, color: P.dim, marginTop: 4 }}>{b.counter}</div>
       </div>
       {state === "done" && (

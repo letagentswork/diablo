@@ -197,3 +197,36 @@ def test_props_carry_title_and_node_labels():
                         {"word": "c", "start": .5, "end": .7, "scene": 1}], "durations": [.5, .5], "total": 1.5}
     p = motion.build_props(script, voiced, "WORKFLOW", "v.wav")
     assert p["title"] == "24/7 Content Factory" and p["beats"][0]["label"] == "Make.com"
+
+
+def test_labels_are_cut_at_a_word_never_inside_one():
+    from diablo.production import motion
+
+    assert motion._whole_words("Stop paying stock screeners today", 26) == "Stop paying stock"
+    assert motion._whole_words("Short one", 26) == "Short one"
+    assert motion._whole_words("Supercalifragilisticexpialidocious", 10) == "Supercalif"
+
+
+def test_style_test_takes_the_look_from_the_topic_and_reports_qc(monkeypatch, tmp_path):
+    import json as _json
+
+    from diablo import media, qc
+    from diablo.production import motion, style_test, voice
+
+    reel = {"id": 83, "keyword": "WORKFLOW", "plan_json": "{}", "status": "posted",
+            "script_json": _json.dumps({"title": "T", "scenes": [{"narration": "a", "on_screen_text": "A"}]})}
+    monkeypatch.setattr(style_test, "_reel", lambda rid: reel if rid == 83 else None)
+    monkeypatch.setattr(style_test, "ROOT", tmp_path)
+    monkeypatch.setattr(voice, "voice_scenes", lambda scenes, work, voice=None: {"total": 3.0, "durations": [3.0], "voice": voice})
+    seen, sent = {}, {}
+    monkeypatch.setattr(motion, "render", lambda *a, style=None, **k: (seen.setdefault("style", style), tmp_path / "r.mp4", tmp_path / "c.jpg", {})[1:])
+    monkeypatch.setattr(media, "put", lambda p: None)
+    monkeypatch.setattr(style_test.telegram, "send_video", lambda path, cap, buttons=None: sent.update(cap=cap, buttons=buttons))
+    monkeypatch.setattr(qc, "grab_frames", lambda video, times, out: [tmp_path / "f.jpg"])
+    monkeypatch.setattr(qc, "review_images", lambda *a, **k: [])
+    out = style_test.run("83 glow")
+    assert seen["style"] == "glow" and "QC: passed" in out and "QC: passed" in sent["cap"]
+    assert sent["buttons"] == [[("✅ Use this style", "style:glow"), ("Keep the current look", "style:keep")]]
+    monkeypatch.setattr(qc, "review_images", lambda *a, **k: [{"item": 1, "problem": "text cut off"}])
+    assert "text cut off" in style_test.run("83 glow")
+    assert motion.STYLES["glow"] == "Glow" and "Glow" in style_test.pick("glow")

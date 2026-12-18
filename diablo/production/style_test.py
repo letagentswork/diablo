@@ -18,7 +18,8 @@ NAMES = {"pipeline": "Pipeline (agent nodes on a dark canvas, camera glides node
          "explainer": "Explainer (the current light/dark cards)",
          "info": "Info (words type in at the top, blue selection boxes, one clean card, dark/light flips)",
          "showcase": "Showcase (our demo site scrolling inside a monitor frame, callouts on what was built)",
-         "map": "Company Map (the business as a map of departments, the camera dives into one and its agents)"}
+         "map": "Company Map (the business as a map of departments, the camera dives into one and its agents)",
+         "glow": "Glow (black space, glowing white visuals, one orange accent, big headline per scene, chapter bar)"}
 SERIES_LOOK = {"repo": "info", "built": "showcase", "company_map": "map"}  # the look built for each series
 
 
@@ -57,7 +58,7 @@ def run(arg: str = "", style: str | None = None, gemini_voice: str = "gemini:Cha
     if not reel:
         return "No scripted reel to test the style on."
     sid = sid or series.of_reel(reel)
-    style = style or SERIES_LOOK.get(sid or "", "pipeline")
+    style = style or next((w for w in words if w in motion.STYLES), None) or SERIES_LOOK.get(sid or "", "pipeline")
     script = {**json.loads(reel["script_json"]), **series.render_extras(reel)}
     work = ROOT / "renders" / f"style-test-{reel['id']:04d}"
     work.mkdir(parents=True, exist_ok=True)
@@ -67,9 +68,25 @@ def run(arg: str = "", style: str | None = None, gemini_voice: str = "gemini:Cha
 
     media.put(video)  # so the render can be downloaded and checked later
     used = v.get("voice", gemini_voice)
-    telegram.send_video(str(video), caption(reel, script, style, used, sid), buttons=buttons(style, sid))
+    look = _qc(video, v, script, work)
+    telegram.send_video(str(video), caption(reel, script, style, used, sid) + "\n" + look, buttons=buttons(style, sid))
     log.info("Style test sent: reel %s, style %s, %.1fs, voice %s", reel["id"], style, v["total"], used)
-    return f"Sent the {style} test of reel {reel['id']} ({v['total']:.0f}s, {used})."
+    return f"Sent the {style} test of reel {reel['id']} ({v['total']:.0f}s, {used}). {look}"
+
+
+def _qc(video, v: dict, script: dict, work) -> str:
+    """Huracan's picture check on the preview, the same frames and rules as a real reel. Never blocks the preview."""
+    from .. import qc
+
+    try:
+        frames = qc.grab_frames(video, qc.reel_times(v), work / "qc")
+        if not frames:
+            return "🔍 QC: no frames to check (no ffmpeg)."
+        issues = qc.review_images(frames, qc.reel_expect(script["scenes"]), "reel", "Instagram Reels, phone",
+                                  "on_screen_text", "on-screen text up to 5 words")
+    except Exception as e:  # noqa: BLE001 - the preview still goes out
+        return f"🔍 QC: could not check ({type(e).__name__})."
+    return "🔍 QC: passed." if not issues else "🔍 QC sees:\n" + qc.summary(issues)
 
 
 def buttons(style: str, sid: str | None) -> list:

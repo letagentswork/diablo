@@ -78,6 +78,15 @@ def fill_repo(v: dict, known: dict | None) -> dict:
     return {"type": "repo", **{k: facts.get(k) for k in ("repo", "stars", "about", "lang", "license", "topics")}}
 
 
+def _whole_words(text: str, limit: int) -> str:
+    """Shorten on-screen text at a word boundary: a word cut in half reads as a typo (QC flagged "Stop payin")."""
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit + 1].rsplit(" ", 1)[0]
+    return cut if " " in text[:limit + 1] else text[:limit]
+
+
 def _norm(w: str) -> str:
     return re.sub(r"[^a-z0-9$%]", "", w.lower())
 
@@ -102,7 +111,7 @@ def build_props(script: dict, voiced: dict, keyword: str, audio_name: str, theme
             "counter": str(scene.get("counter") or f"STEP {i + 1}/{len(scenes)}")[:16],
             "first": idx[0] if idx else -1, "last": idx[-1] if idx else -2,
             "visual": visual,
-            "label": str(scene.get("on_screen_text") or scene.get("section") or "")[:26],
+            "label": _whole_words(str(scene.get("on_screen_text") or scene.get("section") or ""), 30),
         })
         t += dur
     for w in words:
@@ -152,7 +161,8 @@ def ensure_deps() -> None:
         subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], cwd=REMOTION, check=True)
 
 
-STYLES = {"explainer": "Reel", "pipeline": "Pipeline", "info": "Info", "showcase": "Showcase", "map": "CompanyMap"}  # reel style -> Remotion composition
+STYLES = {"explainer": "Reel", "pipeline": "Pipeline", "info": "Info", "showcase": "Showcase", "map": "CompanyMap",
+          "glow": "Glow"}  # reel style -> Remotion composition
 
 
 def reel_style() -> str:

@@ -37,8 +37,23 @@ const DARK: typeof LIGHT = {
   wipeAlt: "#1B1B1B",
 };
 
+// Glow look: black space, white cards and lines, ONE orange accent, soft white glow instead of hard offset shadows.
+const GLOW: typeof LIGHT = {
+  ...DARK,
+  paper: "#050506",
+  dots: "#1A1A1D",
+  hero: "#FF6B2C",
+  heroSoft: "#FFDCCB",
+  mint: "#FFFFFF",
+  mintSoft: "#E9E9EC",
+  amber: "#FF9A3D",
+  text: "#F4F4F6",
+  shadowColor: "rgba(255,255,255,0.10)",
+  wipe: "#FFFFFF",
+};
+
 export const theme = {
-  variant: "light" as "light" | "dark",
+  variant: "light" as "light" | "dark" | "glow",
   colors: { ...LIGHT },
   fonts: { display: "Space Grotesk", serif: "Instrument Serif", mono: "JetBrains Mono" },
   ease: {
@@ -57,8 +72,8 @@ export const theme = {
 };
 
 // Reels alternate light / dark. Called once at the top of the composition, before anything draws.
-export const applyTheme = (variant: "light" | "dark") => {
+export const applyTheme = (variant: "light" | "dark" | "glow") => {
   theme.variant = variant;
-  Object.assign(theme.colors, variant === "dark" ? DARK : LIGHT);
-  theme.shadow = `8px 8px 0 ${theme.colors.shadowColor}`;
+  Object.assign(theme.colors, variant === "glow" ? GLOW : variant === "dark" ? DARK : LIGHT);
+  theme.shadow = variant === "glow" ? "0 0 46px rgba(255,255,255,0.16)" : `8px 8px 0 ${theme.colors.shadowColor}`;
 };
