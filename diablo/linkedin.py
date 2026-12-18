@@ -872,18 +872,59 @@ def _ready(pr: dict) -> dict:
 
 
 def _queue(now: datetime) -> list[dict]:
-    """New people: those asking for help first, then the company he has contacted least this week, then best fit."""
+    """New people: emailed LinkedIn asks first, then other asks, then people we just emailed, then the company he has
+    contacted least this week, then best fit."""
     mon, ps = _monday(now.date()).isoformat(), prospects()
     done = {c: sum(p.get("for") == c and (p.get("sent_at") or "") >= mon for p in ps) for c in IDENTITIES}
     return sorted((p for p in ps if p.get("status") == "new" and p.get("profile")),  # older cards named no person
-                  key=lambda p: (not p.get("post"), done[p["for"]], -int(p.get("score") or 0)))
+                  key=lambda p: (not (p.get("post") and p.get("emailed")), not p.get("post"), not p.get("emailed"),
+                                 done[p["for"]], -int(p.get("score") or 0)))
+
+
+def drop_emailed(email: str) -> None:
+    pr = _get(f"li:prospect:{_pid('mail:' + email)}")
+    if pr and pr.get("status") == "new":
+        pr["status"] = "skipped"
+        _put(f"li:prospect:{pr['id']}", pr)
+
+
+def add_emailed(p: dict) -> None:
+    """Owner, 19 Dec: a lead we emailed (a LinkedIn ask or a cold email) also gets a LinkedIn connection request. It joins
+    the invite queue near the front, so it comes inside the same limits (DAILY_INVITES a weekday, WEEKLY_INVITES a
+    week); he sends it himself (no LinkedIn API for invites, no bots)."""
+    from . import asks
+    from . import coldmail as cm
+
+    x = asks.get(p.get("ask") or "") or {}
+    pid = _pid("mail:" + p["email"])
+    if _get(f"li:prospect:{pid}") or (x.get("post") and any(pr.get("post") == x["post"] for pr in prospects())):
+        return
+    name, label = x.get("name") or p.get("name") or "", cm.LABEL[p["co"]]
+    first = next((w for w in name.split() if len(w.strip(".")) > 2), "")
+    profile = x.get("profile") or ("https://www.linkedin.com/search/results/people/?keywords="
+                                   + quote(f"{p.get('name') or ''} {p.get('business') or ''}".strip()))
+    if x:
+        note = (f"Hi {first}, saw your post looking for {x.get('need', '')[:70].rstrip('. ').lower()}. I've just emailed "
+                f"you how {label} can help. Happy to connect!")
+    else:
+        note = f"Hi{' ' + first if first else ''}, I just emailed {p.get('business')} about how {label} can help. Would love to connect!"
+    if len(note) > 200:
+        note = f"Hi{' ' + first if first else ''}, I just emailed you about how {label} can help. Would love to connect!"
+    now = datetime.now(IST)
+    _put(f"li:prospect:{pid}", {
+        "id": pid, "name": name or p.get("business") or "", "who": x.get("who") or p.get("role") or "",
+        "company": "" if x else p.get("business") or "", "for": p["co"], "profile": profile, "post": x.get("post", ""),
+        "why_them": f"📧 Emailed {now:%d %b}: " + (x.get("need") or p.get("why_them") or ""), "why_buy": p.get("why_buy") or "",
+        "score": 9 if x else 7, "note": note[:200], "inmail": "", "status": "new", "found": now.date().isoformat(),
+        "hello": f"Hi {first or 'there'}, thanks for connecting! Did my email reach you? Happy to set up a quick call.",
+        "emailed": p["email"]})
 
 
 def _send_prospect(pr: dict, head: str = "") -> None:
     pr, e = _ready(pr), fmt.esc
     org = f" · {e(pr['company'])}" if pr.get("company") else ""
     telegram.send(fmt.Html(
-        f"{head}<b>{'🙋 Asking for this' if pr.get('post') else '🎯 Possible client'} · "
+        f"{head}<b>{'📧 Emailed, now LinkedIn' if pr.get('emailed') else '🙋 Asking for this' if pr.get('post') else '🎯 Possible client'} · "
         f"{e(IDENTITIES[pr['for']]['label'].replace(' page', ''))}</b>\n"
         f"👤 <b>{e(pr['name'])}</b> · {e(pr['who'])}{org}\n\n"
         f"<b>Why them:</b> {e(pr['why_them'])}\n<b>Why they'd buy:</b> {e(pr['why_buy'])}\n\n"
@@ -931,7 +972,7 @@ def next_invite(now: datetime | None = None, head: str = "") -> str:
         return f"✅ Today's {DAILY_INVITES} LinkedIn invites are done ({done_week}/{WEEKLY_INVITES} this week). More tomorrow."
     head = head or f"<i>Invite {done_today + 1}/{DAILY_INVITES} today · {done_week}/{WEEKLY_INVITES} this week</i>\n"
     waiting = _queue(now)
-    if waiting and u["client"] < CLIENT_INVITES:
+    if waiting and (u["client"] < CLIENT_INVITES or waiting[0].get("emailed")):  # emailed leads beat the client share
         _send_prospect(waiting[0], head)
     else:
         _growth_card(int(_get("li:growth_turn") or 0), head)

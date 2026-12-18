@@ -1,6 +1,7 @@
 """Hot asks (owner, 18 Dec 2026): public LinkedIn posts from people asking for what OFFDEFAULT or Social House sells
-(the Chaioz lead). Diablo shows him the post; he reads it and sends his points; Diablo writes the email from his
-points + the portfolio links into the cold email desk, where it waits for his ✅ and goes out ahead of cold emails.
+(the Chaioz lead). Diablo shows him ONE post at a time, like the leads (owner, 19 Dec: he forwards it to his team for an audit, then sends
+the points); the open card is waiting for his points, no tap needed. Diablo writes the email from his points + the
+portfolio links into the cold email desk; after his ✅ (or skip) the next post comes, with how many are left.
 Public search index only: never a LinkedIn login, bot, cookie or page fetch."""
 from __future__ import annotations
 
@@ -81,22 +82,56 @@ def posted(url: str) -> datetime | None:
 
 
 def awaiting() -> list[dict]:
-    """Asks whose points he is writing (the chat brain routes his next message to /mail points)."""
+    """The open ask: its card is out and waits for his points (the chat routes his next long message to /mail points)."""
     return [x for x in items() if x.get("status") == "points"]
+
+
+def current() -> dict | None:
+    w = awaiting()
+    return sorted(w, key=lambda a: a.get("asked_at", ""))[-1] if w else None
+
+
+def queue(now: datetime | None = None) -> list[dict]:
+    """Asks still to show him: freshest post first (they are decided within days), 'later' ones at the back."""
+    now = now or datetime.now(cm.IST)
+    fresh = [x for x in items() if x.get("status") == "new" and (now - (posted(x["post"]) or now)).days <= HOT_DAYS + 7]
+    return sorted(fresh, key=lambda x: (x.get("later", 0), -(posted(x["post"]) or now).timestamp()))
+
+
+def last_done() -> dict | None:
+    done = [x for x in items() if x.get("drafted_at")]
+    return max(done, key=lambda x: x["drafted_at"]) if done else None
 
 
 def _card(x: dict, head: str = "") -> None:
     e, d = fmt.esc, posted(x["post"])
     age = f" · posted {(datetime.now(cm.IST) - d).days} days ago" if d else ""
+    left = len(queue())
     mail = (f"📧 Email in the post: <b>{e(x['email'])}</b>" if x.get("email")
-            else "📧 No email seen in the search text: if their post has one, add it to your points.")
+            else "📧 Email: not in the search text. Put the one from their post in your points.")
     telegram.send(fmt.Html(
-        f"{head}🔥 <b>Asking for this · {e(cm.LABEL[x['co']])}</b>\n👤 <b>{e(x['name'])}</b>"
+        f"{head}🔥 <b>Asking for this · {e(cm.LABEL[x['co']])}</b> ({left} more waiting)\n👤 <b>{e(x['name'])}</b>"
         + (f" · {e(x['who'])}" if x.get("who") else "") + f"{age}\n\n<b>What they want:</b> {e(x['need'])}\n"
-        + (f"<b>Budget/timeline:</b> {e(x['budget'])}\n" if x.get("budget") else "") + f"{mail}\n\n"
-        f"<i>What the search saw:</i> {e(x['text'][:500])}\n\nRead the post, then tap ✍️ and send me the points to cover."),
-        buttons=[[("📝 Read their post", x["post"])],
-                 [("✍️ Give my points", f"cm:pts:{x['id']}"), ("❌ Not a fit", f"cm:askno:{x['id']}")]])
+        + (f"<b>Budget/timeline:</b> {e(x['budget'])}\n" if x.get("budget") else "") + f"{mail}\n"
+        f"<b>Post:</b> {e(x['post'])}\n\n<i>What the search saw:</i> {e(x['text'][:500])}\n\n"
+        "✍️ <b>Reply with your points</b> (your team's notes as they are) and their email. I'll write the email; "
+        "the next post comes after you approve it."),
+        buttons=[[("📝 Open the post", x["post"])],
+                 [("⏭ Later", f"cm:asklater:{x['id']}"), ("❌ Not a fit", f"cm:askno:{x['id']}")]])
+
+
+def serve(head: str = "") -> str:
+    """The open ask again, else the next one. '' when a card went out."""
+    x = current()
+    if not x:
+        q = queue()
+        if not q:
+            return "🔥 No asks waiting. I look for new ones every day at 10:00 and 15:00."
+        x = q[0]
+        x["status"], x["asked_at"] = "points", datetime.now(cm.IST).isoformat()
+        save(x)
+    _card(x, head)
+    return ""
 
 
 def find(now: datetime | None = None) -> int:
@@ -136,27 +171,36 @@ def find(now: datetime | None = None) -> int:
                 continue
             said = {a.lower() for a in cm.EMAIL.findall(x["text"])}
             addr = str(y.get("email") or "").strip().lower()
-            it = save({"id": linkedin._pid(x["post"]), "co": co, "name": name, "who": str(y.get("who") or "")[:80],
+            save({"id": linkedin._pid(x["post"]), "co": co, "name": name, "who": str(y.get("who") or "")[:80],
                        "need": str(y.get("need") or "")[:300], "budget": str(y.get("budget") or "")[:120],
                        "email": addr if addr in said else "", "post": x["post"], "profile": x["url"],
                        "text": x["text"][:900], "status": "new", "found": now.date().isoformat()})
             known.add(x["post"])
-            _card(it)
             cards += 1
             made += 1
     log.info("Hot asks: %d new", made)
+    if made and not current():
+        serve(f"🔥 {made} new post{'s' if made != 1 else ''} asking for what we sell. One at a time:\n")
     return made
 
 
 def tap(kind: str, aid: str) -> str:
+    if kind == "asknow":
+        return serve()
     x = get(aid)
     if not x:
         return "That post is gone."
-    if kind == "askno":
-        x["status"] = "skipped"
+    if kind in ("askno", "asklater"):
+        x["status"] = "skipped" if kind == "askno" else "new"
+        x["later"] = x.get("later", 0) + (kind == "asklater")
         save(x)
-        return "OK, not a fit."
-    for other in awaiting():  # one at a time: his next message is for this post
+        others = [y for y in queue() if y["id"] != aid]
+        if kind == "asklater" and not others:
+            x["status"] = "points"
+            save(x)
+            return "⏭ It's the only one left, so it stays open: send the points when you're ready."
+        return serve("❌ Not a fit. Next:\n" if kind == "askno" else "⏭ Later. Next:\n")
+    for other in awaiting():  # an old card's ✍️ button: one open at a time
         if other["id"] != aid:
             other["status"] = "new"
             save(other)
@@ -170,10 +214,9 @@ def points(words: str) -> str | fmt.Html:
     """His points (and maybe the address) -> the email draft, waiting for his ✅ in the cold email desk."""
     from . import qc
 
-    w = awaiting()
-    if not w:
-        return "No post is waiting for your points. Tap ✍️ Give my points on a 🔥 card first."
-    x = sorted(w, key=lambda a: a.get("asked_at", ""))[-1]
+    x = current()
+    if not x:
+        return "No post is waiting for your points. Send /mail asks to see the next one."
     found = cm.EMAIL.findall(words)
     addr = (found[0] if found else x.get("email") or "").strip(".").lower()
     pts = (x.get("points", "") + "\n" + cm.EMAIL.sub("", words)).strip()
@@ -190,7 +233,7 @@ def points(words: str) -> str | fmt.Html:
     if cm.stopped(addr) or cm._get(f"cm:dom:{dom}"):
         x["status"] = "done"
         save(x)
-        return f"We've already emailed {x['name']} ({addr}) or they said no, so nothing new is written."
+        return serve(f"We've already emailed {x['name']} ({addr}) or they said no, so nothing new is written. Next:\n")
     xmas = f" For follow-ups, include the Christmas Special Offer: {XMAS}" if x["co"] == "offdefault" else ""
     ls = links(x["co"])
     try:
@@ -216,7 +259,7 @@ def points(words: str) -> str | fmt.Html:
     p["body"], p["qc"] = qc.check_text(p["body"], "email reply to a request")
     cm._put(f"cm:dom:{dom}", x["co"])
     cm.save(p)
-    x["status"], x["email"] = "drafted", addr
+    x["status"], x["email"], x["drafted_at"] = "drafted", addr, datetime.now(cm.IST).isoformat()
     save(x)
     box = "" if cm.mailbox(x["co"]) else (f"\n⚠️ No {cm.LABEL[x['co']]} mailbox yet: once approved it waits until the "
                                           f"secret COLD_MAIL_{x['co'].upper()} exists.")
@@ -235,10 +278,9 @@ def set_portfolio(arg: str) -> str:
 
 
 def brief_line() -> str:
-    w = awaiting()
-    if not w:
+    x = current()
+    if not x:
         return ""
-    x = sorted(w, key=lambda a: a.get("asked_at", ""))[-1]
     return (f"OPEN ASK POINTS: he is reading {x['name']}'s LinkedIn post ({cm.LABEL[x['co']]}) and will send the points "
             "for the email. When he sends points or an email address, use /mail points <his words exactly>")
 

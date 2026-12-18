@@ -63,6 +63,13 @@ assert.equal(mod.leadAsk("/leads Tirupati"), null);
 assert.match(mod.leadReply("They asked to share the details").arg, /^reply:They asked/);  // 15 Dec: got a new lead instead
 assert.match(mod.leadReply("(no words, just the picture)\n[What his picture shows: a WhatsApp chat. Reply: Share me the details]").arg, /^reply:/);
 assert.equal(mod.leadReply("Give me the next lead"), null);
+// 19 Dec: an open LinkedIn ask takes his long points (or an address) as written; short chat still goes to the brain
+const pts = "- Send email to ravi@kumarfoods.in\n- Address Ravi and his co-founder\n- Ask whether they are open to a studio";
+assert.equal(mod.askPoints(pts, "x\nOPEN ASK POINTS: he is reading").arg, "points " + pts);
+assert.equal(mod.askPoints("ravi@kumarfoods.in", "OPEN ASK POINTS").cmd, "/mail");
+assert.equal(mod.askPoints("how are the reels doing?", "OPEN ASK POINTS"), null);
+assert.equal(mod.askPoints(pts, "no ask open"), null);
+assert.equal(mod.askPoints("/lead list", "OPEN ASK POINTS"), null);
 assert.equal(mod.leadReply("/lead"), null);
 assert.equal(mod.parseBrain('```json\n{"reply":"hi","action":null}\n```', allowed).reply, "hi");
 

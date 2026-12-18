@@ -57,6 +57,8 @@ ACTIONS = [
     {"cmd": "/skills", "arg": "", "does": "list Tempest's shared skills and tools"},
     {"cmd": "/paper", "arg": "<'' | backtest>", "does": "AI Trading Lab (NSE, fake money only, never real orders or "
      "advice): the paper account's scorecard, or test the rule on ~5 past years vs Nifty"},
+    {"cmd": "/now", "arg": "''", "does": "where he left off: the open card in every queue (LinkedIn asks, WhatsApp leads, "
+     "cold emails, LinkedIn invites), the last one he did, and buttons to bring each back"},
     {"cmd": "/mail", "arg": "<'' | setup | review <offdefault|socialhouse> | find [company] | pause | resume [company] | "
      "points <his words for a LinkedIn ask email, exactly as he wrote them> | portfolio <company> <links>>",
      "does": "cold email desk (Veneno) for OFFDEFAULT and Social House: status (contacted, replies, opt-outs); setup = how "

@@ -454,6 +454,10 @@ def tap(arg: str) -> str | fmt.Html:
             return "That email was already handled."
         p["status"] = "approved" if kind == "ok" else "skipped"
         save(p)
+        if p.get("ask"):  # a LinkedIn ask's email: the next post comes now
+            from . import asks
+
+            return asks.serve("✅ Approved, it goes out first. Next post:\n" if kind == "ok" else "⏭ Skipped. Next post:\n")
         return _serve(p["co"], "✅ Approved. Next:\n" if kind == "ok" else "⏭ Skipped. Next:\n")
     if kind == "all" and ref in COMPANIES:
         n = 0
@@ -469,7 +473,7 @@ def tap(arg: str) -> str | fmt.Html:
         return _serve(ref)
     if kind == "later" and ref in COMPANIES:
         return f"OK, {LABEL[ref]}'s emails wait. /mail review {ref} when you're ready."
-    if kind in ("pts", "askno"):  # a 🔥 LinkedIn ask: he gives the points / not a fit
+    if kind in ("pts", "askno", "asklater", "asknow"):  # a 🔥 LinkedIn ask: he gives the points / not a fit
         from . import asks
 
         return asks.tap(kind, ref)
@@ -588,6 +592,10 @@ def send_due(now: datetime | None = None, sleep=time.sleep) -> int:
             p["sent"].append({"at": now.isoformat(), "id": msg["Message-ID"], "step": step})
             p["status"] = "sent" if step < len(FOLLOW_DAYS) else "done"
             save(p)
+            if not step:  # owner, 19 Dec: every emailed lead also gets a LinkedIn request card, inside the invite limits
+                from . import linkedin
+
+                linkedin.add_emailed(p)
             _count(co, today)
             total += 1
             sleep(random.randint(*GAP))
@@ -642,6 +650,9 @@ def handle_mail(co: str, msg) -> str:
         save(p)
         _put(f"cm:stop:{p['email']}", 1)
         _put(f"cm:stop:{sender}", 1)
+        from . import linkedin
+
+        linkedin.drop_emailed(p["email"])  # said no by email: no LinkedIn request either
         telegram.send(fmt.Html(f"🚫 <b>{fmt.esc(p['business'])} asked not to be emailed</b> ({fmt.esc(LABEL[co])}). They're "
                                f"off the list for good.\n<i>They said:</i> {fmt.esc(words[:300])}"),
                       buttons=[[("↩️ Not a no: move to my leads", f"cm:undo:{p['id']}")]])
@@ -830,9 +841,11 @@ def command(arg: str) -> str | fmt.Html:
         return tap(a)
     if word == "setup":
         return fmt.Html(SETUP)
-    if word in ("points", "portfolio"):
+    if word in ("points", "portfolio", "asks"):
         from . import asks
 
+        if word == "asks":
+            return asks.serve()
         return asks.points(a[len(word):].strip()) if word == "points" else asks.set_portfolio(a[len(word):])
     if word == "check":
         run("check")
@@ -845,6 +858,11 @@ def command(arg: str) -> str | fmt.Html:
         for co in COMPANIES if not rest else [c for c in COMPANIES if c == rest]:
             _put(f"cm:hold:{co}", 0)
         return "▶️ Cold email is back on."
+    if word not in ("", "status", "review", "find", "setup", "check", "pause"):
+        from . import asks
+
+        if asks.current():  # the chat passed his points (or only the address) without the word "points"
+            return asks.points(a)
     if word == "review":
         co = rest if rest in COMPANIES else next((c for c in COMPANIES if waiting(c)), COMPANIES[0])
         return _serve(co)

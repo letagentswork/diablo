@@ -72,7 +72,7 @@ def test_send_html_and_fallback(monkeypatch):
     telegram.send(fmt.Html("<i>bad & broken"), buttons=telegram.MENU)
     assert "parse_mode" not in calls[-1] and calls[-1]["text"] == "bad & broken"
     kb = json.loads(calls[-1]["reply_markup"])
-    assert kb["resize_keyboard"] and kb["keyboard"][0][0]["text"] == "📅 Calendar"
+    assert kb["resize_keyboard"] and kb["keyboard"][0][0]["text"] == "📍 Where I left off"
     telegram.send("plain <not html>")
     assert "parse_mode" not in calls[-1]
     n = len(calls)

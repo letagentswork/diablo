@@ -581,3 +581,14 @@ Owner setup guide (living doc): https://claude.ai/artifact/Vo1F4zVGsgH1dC7Fjrr62
   sent before cold emails, follow-ups/replies as usual. His own prices/claims and the portfolio links pass the checks;
   anything else is flagged. No Social House mailbox -> approved emails wait (owner's choice). LinkedIn connection cards no
   longer search asks for these two companies.
+- **Asks like leads + both channels + where-I-left-off (owner, 19 Dec)**: asks are queued and served ONE at a time
+  (`asks.serve`, freshest post first, "(N more waiting)", post link in the TEXT so he can forward it to his team). The open
+  card waits for his points with no tap; ⏭ Later / ❌ Not a fit move on; the next post comes after he approves or skips the
+  email. His points reach `/mail points` without the brain (worker `askPoints`: brief OPEN ASK POINTS + 3+ lines, 25+
+  words or an address); `/mail <anything>` while an ask is open is also taken as points (19 Dec the brain sent only the
+  address and the points were lost). After the FIRST email to any lead (ask or cold) goes out, `linkedin.add_emailed`
+  queues a LinkedIn request card (profile, or a people search for cold leads; note under 200 chars) near the front of the
+  invite queue: emailed asks, asks, emailed leads, rest. Same limits: `DAILY_INVITES` 20 a weekday, `WEEKLY_INVITES` 100;
+  emailed leads may pass the weekly client share (60) but never the totals. An email opt-out drops it (`drop_emailed`).
+  `/now` + phone-menu button "📍 Where I left off" (`diablo/leftoff.py`): open card + last done + counts for asks, WhatsApp
+  leads, cold emails and LinkedIn invites, each with a button that brings the card back.

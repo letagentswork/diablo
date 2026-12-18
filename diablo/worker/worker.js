@@ -15,7 +15,7 @@ const TG = (env, method, body) => fetch(`https://api.telegram.org/bot${env.BOT_T
   method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
 
 const REEL_LINK = /(instagram\.com\/(reel|reels|p|tv)\/|tiktok\.com\/|youtube\.com\/shorts\/|youtu\.be\/)/i;
-const MENU_WORDS = /^[^\p{L}\p{N}]*\s*(calendar|approvals|health|money|team|help)\s*$/iu;
+const MENU_WORDS = /^[^\p{L}\p{N}]*\s*(calendar|approvals|health|money|team|help|where i left off)\s*$/iu;
 const enc = new TextEncoder();
 
 async function hmac(key, msg) {
@@ -152,6 +152,14 @@ export function leadReply(text) {
   return said || chat ? {cmd: "/lead", arg: ("reply:" + t.replace(/\s+/g, " ").trim()).slice(0, 1200)} : null;
 }
 
+// A LinkedIn ask is open and he sends its points (19 Dec: the brain passed only the email address on and lost them).
+export function askPoints(text, briefText) {
+  const t = String(text || "");
+  if (!String(briefText || "").includes("OPEN ASK POINTS") || /^\s*\//.test(t)) return null;
+  const long = t.split(/\n/).filter((l) => l.trim()).length >= 3 || t.split(/\s+/).length >= 25;
+  return long || /[\w.+-]+@[\w-]+\.[\w.]+/.test(t) ? {cmd: "/mail", arg: ("points " + t.trim()).slice(0, 1500)} : null;
+}
+
 export function brokenPromise(out) {
   return !!(out && !out.action && PROMISE.test(out.reply || ""));
 }
@@ -222,7 +230,9 @@ export async function chat(env, text, {updateId = null} = {}) {
   try {
     const allowed = (brief.actions || []).map((a) => a.cmd);
     const prompt = buildPrompt(brief, history.slice(-16), notes, text);
-    out = parseBrain(await think(env, prompt, brief), allowed);
+    const pts = allowed.includes("/mail") ? askPoints(text, brief.text) : null;  // his points go as written, no brain
+    out = pts ? {reply: "Got your points. Writing the email now; it comes for your OK.", action: pts, remember: null, title: null}
+      : parseBrain(await think(env, prompt, brief), allowed);
     if (brokenPromise(out)) {  // once: pick the command that does it, or say plainly it can't be done yet
       const again = parseBrain(await think(env, prompt + "\n\nYOUR LAST DRAFT promised work but had NO action: \"" +
         out.reply.slice(0, 300) + "\". Either set the action that does it now, or say plainly you can't yet (and /fix it).", brief), allowed);

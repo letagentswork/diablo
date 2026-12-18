@@ -35,7 +35,7 @@ Tap a button below, send a voice note, or type:
 /project <i>company</i>: <i>work</i> — give a company a project
 /officer <i>company</i> [<i>role</i>: <i>task</i>] — the team; give an officer a task
 /brief <i>idea</i> — the courthouse judges a company idea (good: it opens)
-/ideas — the idea vault · /agency — Offdefault's website agency · /lead — next lead with its WhatsApp message (Sent button) · /leads Tirupati — search a city (10 samples, then 100 as CSV) · /paper — AI Trading Lab (fake money) · /li — LinkedIn office (Shion) · /mail — cold email desk (Veneno) · /skills — what the agents know
+/ideas — the idea vault · /agency — Offdefault's website agency · /lead — next lead with its WhatsApp message (Sent button) · /leads Tirupati — search a city (10 samples, then 100 as CSV) · /paper — AI Trading Lab (fake money) · /li — LinkedIn office (Shion) · /mail — cold email desk (Veneno) · /now — where you left off (open cards in every queue) · /skills — what the agents know
 /clients <i>company</i> — the client room: top 3 clients with proof and a first message
 /post — post the approved reel now
 /status — what's made, waiting and posted
@@ -71,13 +71,13 @@ Tap a button below, send a voice note, or type:
 
 TEAM_COMMANDS = ("/team", "/approvals", "/health", "/dms", "/money", "/lead", "/aff", "/earn", "/deal", "/paid", "/exp", "/budget", "/sub", "/ask", "/hire", "/agents", "/fire")
 DIABLO_COMMANDS = ("/status", "/make", "/post", "/pause", "/resume", "/help", "/start", "/calendar", "/goal",
-                   "/propose", "/reelbuild", "/approveall", "/setnum", "/hq", "/fix", "/voices", "/company", "/project", "/ceo", "/officer", "/brief", "/ideas", "/agency", "/skills", "/clients", "/leads", "/lead", "/paper", "/li", "/mail")
+                   "/propose", "/reelbuild", "/approveall", "/setnum", "/hq", "/fix", "/voices", "/company", "/project", "/ceo", "/officer", "/brief", "/ideas", "/agency", "/skills", "/clients", "/leads", "/lead", "/paper", "/li", "/mail", "/now")
 
 # Persistent phone keyboard under the chat box. Pass buttons=MENU to send() to show it.
 MENU = "menu"
-MENU_ROWS = [["📅 Calendar", "✅ Approvals"], ["🩺 Health", "💰 Money"], ["👥 Team", "❓ Help"]]
+MENU_ROWS = [["📍 Where I left off"], ["📅 Calendar", "✅ Approvals"], ["🩺 Health", "💰 Money"], ["👥 Team", "❓ Help"]]
 MENU_MAP = {"calendar": "/calendar", "approvals": "/approvals", "health": "/health", "money": "/money",
-            "team": "/team", "help": "/help"}
+            "team": "/team", "help": "/help", "where i left off": "/now"}
 # Words a voice note may start with -> command
 SPOKEN = {**MENU_MAP, "status": "/status", "goal": "/goal", "post": "/post", "pause": "/pause",
           "resume": "/resume", "followers": "/goal", "plan": "/calendar", "approval": "/approvals"}

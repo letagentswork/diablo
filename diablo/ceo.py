@@ -873,6 +873,10 @@ def _handle_action(a: dict, done: list) -> None:
                       "newest format fix included." if ids else "No failed reels to retry.")
     elif t == "repost_no":
         telegram.send("OK, the failed reels stay aside.")
+    elif t == "now":  # 📍 where he left off: the open card in every queue, with buttons to bring it back
+        from . import leftoff
+
+        leftoff.screen()
     elif t in ("mail", "cm"):  # cold email desk (Veneno): /mail [status|setup|pause|resume|review|find], cm:<kind>:<id>
         from . import coldmail
 
