@@ -536,7 +536,12 @@ Owner setup guide (living doc): https://claude.ai/artifact/Vo1F4zVGsgH1dC7Fjrr62
 - Sending: secret `COLD_MAIL_<COMPANY>` = `address|app password[|smtp|imap]` (a separate free Gmail with an app
   password; never the owner's main account; hourly/manual/tap workflows pass it). Mon-Fri 10:00-17:30 IST, spread
   over the 30-minute runs, 20-45 s apart; warm-up 10 on the first sending day +3 a day to 25 (`cm:days:<co>`),
-  follow-ups (day 3, day 7, same thread) count too. Plain text, signature, opt-out line on the first email only.
+  follow-ups (day 3, day 7, same thread) count too. Plain text, signature, opt-out line on every cold email.
+- `find` writes only what tomorrow can send (`room_for_new`: cap - approved/waiting - follow-ups due): each business
+  takes up to 3 sends, so ~8 new businesses a day per company at the 25 cap. Addresses: the site's own domain first,
+  else a free-mail address printed on the site; a business = its WEBSITE domain (`p["dom"]`), never gmail.com.
+- Opt-out = a bare "no"/"stop" as the whole reply or a clear phrase ("not interested", "remove me"); "No problem..."
+  is a reply. Every opt-out is told on Telegram with "Not a no: move to my leads" (`cm:undo`).
 - One business once: kv `cm:dom:<domain>` across both companies. Replies (IMAP, read-only, last 4 days, `cm:seen:*`):
   a reply from anyone at the domain stops everything there, becomes a `leads` row (`mailto:<address>`, stage replied)
   and a Telegram card with a drafted answer (`cm:send` sends it in the thread); "no/stop/unsubscribe/not interested"

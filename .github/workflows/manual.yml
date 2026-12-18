@@ -166,7 +166,7 @@ jobs:
           JOB: ${{ inputs.job }}
           TOPIC: ${{ inputs.topic }}
         run: |
-          if [ "$JOB" = "approve" ] || [ "$JOB" = "approve-later" ] || [ "$JOB" = "reject" ] || [ "$JOB" = "youtube" ] || [ "$JOB" = "comments-check" ] || [ "$JOB" = "reel-lab" ] || [ "$JOB" = "fix" ] || [ "$JOB" = "ceo-run" ] || [ "$JOB" = "board-report" ] || [ "$JOB" = "watch" ] || [ "$JOB" = "client-room" ] || [ "$JOB" = "voices" ] || [ "$JOB" = "style-test" ] || [ "$JOB" = "leads" ] || [ "$JOB" = "paper" ] || [ "$JOB" = "linkedin" ] || [ "$JOB" = "hooktest" ]; then
+          if [ "$JOB" = "approve" ] || [ "$JOB" = "approve-later" ] || [ "$JOB" = "reject" ] || [ "$JOB" = "youtube" ] || [ "$JOB" = "comments-check" ] || [ "$JOB" = "reel-lab" ] || [ "$JOB" = "fix" ] || [ "$JOB" = "ceo-run" ] || [ "$JOB" = "board-report" ] || [ "$JOB" = "watch" ] || [ "$JOB" = "client-room" ] || [ "$JOB" = "voices" ] || [ "$JOB" = "style-test" ] || [ "$JOB" = "leads" ] || [ "$JOB" = "paper" ] || [ "$JOB" = "linkedin" ] || [ "$JOB" = "hooktest" ] || [ "$JOB" = "coldmail" ]; then
             python -m diablo "$JOB" --topic "$TOPIC"
           elif [ "$JOB" = "research" ]; then
             python -m diablo research $TOPIC

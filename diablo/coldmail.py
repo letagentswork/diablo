@@ -72,9 +72,10 @@ DIRECTORIES = re.compile(r"justdial|indiamart|linkedin|facebook|instagram|twitte
                          r"makemytrip|amazon|flipkart|goodfirms|designrush|indeed|shiksha|practo|top\d|best-", re.I)
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 SKIP_BOX = re.compile(r"^(no-?reply|donotreply|careers|jobs|hr|recruit|resume|privacy|abuse|webmaster|postmaster|test)", re.I)
-OPTED = re.compile(r"^\s*(no|nope|stop|unsubscribe|remove)\b|\b(unsubscribe|remove me|take me off|stop (?:emailing|sending|"
-                   r"contacting)|don'?t (?:email|contact|write)|do not (?:email|contact|write)|not interested|no thanks|no,? thank)",
-                   re.I)
+OPTED = re.compile(r"^\s*(?:no|nope|stop|unsubscribe|remove)[.!]*\s*$|\b(unsubscribe|remove me|take me off|stop (?:emailing|"
+                   r"sending|contacting)|don'?t (?:email|contact|write)|do not (?:email|contact|write)|not interested|"
+                   r"no,? thanks?\b(?! for)|no,? thank you)", re.I)  # "No problem, tell me more" is NOT a no
+FREEMAIL = {"gmail.com", "yahoo.com", "yahoo.co.in", "outlook.com", "hotmail.com", "rediffmail.com", "icloud.com"}
 AUTO = re.compile(r"out of (?:the )?office|automatic reply|auto-?reply|autoreply|on leave|on vacation|away from", re.I)
 FAKED = re.compile(r"\b(enjoyed|attended|loved|big fan|met (?:you )?at|your (?:recent )?(?:session|talk|webinar)|"
                    r"I(?:'ve| have) been following|as a (?:long-?time )?customer)\b", re.I)
@@ -231,11 +232,12 @@ def site_emails(url: str) -> tuple[str, list[str]]:
             text = _text(html)[:1800]
         for a in EMAIL.findall(html.replace("%40", "@")):
             a = a.strip(".").lower()
-            if _domain(a) == dom and not SKIP_BOX.match(a) and not a.endswith((".png", ".jpg", ".webp")) and a not in found:
+            if (_domain(a) == dom or _domain(a) in FREEMAIL) and not SKIP_BOX.match(a) and a not in found \
+                    and not a.endswith((".png", ".jpg", ".webp")):
                 found.append(a)
-        if len(found) >= 3:
+        if sum(_domain(a) == dom for a in found) >= 2:
             break
-    return text, found[:4]
+    return text, sorted(found, key=lambda a: _domain(a) != dom)[:4]  # the business's own address first
 
 
 def _candidates(co: str, turn: int) -> list[str]:
@@ -292,12 +294,25 @@ def _clean_reason(p: dict) -> list[str]:
     return why
 
 
-def find(co: str, now: datetime | None = None, want: int = DAILY_MAX) -> int:
-    """Write up to `want` new emails for one company; they wait for the owner's approval."""
+def room_for_new(co: str, now: datetime) -> int:
+    """New first emails tomorrow can really take: its cap, less the approved and waiting ones, less follow-ups due.
+    Each business takes up to 3 sends, so at 25 a day about 8 new ones fit once follow-ups run."""
+    tomorrow = (now + timedelta(days=1)).date()
+    cap = _day_cap(co, tomorrow.isoformat())
+    queued = sum(p["status"] in ("approved", "new") for p in prospects(co))
+    due = sum(bool(_due_follow_up(p, tomorrow)) for p in prospects(co))
+    return max(0, cap - queued - due)
+
+
+def find(co: str, now: datetime | None = None, want: int | None = None) -> int:
+    """Write up to `want` new emails for one company (default: what tomorrow can send); they wait for his approval."""
     from . import emailcheck, qc
 
     now = now or datetime.now(IST)
+    want = room_for_new(co, now) if want is None else want
     made = 0
+    if want <= 0:
+        return 0
     sites = []
     for url in _candidates(co, now.toordinal()):
         if len(sites) >= want * 2:
@@ -319,14 +334,14 @@ def find(co: str, now: datetime | None = None, want: int = DAILY_MAX) -> int:
             n = str(y.get("n") or "")
             s = chunk[int(n) - 1] if n.isdigit() and 0 < int(n) <= len(chunk) else None
             addr = str(y.get("email") or "").strip().lower()
-            if not s or addr not in s["emails"] or stopped(addr) or _get(f"cm:dom:{_domain(addr)}"):
+            if not s or addr not in s["emails"] or stopped(addr) or _get(f"cm:dom:{_domain(s['url'])}"):
                 continue
             name = str(y.get("name") or "").strip()[:60]
             if name and name.split()[0].lower() not in s["text"].lower():
                 name = ""  # a name not on the site is made up
             if emailcheck.check(addr)["verdict"] == "invalid":
                 continue
-            p = {"id": hashlib.sha1(addr.encode()).hexdigest()[:10], "co": co, "email": addr, "site": s["url"],
+            p = {"id": hashlib.sha1(addr.encode()).hexdigest()[:10], "co": co, "email": addr, "site": s["url"], "dom": _domain(s["url"]),
                  "name": name, "role": str(y.get("role") or "")[:60] if name else "",
                  "business": str(y.get("business") or _domain(addr))[:80], "why_them": str(y.get("why_them") or "")[:250],
                  "why_buy": str(y.get("why_buy") or "")[:250], "score": int(y["score"]) if str(y.get("score")).isdigit() else 5,
@@ -335,7 +350,7 @@ def find(co: str, now: datetime | None = None, want: int = DAILY_MAX) -> int:
                  "status": "new", "found": now.date().isoformat(), "sent": []}
             body, left = qc.check_text(p["body"], "cold email")
             p["body"], p["flags"] = body, left + _clean_reason({**p, "body": body})
-            _put(f"cm:dom:{_domain(addr)}", co)  # one company writes to one business, once
+            _put(f"cm:dom:{p['dom']}", co)  # one company writes to one business (its website), once
             save(p)
             made += 1
             if made >= want:
@@ -418,7 +433,18 @@ def tap(arg: str) -> str | fmt.Html:
         if p:
             p["answer"] = "self"
             save(p)
+            _to_leads(p, answered=True)
         return "OK, you'll answer from the mailbox yourself."
+    if kind == "undo":  # an opt-out that wasn't one: a lead, nothing is sent on its own
+        p = get(ref)
+        if not p or p["status"] != "optout":
+            return "Nothing to undo."
+        for a in {p["email"], p.get("reply_from") or p["email"]}:
+            _put(f"cm:stop:{a}", 0)
+        p["status"] = "replied"
+        save(p)
+        _to_leads(p)
+        return f"↩️ {p['business']} is in your leads (/lead list). Answer them from the mailbox."
     return "Unknown email button."
 
 
@@ -452,9 +478,13 @@ def _due_follow_up(p: dict, today) -> int:
     return step if (today - first).days >= FOLLOW_DAYS[step - 1] else 0
 
 
+def _biz(p: dict) -> str:
+    return p.get("dom") or _domain(p["email"])
+
+
 def _domain_stopped(p: dict) -> bool:
-    d = _domain(p["email"])
-    return any(_domain(x["email"]) == d and x["status"] in ("replied", "optout") for x in prospects())
+    d = _biz(p)
+    return any(_biz(x) == d and x["status"] in ("replied", "optout") for x in prospects())
 
 
 def _gate(p: dict, text: str) -> str:
@@ -492,7 +522,7 @@ def send_due(now: datetime | None = None, sleep=time.sleep) -> int:
             elif p["status"] == "approved":
                 todo.append((1, p, 0))
         for _, p, step in sorted(todo, key=lambda x: x[0])[:max(room, 0)]:
-            text = full_body(co, p["body"] if not step else p[f"follow{step}"], first=not step)
+            text = full_body(co, p["body"] if not step else p[f"follow{step}"], first=True)  # every cold email can say no
             why = _gate(p, text)
             if why:
                 p["status"], p["why_not"] = "skipped", why
@@ -553,18 +583,21 @@ def handle_mail(co: str, msg) -> str:
         save(hit)
         _bounce_guard(co)
         return "bounce"
-    p = next((x for x in mine if x["email"] == sender), None) or next(
-        (x for x in mine if _domain(x["email"]) == _domain(sender) and x.get("sent")), None)
+    p = next((x for x in mine if x["email"] == sender), None) or (None if _domain(sender) in FREEMAIL else next(
+        (x for x in mine if _biz(x) == _domain(sender) and x.get("sent")), None))
     if not p:
         return ""
     words = their_words(text)
     if (msg.get("Auto-Submitted", "no").lower() != "no") or AUTO.search(msg.get("Subject", "")):
         return "auto"
     if OPTED.search(words[:400]):
-        p["status"] = "optout"
+        p["status"], p["said"], p["reply_id"], p["reply_from"] = "optout", words[:600], msg.get("Message-ID", ""), sender
         save(p)
         _put(f"cm:stop:{p['email']}", 1)
         _put(f"cm:stop:{sender}", 1)
+        telegram.send(fmt.Html(f"🚫 <b>{fmt.esc(p['business'])} asked not to be emailed</b> ({fmt.esc(LABEL[co])}). They're "
+                               f"off the list for good.\n<i>They said:</i> {fmt.esc(words[:300])}"),
+                      buttons=[[("↩️ Not a no: move to my leads", f"cm:undo:{p['id']}")]])
         return "optout"
     p["status"], p["said"], p["reply_id"] = "replied", words[:1500], msg.get("Message-ID", "")
     p["reply_from"] = sender
@@ -585,7 +618,7 @@ def handle_mail(co: str, msg) -> str:
     return "reply"
 
 
-def _to_leads(p: dict) -> None:
+def _to_leads(p: dict, answered: bool = False) -> None:
     """A reply is a lead in /lead list (company, their words, our answer)."""
     try:
         from . import outreach
@@ -594,7 +627,9 @@ def _to_leads(p: dict) -> None:
         ledger.upsert_lead(outreach.AGENT, p["co"], f"mailto:{p['email']}", name=p.get("name") or p["business"],
                            contact=p["email"], company=p["business"], stage="replied", score=int(p.get("score") or 5) * 10,
                            detail=json.dumps({"co": p["co"], "email": p["email"], "said": p.get("said", "")[:600],
-                                              "msg": p.get("draft", ""), "why": p.get("why_buy", "")}, ensure_ascii=False))
+                                              "msg": p.get("draft", ""), "why": p.get("why_buy", ""),
+                                              **({"answer": p.get("draft") or "answered from the mailbox"} if answered else {})},
+                                             ensure_ascii=False))
     except Exception as e:  # noqa: BLE001
         log.warning("Couldn't add the reply to the leads: %s", type(e).__name__)
 
@@ -624,6 +659,7 @@ def send_answer(pid: str) -> str:
         return f"Couldn't send ({type(e).__name__}). Answer from the mailbox instead."
     p["answer"] = "sent"
     save(p)
+    _to_leads(p, answered=True)
     return f"✅ Answer sent to {p['business']}."
 
 
@@ -766,6 +802,7 @@ def run(topic: str = "") -> str:
         cos = [c for c in COMPANIES if not rest.strip() or c == rest.strip()]
         made = {co: find(co) for co in cos if not paused()}
         for co in cos:
-            morning_card(co)
+            if morning_card(co):
+                _put(f"cm:card:{co}:{datetime.now(IST).date()}", 1)
         return "Cold email: " + ", ".join(f"{LABEL[c]} {n} new" for c, n in made.items())
     return tick() or "Cold email: nothing due."

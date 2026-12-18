@@ -142,7 +142,7 @@ def test_follow_ups_go_in_the_same_thread(outbox):
     assert cm.send_due(datetime(2026, 12, 24, 11, 0, tzinfo=IST), sleep=lambda s: None) == 1  # day 3
     fu = outbox[1]
     assert fu["Subject"] == "Re: dispatch for acme" and fu["In-Reply-To"] == first_id
-    assert cm.OPT_OUT not in fu.get_content() and GOOD["follow1"] in fu.get_content()
+    assert cm.OPT_OUT in fu.get_content() and GOOD["follow1"] in fu.get_content()  # every cold email can say no
     cm.send_due(datetime(2026, 12, 28, 11, 0, tzinfo=IST), sleep=lambda s: None)  # day 7
     assert cm.get("p1")["status"] == "done" and len(outbox) == 3
     cm.send_due(datetime(2027, 1, 5, 11, 0, tzinfo=IST), sleep=lambda s: None)
@@ -186,6 +186,40 @@ def test_opt_out_is_permanent_and_quotes_dont_count(outbox):
     assert cm.handle_mail("offdefault", _mail("raj@other.in", "No thanks, please remove me.")) == "optout"
     assert cm.stopped("raj@other.in") and cm.get("p3")["status"] == "optout"
     assert cm._gate(cm.get("p3"), "x") == "opted out"
+
+
+def test_no_problem_is_not_a_no_and_undo_works(outbox, mem):
+    for i, words in enumerate(["No problem, tell me more", "No worries, call me Tuesday", "Nope", "no.", "Not interested"]):
+        _approved(id=f"q{i}", email=f"a{i}@biz{i}.in", dom=f"biz{i}.in")
+    _send_day(21)
+    got = [cm.handle_mail("offdefault", _mail(f"a{i}@biz{i}.in", w)) for i, w in
+           enumerate(["No problem, tell me more", "No worries, call me Tuesday", "Nope", "no.", "Not interested"])]
+    assert got == ["reply", "reply", "optout", "optout", "optout"]
+    assert "asked not to be emailed" in mem[-1][0] and "cm:undo:q4" in str(mem[-1][1])
+    assert "leads" in cm.command("undo:q4")
+    assert not cm.stopped("a4@biz4.in") and cm.get("q4")["status"] == "replied"
+    with dbmod.connect() as c:
+        assert c.execute("SELECT stage FROM leads WHERE ref='mailto:a4@biz4.in'").fetchone()["stage"] == "replied"
+
+
+def test_free_mail_addresses_are_one_business_by_website(outbox, monkeypatch):
+    _approved(id="g1", email="acme.chennai@gmail.com", dom="acmelogistics.in")
+    _approved(id="g2", email="otherbiz@gmail.com", dom="otherbiz.in")
+    _send_day(21)
+    assert cm.handle_mail("offdefault", _mail("someoneelse@gmail.com", "hi")) == ""  # gmail.com is not one business
+    assert cm.handle_mail("offdefault", _mail("acme.chennai@gmail.com", "Yes, interested")) == "reply"
+    assert cm.get("g2")["status"] == "sent"
+
+
+def test_only_write_what_tomorrow_can_send(monkeypatch):
+    assert cm.room_for_new("offdefault", MON_11) == cm.START
+    for i in range(7):
+        _approved(id=f"w{i}", email=f"w{i}@w{i}.in")
+    assert cm.room_for_new("offdefault", MON_11) == cm.START - 7
+    _found(monkeypatch)
+    for i in range(3):
+        _approved(id=f"v{i}", email=f"v{i}@v{i}.in", status="new")
+    assert cm.find("offdefault", MON_11) == 0  # queue already full
 
 
 def test_auto_reply_is_ignored_and_strangers_are_not_ours(outbox):

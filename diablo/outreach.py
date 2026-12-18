@@ -56,6 +56,8 @@ def _channel(x: dict, d: dict, msg: str) -> tuple[str, list]:
     """(the message as shown, the button row that opens the chat): WhatsApp with it filled in, or LinkedIn to paste."""
     if d.get("li"):
         return f"<pre>{fmt.esc(msg)}</pre>", [[("🔗 Open LinkedIn (tap the text to copy)", d["li"])]]
+    if d.get("email"):  # a cold email reply: answered from the mailbox (or the Send button on its reply card)
+        return f"<pre>{fmt.esc(msg)}</pre>\n📧 {fmt.esc(d['email'])}", []
     wa = telegram.wa_link(x.get("contact") or "", msg)
     return fmt.esc(msg), [[("💬 Open WhatsApp", wa)]] if wa else []
 
