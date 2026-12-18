@@ -50,6 +50,8 @@ COMPANIES = ("offdefault", "socialhouse")
 LABEL = {"offdefault": "OFFDEFAULT", "socialhouse": "Social House"}
 SIGN = {"offdefault": "Sanjay Stephen\nFounder, OFFDEFAULT\noffdefault.in", "socialhouse": "Sanjay Stephen\nFounder, Social House"}
 OPT_OUT = "P.S. If this isn't useful, just reply \"no\" and I won't email you again."
+# Offdefault Christmas Special Offer (owner, 18 Dec): included in follow-ups for website leads
+XMAS = "🎄 *Offdefault Christmas Special*: a custom website under *₹25k*, with a *free demo* first. Reply *YES* to start."
 SELLS = {  # what each company sells (Diablo's company records); the brief's ICP is added when it can be read
     "offdefault": "custom software for growing businesses: web and mobile apps, CRM and ERP systems, SaaS products and "
                   "AI automation that removes manual work",
@@ -108,6 +110,7 @@ write ONE short first email from Sanjay (the founder) and two follow-ups. Rules:
 - greet the named person on the site only if a name and role are written there, else "Hi <business> team"
 - the person is "they", never he or she; no signature and no P.S. (they are added later)
 - follow-up 1 (under 60 words) adds one new idea; follow-up 2 (under 40 words) is a polite last note
+{xmas_note}
 Return JSON: {{"emails": [{{"n": number, "email": "one address from that site's list, a person's before info@",
 "name": "the person's name as written, or ''", "role": "their role, or ''", "business": "the business name",
 "why_them": "one plain line for the owner: why they fit", "why_buy": "one plain line: what they'd gain",
@@ -352,13 +355,15 @@ def find(co: str, now: datetime | None = None, want: int | None = None) -> int:
         text, found = site_emails(url)
         if text and found:
             sites.append({"url": url, "text": text, "emails": found})
+    xmas_note = ("For Offdefault follow-ups (follow1, follow2), include the Christmas Special Offer: " + XMAS) if co == "offdefault" else ""
     for i in range(0, len(sites), 8):
         if made >= want:
             break
         chunk = sites[i:i + 8]
         try:
             out = llm.ask_json(WRITE.format(company=LABEL[co], sells=SELLS[co], icp=_icp(co), found="\n\n".join(
-                f"{n}. {s['url']}\nEMAILS: {', '.join(s['emails'])}\n{s['text']}" for n, s in enumerate(chunk, 1))), max_tokens=6000)
+                f"{n}. {s['url']}\nEMAILS: {', '.join(s['emails'])}\n{s['text']}" for n, s in enumerate(chunk, 1)),
+                xmas_note=xmas_note), max_tokens=6000)
         except Exception as e:  # noqa: BLE001
             log.warning("Cold email writing failed: %s", type(e).__name__)
             continue
