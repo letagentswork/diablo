@@ -1,0 +1,122 @@
+"""Hot LinkedIn asks (owner, 18 Dec): fresh posts only, the post goes to him, his points make the email, it waits for
+his ✅, his prices and portfolio links may go out, anything invented is flagged, and asks are sent first."""
+from datetime import datetime, timedelta
+
+import pytest
+
+from diablo import asks
+from diablo import coldmail as cm
+from diablo import db as dbmod
+from diablo import linkedin
+
+NOW = datetime(2026, 12, 21, 11, 0, tzinfo=cm.IST)  # a Monday
+
+
+def post_url(slug, days_ago):
+    ms = int((NOW - timedelta(days=days_ago)).timestamp() * 1000)
+    return f"https://www.linkedin.com/posts/{slug}_looking-for-a-crm-activity-{ms << 22}-abcd"
+
+
+FRESH = {"title": "Ravi Kumar on LinkedIn: looking for a CRM partner", "url": post_url("ravikumar", 2),
+         "text": "Ravi Kumar, founder at Kumar Foods. Looking for a CRM development partner, budget 3 lakh, 6 weeks. "
+                 "Send proposals to ravi@kumarfoods.in"}
+OLD = {"title": "Old Post on LinkedIn", "url": post_url("oldpost", 30), "text": "Old Post: looking for a CRM partner"}
+
+
+@pytest.fixture(autouse=True)
+def mem(tmp_path, monkeypatch):
+    monkeypatch.setattr(dbmod, "DB_PATH", tmp_path / "t.db")
+    with dbmod.connect():
+        pass
+    sent = []
+    send = lambda text, buttons=None: sent.append((str(text), buttons))  # noqa: E731
+    monkeypatch.setattr(cm.telegram, "send", send)
+    monkeypatch.setattr(asks.telegram, "send", send)
+    monkeypatch.setattr(linkedin, "prospects", lambda: [])
+    monkeypatch.setattr(linkedin, "_look", lambda q, n=8: [FRESH, OLD])
+    from diablo import qc
+    monkeypatch.setattr(qc, "check_text", lambda text, kind: (text, []))
+    return sent
+
+
+def pick(prompt, max_tokens=0):
+    if "Keep ONLY posts" in prompt:
+        assert "Old Post" not in prompt  # a month-old ask never reaches the model
+        return {"asks": [{"n": 1, "name": "Ravi Kumar", "who": "Founder, Kumar Foods", "need": "a CRM partner",
+                          "budget": "3 lakh, 6 weeks", "email": "ravi@kumarfoods.in"}]}
+    return {"subject": "re: your crm post", "body": "Hi Ravi, you asked for a CRM partner. We can deliver it in 6 weeks "
+            "for ₹2.8 lakh.\nhttps://offdefault.in\nOpen to a 15-minute call?",
+            "follow1": "Any thoughts on the CRM?", "follow2": "Last note from me."}
+
+
+def test_fresh_ask_goes_to_him_once_with_the_post(monkeypatch, mem):
+    monkeypatch.setattr(asks.llm, "ask_json", pick)
+    assert asks.find(NOW) == 1
+    text, buttons = mem[-1]
+    assert "Asking for this" in text and "ravi@kumarfoods.in" in text and "3 lakh" in text
+    assert buttons[0][0][1] == FRESH["url"] and buttons[1][0][1].startswith("cm:pts:")
+    assert asks.find(NOW) == 0  # never twice
+
+
+def test_email_must_be_written_in_the_post(monkeypatch):
+    monkeypatch.setattr(asks.llm, "ask_json", lambda p, max_tokens=0: {"asks": [
+        {"n": 1, "name": "Ravi Kumar", "need": "CRM", "email": "made.up@kumarfoods.in"}]})
+    asks.find(NOW)
+    assert asks.items()[0]["email"] == ""
+
+
+def test_points_make_the_email_his_price_and_links_allowed(monkeypatch, mem):
+    monkeypatch.setattr(asks.llm, "ask_json", pick)
+    asks.find(NOW)
+    aid = asks.items()[0]["id"]
+    assert "Send me your points" in cm.command(f"pts:{aid}")
+    assert "OPEN ASK POINTS" in asks.brief_line()
+    cm.command("points say we deliver in 6 weeks for ₹2.8 lakh, mention our WhatsApp CRM work")
+    p = cm.get("a" + aid)
+    assert p["status"] == "new" and p["email"] == "ravi@kumarfoods.in" and p["ask"] == aid
+    assert cm.flags(p) == []  # his price and the portfolio link are fine
+    assert cm._gate(p, cm.full_body("offdefault", p["body"], True)) == ""
+    text, buttons = mem[-1]
+    assert "Your email from your points" in text and buttons[0][0][1] == f"cm:ok:{p['id']}"
+    assert asks.brief_line() == ""
+
+
+def test_invented_price_or_other_link_is_flagged(monkeypatch):
+    monkeypatch.setattr(asks.llm, "ask_json", pick)
+    asks.find(NOW)
+    cm.command(f"pts:{asks.items()[0]['id']}")
+    cm.command("points mention our WhatsApp CRM work")  # no price in his points
+    p = cm.get("a" + asks.items()[0]["id"])
+    assert any("price" in f for f in cm.flags(p))
+    p["body"] += "\nhttps://example.com/other"
+    assert any("link" in f for f in cm.flags(p)) and cm._gate(p, p["body"]) == "placeholder or link"
+
+
+def test_no_address_asks_for_it(monkeypatch):
+    monkeypatch.setattr(linkedin, "_look", lambda q, n=8: [{**FRESH, "text": "Ravi Kumar: looking for a CRM partner"}])
+    monkeypatch.setattr(asks.llm, "ask_json", pick)
+    asks.find(NOW)
+    aid = asks.items()[0]["id"]
+    cm.command(f"pts:{aid}")
+    assert "email address" in cm.command("points we build CRMs on WhatsApp")
+    assert cm.get("a" + aid) is None
+    cm.command("points ravi@kumarfoods.in")
+    assert cm.get("a" + aid)["email"] == "ravi@kumarfoods.in"
+
+
+def test_asks_go_out_before_cold_emails(monkeypatch):
+    monkeypatch.setenv("COLD_MAIL_OFFDEFAULT", "off@gmail.com|abcdefghijklmnop")
+    out = []
+    monkeypatch.setattr(cm, "_send_smtp", lambda box, msg: out.append(msg["To"]))
+    base = {"co": "offdefault", "subject": "hi", "body": "Hi team, a 15-minute call?", "follow1": "x", "follow2": "y",
+            "status": "approved", "found": "2026-12-20", "sent": [], "business": "B", "site": "s"}
+    cm.save({**base, "id": "c1", "email": "a@cold.in", "dom": "cold.in"})
+    cm.save({**base, "id": "aX", "email": "b@ask.in", "dom": "ask.in", "ask": "X"})
+    cm.send_due(NOW, sleep=lambda s: None)
+    assert out == ["b@ask.in"]  # one fits this run: the ask, though the cold one was approved first
+
+
+def test_portfolio_links_can_be_set():
+    assert "behance.net/sh" in cm.command("portfolio socialhouse https://behance.net/sh, https://instagram.com/sh.")
+    assert asks.links("socialhouse") == ["https://behance.net/sh", "https://instagram.com/sh"]
+    assert asks.links("offdefault") == ["https://offdefault.in"]

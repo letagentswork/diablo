@@ -166,7 +166,7 @@ export function parseBrain(raw, allowed) {
   let action = null;
   if (j.action && typeof j.action.cmd === "string") {
     const cmd = j.action.cmd.trim().split(/\s+/)[0].toLowerCase();
-    if (allowed.includes(cmd)) action = {cmd, arg: String(j.action.arg || "").slice(0, 500)};
+    if (allowed.includes(cmd)) action = {cmd, arg: String(j.action.arg || "").slice(0, 1500)};
   }
   return {reply: j.reply.trim(), action, remember: typeof j.remember === "string" && j.remember.trim() ? j.remember.trim().slice(0, 300) : null,
           title: typeof j.title === "string" && j.title.trim() ? j.title.trim().slice(0, 40) : null};

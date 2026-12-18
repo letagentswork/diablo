@@ -798,7 +798,9 @@ def find_prospects(now: datetime | None = None) -> str:
     for co in prospect_for():
         try:
             people, asks = PEOPLE[co], ASKS[co]
-            qs = [f"linkedin post: {asks[(turn * 2 + i) % len(asks)]} {now:%B %Y}" for i in (0, 1)] + [
+            from .asks import HOT
+
+            qs = [f"linkedin post: {asks[(turn * 2 + i) % len(asks)]} {now:%B %Y}" for i in (0, 1) if co not in HOT] + [
                 f"site:linkedin.com/in {people[(turn * 2 + i) % len(people)]}" for i in (0, 1)]
             found, seen = [], set()
             for q in qs:

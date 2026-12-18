@@ -293,26 +293,37 @@ def _clean_reason(p: dict) -> list[str]:
     """Why an email can't go out as written (rule checks, no model)."""
     from .client_room import PRICE
 
-    why = []
+    why, his = [], (p.get("points") or "").lower()  # a hot-ask email may use the owner's own words, prices included
+
+    def bad(rx, t):
+        return any(m.group(0).lower() not in his for m in rx.finditer(t))
+
     for part in ("subject", "body", "follow1", "follow2"):
-        t = p.get(part) or ""
+        t = _unlinked(p, p.get(part) or "")
         if not t.strip():
             why.append(f"{part} is empty")
-        if PRICE.search(t):
+        if bad(PRICE, t):
             why.append(f"{part} mentions a price")
         if NEGATIVE.search(t):
             why.append(f"{part} mentions reviews or faults")
         if FAKED.search(t):
             why.append(f"{part} claims an experience he never had")
-        if CLAIMS.search(t):
+        if bad(CLAIMS, t):
             why.append(f"{part} invents a past client, result, number or free offer")
         if p.get("business") and re.search(rf"\bat {re.escape(p['business'])}\b", t, re.I):
             why.append(f"{part} writes as if from {p['business']} (their company, not ours)")
         if re.search(r"https?://|www\.|\[[^\]]+\]|\{[^}]+\}|<[^>]+>", t):
             why.append(f"{part} has a link or a placeholder")
-    if len((p.get("body") or "").split()) > 140:
+    if len((p.get("body") or "").split()) > (200 if p.get("ask") else 140):
         why.append("the first email is too long")
     return why
+
+
+def _unlinked(p: dict, text: str) -> str:
+    """The text without the portfolio links he gave (the only links an email may carry)."""
+    for link in sorted(p.get("links") or [], key=len, reverse=True):
+        text = text.replace(link, "")
+    return text
 
 
 def room_for_new(co: str, now: datetime) -> int:
@@ -453,6 +464,10 @@ def tap(arg: str) -> str | fmt.Html:
         return _serve(ref)
     if kind == "later" and ref in COMPANIES:
         return f"OK, {LABEL[ref]}'s emails wait. /mail review {ref} when you're ready."
+    if kind in ("pts", "askno"):  # a 🔥 LinkedIn ask: he gives the points / not a fit
+        from . import asks
+
+        return asks.tap(kind, ref)
     if kind == "send":  # his tap on a drafted answer to a reply
         return send_answer(ref)
     if kind == "self":
@@ -520,7 +535,7 @@ def _gate(p: dict, text: str) -> str:
         return "opted out"
     if not EMAIL.fullmatch(p["email"]):
         return "bad address"
-    if re.search(r"\{[^}]+\}|\[[^\]]+\]|https?://", text):
+    if re.search(r"\{[^}]+\}|\[[^\]]+\]|https?://", _unlinked(p, text)):
         return "placeholder or link"
     return ""
 
@@ -545,9 +560,9 @@ def send_due(now: datetime | None = None, sleep=time.sleep) -> int:
                 p["status"] = "done"
                 save(p)
             elif step:
-                todo.append((0, p, step))
+                todo.append((1, p, step))
             elif p["status"] == "approved":
-                todo.append((1, p, 0))
+                todo.append((0 if p.get("ask") else 2, p, 0))
         for _, p, step in sorted(todo, key=lambda x: x[0])[:max(room, 0)]:
             text = full_body(co, p["body"] if not step else p[f"follow{step}"], first=True)  # every cold email can say no
             why = _gate(p, text)
@@ -779,6 +794,11 @@ def tick(now: datetime | None = None) -> str | None:
         if not _dispatch("find"):
             run("find")
         did.append("finding")
+    for hour in (10, 15):  # 🔥 LinkedIn asks, every day: they are decided within days
+        if now.hour >= hour and _flag(f"cm:hot:{now.date()}:{hour}"):
+            if not _dispatch("asks"):
+                run("asks")
+            did.append("asks")
     if weekday and now.hour >= 9:
         for co in COMPANIES:
             if waiting(co) and _flag(f"cm:card:{co}:{now.date()}") and morning_card(co):
@@ -796,7 +816,8 @@ def tick(now: datetime | None = None) -> str | None:
 
 
 def command(arg: str) -> str | fmt.Html:
-    """/mail [status | setup | check | pause | resume [co] | review <co> | find [co]] and the cm:* buttons."""
+    """/mail [status | setup | check | pause | resume [co] | review <co> | find [co] | points <his words> |
+    portfolio <co> <links>] and the cm:* buttons."""
     a = arg.strip()
     word, _, rest = a.partition(" ")
     rest = rest.strip().lower()
@@ -804,6 +825,10 @@ def command(arg: str) -> str | fmt.Html:
         return tap(a)
     if word == "setup":
         return fmt.Html(SETUP)
+    if word in ("points", "portfolio"):
+        from . import asks
+
+        return asks.points(a[len(word):].strip()) if word == "points" else asks.set_portfolio(a[len(word):])
     if word == "check":
         run("check")
         return "📧 Mailbox check done (above)."
@@ -828,6 +853,10 @@ def command(arg: str) -> str | fmt.Html:
 def run(topic: str = "") -> str:
     """Manual job `coldmail`: 'find [co]' writes today's emails and sends the approval cards."""
     word, _, rest = topic.strip().partition(" ")
+    if word == "asks":
+        from . import asks
+
+        return f"Hot asks: {asks.find()} new"
     if word == "check":  # log in to each mailbox (sending and reading), send nothing, tell the owner
         lines = []
         for co in COMPANIES:

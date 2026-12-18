@@ -548,3 +548,13 @@ Owner setup guide (living doc): https://claude.ai/artifact/Vo1F4zVGsgH1dC7Fjrr62
   (quoted text ignored) -> `cm:stop:<address>` forever; out-of-office ignored; 3 bounces in the last 40 sends ->
   `cm:hold:<co>` + owner told (`/mail resume <co>`). Saturday 18:00 status. Never log names or addresses.
 - Stage 2 (paid mailboxes/domains toward 1,000 a day) only if 2%+ reply over 200+ companies; that costs money: ask.
+- **Hot LinkedIn asks** (owner, 18 Dec, after the Chaioz lead): `diablo/asks.py`. Every day 10:00 and 15:00 IST (manual job
+  `coldmail` topic `asks`) public-search posts from people asking to hire what OFFDEFAULT (website, CRM, app, MVP,
+  automation) or Social House sells (`HOT`, posts <= `HOT_DAYS` 14 old by the LinkedIn activity id) -> model keeps real
+  requests (name must be in the result, email only if written in the post) -> 🔥 card with the post at once (`cm:pts`,
+  `cm:askno`). He reads the post, taps ✍️ and sends his points (chat brain: brief line OPEN ASK POINTS -> `/mail points
+  <his words>`; worker passes args up to 1500 chars) -> email from his points + portfolio links (`cm:portfolio:<co>`,
+  default offdefault.in; `/mail portfolio <co> <links>`) as a cold email desk prospect (`ask`, `points`, `links`), his ✅,
+  sent before cold emails, follow-ups/replies as usual. His own prices/claims and the portfolio links pass the checks;
+  anything else is flagged. No Social House mailbox -> approved emails wait (owner's choice). LinkedIn connection cards no
+  longer search asks for these two companies.

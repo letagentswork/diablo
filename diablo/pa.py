@@ -57,7 +57,8 @@ ACTIONS = [
     {"cmd": "/skills", "arg": "", "does": "list Tempest's shared skills and tools"},
     {"cmd": "/paper", "arg": "<'' | backtest>", "does": "AI Trading Lab (NSE, fake money only, never real orders or "
      "advice): the paper account's scorecard, or test the rule on ~5 past years vs Nifty"},
-    {"cmd": "/mail", "arg": "<'' | setup | review <offdefault|socialhouse> | find [company] | pause | resume [company]>",
+    {"cmd": "/mail", "arg": "<'' | setup | review <offdefault|socialhouse> | find [company] | pause | resume [company] | "
+     "points <his words for a LinkedIn ask email, exactly as he wrote them> | portfolio <company> <links>>",
      "does": "cold email desk (Veneno) for OFFDEFAULT and Social House: status (contacted, replies, opt-outs); setup = how "
      "to connect the sending mailbox; review = the emails waiting for his approval one by one; find = write new ones "
      "now. Nothing is emailed without his approval; about 25 a day per company"},
@@ -306,6 +307,13 @@ def _facts() -> str:
     for x in [x for x in outreach.waiting() if not outreach._answered(x)][:3]:
         lines.append(f"OPEN LEAD REPLY: {x['name']} answered his message. If he pastes their words, says what they asked, "
                      "or sends that chat's screenshot, use /lead reply:<name> said <words>, not a new lead")
+    try:
+        from . import asks
+
+        if asks.brief_line():
+            lines.append(asks.brief_line())
+    except Exception:  # noqa: BLE001
+        pass
     for n, lab in enumerate(reel_lab.open_labs(), 1):
         lines.append(f"OPEN REEL LAB {n} (he shared a reel; when he answers or picks builds, use /reelbuild with his "
                      f"words): {hq.scrub(lab.get('summary', ''), 200)} | {len(lab.get('builds') or [])} builds: "
