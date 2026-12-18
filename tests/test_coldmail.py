@@ -298,3 +298,27 @@ def test_invented_claims_and_wrong_company_are_flagged_old_drafts_rechecked():
     old = cm.save({**ok, "id": "o1", "co": "offdefault", "email": "a@sakthigear.com", "status": "new",
                    "flags": ["body mentions reviews or faults", "Comma splice after greeting"]})
     assert cm.flags(old) == ["Comma splice after greeting"]  # stale rule flag dropped, QC's note kept
+
+
+def test_mailbox_check_logs_in_sends_nothing_and_hides_the_password(monkeypatch):
+    sent, logins = [], []
+    monkeypatch.setattr(cm.telegram, "send", lambda m, **k: sent.append(str(m)))
+
+    class Box:
+        def __init__(self, host, port, timeout=None): self.host = host
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def login(self, addr, pw):
+            logins.append((self.host, pw))
+            if pw == "wrong": raise cm.smtplib.SMTPAuthenticationError(535, b"bad")
+        def send_message(self, m): raise AssertionError("check must not send")
+
+    monkeypatch.setattr(cm.smtplib, "SMTP_SSL", Box)
+    monkeypatch.setattr(cm.imaplib, "IMAP4_SSL", Box)
+    monkeypatch.setenv("COLD_MAIL_OFFDEFAULT", "off.mail@gmail.com|abcd efgh ijkl mnop")
+    cm.command("check")
+    assert ("smtp.gmail.com", "abcdefghijklmnop") in logins and ("imap.gmail.com", "abcdefghijklmnop") in logins
+    assert "connected" in sent[-1] and "no mailbox yet" in sent[-1] and "abcd" not in sent[-1]
+    monkeypatch.setenv("COLD_MAIL_OFFDEFAULT", "off.mail@gmail.com|wrong")
+    cm.command("check")
+    assert "login refused" in sent[-1] and "wrong" not in sent[-1]

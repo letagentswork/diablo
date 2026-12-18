@@ -786,7 +786,7 @@ def tick(now: datetime | None = None) -> str | None:
 
 
 def command(arg: str) -> str | fmt.Html:
-    """/mail [status | setup | pause | resume [co] | review <co> | find [co]] and the cm:* buttons."""
+    """/mail [status | setup | check | pause | resume [co] | review <co> | find [co]] and the cm:* buttons."""
     a = arg.strip()
     word, _, rest = a.partition(" ")
     rest = rest.strip().lower()
@@ -794,6 +794,9 @@ def command(arg: str) -> str | fmt.Html:
         return tap(a)
     if word == "setup":
         return fmt.Html(SETUP)
+    if word == "check":
+        run("check")
+        return "📧 Mailbox check done (above)."
     if word == "pause":
         _put("cm:paused", 1)
         return "⏸ Cold email paused: nothing is sent or written until /mail resume."
@@ -815,6 +818,23 @@ def command(arg: str) -> str | fmt.Html:
 def run(topic: str = "") -> str:
     """Manual job `coldmail`: 'find [co]' writes today's emails and sends the approval cards."""
     word, _, rest = topic.strip().partition(" ")
+    if word == "check":  # log in to each mailbox (sending and reading), send nothing, tell the owner
+        lines = []
+        for co in COMPANIES:
+            box = mailbox(co)
+            if not box:
+                lines.append(f"• {LABEL[co]}: no mailbox yet")
+                continue
+            try:
+                with smtplib.SMTP_SSL(box["smtp"], 465, timeout=60) as s:
+                    s.login(box["addr"], box["pw"])
+                with imaplib.IMAP4_SSL(box["imap"], 993, timeout=60) as m:
+                    m.login(box["addr"], box["pw"])
+                lines.append(f"• {LABEL[co]}: ✅ connected (sending and reading work)")
+            except (smtplib.SMTPException, imaplib.IMAP4.error, OSError) as e:
+                lines.append(f"• {LABEL[co]}: ❌ login refused ({type(e).__name__}). Check the app password in the secret.")
+        telegram.send(fmt.Html("📧 <b>Cold email mailboxes</b>\n" + "\n".join(lines) + "\nNothing was sent."))
+        return "Cold email: mailbox check done"
     if word == "find":
         cos = [c for c in COMPANIES if not rest.strip() or c == rest.strip()]
         made = {co: find(co) for co in cos if not paused()}
