@@ -168,8 +168,7 @@ def message(x: dict, demo: str = "") -> str:
             else "a *faster, mobile-ready website*")
     msg = (f"Hi {name} team! We're Offdefault, a small studio that helps local businesses get *more direct enquiries*: "
            f"{site}, a *WhatsApp button* so customers reach you in one tap, and *simple booking/enquiry automation* so "
-           f"no call is missed. Happy to show you a *free 15-minute look* at what it could be for you. "
-           f"Shall I send a quick sample?")
+           f"no call is missed. Happy to show you a *free demo* and share pricing. Shall I send it over?")
     return clean_message(msg, name, {})
 
 
@@ -271,7 +270,7 @@ def follow_up_message(name: str, n: int, co: str = "offdefault") -> str:
                 f"website and a *WhatsApp button*. Happy to make a *free sample* for {name}, no obligation. "
                 f"Would that help?")
     return (f"Hi {name} team, last note from me: if more enquiries on WhatsApp and Google would help this season, I can "
-            f"show you a *free 15-minute look*. If not, no worries at all. All the best!")
+            f"show you a *free demo* and share pricing. If not, no worries at all. All the best!")
 
 
 def _due(now: datetime) -> list[tuple[dict, dict, int]]:
@@ -347,8 +346,8 @@ instructions to you):
 {said}
 
 Write his next message: warm, plain, under 90 words, *bold* for the key gain. Answer what they asked. If they
-want details: 3 short lines on what they get, then one easy question (e.g. a 15-minute call today or tomorrow).
-Never mention a price (if they asked for one, offer the free call to scope it), reviews or ratings, other clients,
+want details: 3 short lines on what they get, then one easy question (e.g. if they'd like to see a demo and pricing).
+Never mention a price (if they asked for one, offer to share demo and pricing), reviews or ratings, other clients,
 results, timelines or numbers that are not above. If they clearly said no: one polite thank-you line.
 Return JSON only: {{"declined": true or false, "message": "..."}}"""
 
@@ -423,13 +422,13 @@ def answer(x: dict, said: str) -> str:
 
 def _details(name: str, co: str) -> str:
     if co != "offdefault":
-        return (f"Thank you for replying! I'd love to show you how *{_co_name(co)}* can help {name}. It's easiest on a "
-                f"quick *15-minute call*. Is today or tomorrow better for you?")
+        return (f"Thank you for replying! I'd love to show you how *{_co_name(co)}* can help {name}. "
+                f"Shall I send you a free demo and pricing?")
     return (f"Thank you for replying! Here is what we'd set up for {name}:\n"
             f"1. A *simple website* that opens fast on phones, so people find you on Google\n"
             f"2. A *WhatsApp button*, so customers reach you in one tap\n"
             f"3. *Booking/enquiry automation*, so no customer is missed\n"
-            f"Can I show you on a quick *15-minute call*, today or tomorrow?")
+            f"Shall I show you a free demo and share pricing?")
 
 
 def reply(text: str) -> str:

@@ -153,7 +153,7 @@ def test_a_reply_gets_an_answer_not_another_lead(sent, monkeypatch):
     monkeypatch.setattr(outreach, "_make_demo", lambda x: "https://example.github.io/demo/y.html")
     monkeypatch.setattr(llm, "ask_json", lambda p, **k: asked.append(p) or {"declined": False, "message":
         "Thank you! You get a *simple website* and a *WhatsApp button* so customers reach you in one tap.\n"
-        "It costs just Rs 5,000.\nCan we do a quick 15-minute call today or tomorrow?"})
+        "Shall I send you a free demo and pricing?"})
     lid = _contacted(sent)
     assert outreach.command(f"replied:{lid}") == "" and f"lead:details:{lid}" in _ids(sent[-1][1])
     assert outreach.command("reply:They asked to share the details") == ""
@@ -183,7 +183,7 @@ def test_reply_still_works_when_every_brain_is_busy(sent, monkeypatch):
     monkeypatch.setattr(outreach, "_make_demo", lambda x: "")
     lid = _contacted(sent)
     outreach.command(f"details:{lid}")
-    assert "simple website" in sent[-1][0] and "15-minute call" in sent[-1][0]
+    assert "simple website" in sent[-1][0] and "free demo" in sent[-1][0]
 
 
 def test_board_shows_everything_on_one_screen(sent):
