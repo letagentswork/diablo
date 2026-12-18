@@ -60,6 +60,27 @@ def test_trial_container_uses_trial_params_and_no_feed_share(monkeypatch):
         instagram.create_reel_container("hi", trial="AUTO")
 
 
+def test_regular_reels_invite_collaborators_and_survive_a_refusal(monkeypatch):
+    calls = []
+
+    class R:
+        def __init__(self, bad): self.status_code, self.bad = (400 if bad else 200), bad
+        def json(self): return {"error": {"message": "invalid collaborator"}} if self.bad else {"id": "C2"}
+
+    monkeypatch.setattr(instagram, "collaborators", lambda: ["offdefault"])
+    monkeypatch.setattr(instagram.requests, "post",
+                        lambda url, data=None, timeout=0, **k: calls.append(dict(data)) or R(False))
+    assert instagram.create_reel_container("hi")["id"] == "C2"
+    assert json.loads(calls[-1]["collaborators"]) == ["offdefault"]
+    calls.clear()
+    instagram.create_reel_container("hi", trial="MANUAL")
+    assert "collaborators" not in calls[-1]  # trial reels go to non-followers only: no invite
+    calls.clear()
+    monkeypatch.setattr(instagram.requests, "post",
+                        lambda url, data=None, timeout=0, **k: calls.append(dict(data)) or R("collaborators" in data))
+    assert instagram.create_reel_container("hi")["id"] == "C2" and "collaborators" not in calls[-1]
+
+
 def test_evaluate_picks_winner_and_records_lesson(monkeypatch):
     posted = (datetime.now(timezone.utc) - timedelta(hours=60)).isoformat()
     with dbmod.connect() as db:

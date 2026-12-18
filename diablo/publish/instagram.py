@@ -186,7 +186,24 @@ def create_reel_container(caption: str, trial: str | None = None, cover_offset_m
         params["share_to_feed"] = "true"
     if cover_offset_ms is not None:
         params["thumb_offset"] = str(cover_offset_ms)
+    collab = [] if trial else collaborators()
+    if collab:  # a container isn't public yet, so a refused invite just means: make it again without one
+        try:
+            return _post(f"{env('IG_USER_ID')}/media", {**params, "collaborators": json.dumps(collab)})
+        except meta.GraphError as e:
+            if is_spam_block(e) or _err(e).get("code") in (4, 17, 32, 613):  # a limit: a second call now only hurts
+                raise
+            log.warning("Collaborator invite refused (%s): posting the reel without it", err_brief(e))
     return _post(f"{env('IG_USER_ID')}/media", params)  # -> {"id": ..., "uri": ...}
+
+
+def collaborators() -> list[str]:
+    """Accounts invited as collaborators on regular reels (settings brand.collaborators, max 3; never on trial reels,
+    which only go to non-followers). The invited account accepts in its own app; until then the reel is ours only."""
+    from ..config import settings
+
+    names = [str(n).strip().lstrip("@") for n in (settings()["brand"].get("collaborators") or []) if str(n).strip()]
+    return names[:3]
 
 
 def upload_video(upload_uri: str, video_path: str) -> None:

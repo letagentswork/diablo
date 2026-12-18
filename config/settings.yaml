@@ -4,6 +4,7 @@
 brand:
   name: Let Agents Work
   instagram: letagentswork
+  collaborators: []   # Instagram usernames invited as collaborators on every regular reel (max 3, e.g. [offdefault]); they accept in their app
   youtube: "@letagentswork"
   niche: AI agents, automation workflows and AI tools that do real work
   audience: >
