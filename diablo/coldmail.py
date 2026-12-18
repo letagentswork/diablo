@@ -81,7 +81,7 @@ FAKED = re.compile(r"\b(enjoyed|attended|loved|big fan|met (?:you )?at|your (?:r
                    r"I(?:'ve| have) been following|as a (?:long-?time )?customer)\b", re.I)
 NEGATIVE = re.compile(r"\b(reviews?|ratings?|rated|stars?|complain\w*|feedback|bad experience|disappoint\w*)\b", re.I)
 CLAIMS = re.compile(r"\bwe(?:'ve| have)? (?:recently )?(?:helped|worked with|delivered for|built for)|\bour (?:clients|customers)\b|"
-                    r"similar (?:brands|companies|businesses) (?:like|to)|case stud|\bfree (?:audit|consult|review|trial|demo)|"
+                    r"similar (?:brands|companies|businesses) (?:like|to)|case stud|\bfree\b[^.?!]{0,30}\b(?:audit|consult\w*|review|trial|demo|session)|"
                     r"\b\d+\s*(?:%|x\b|percent)|yourcompany|\[?your company\]?", re.I)  # invented proof, offers or numbers
 DAILY_MAX, START, STEP = 25, 10, 3
 FOLLOW_DAYS = (3, 7)  # days after the first email
