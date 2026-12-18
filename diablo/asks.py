@@ -10,6 +10,7 @@ from datetime import datetime
 
 from . import fmt, llm, telegram
 from . import coldmail as cm
+from .coldmail import XMAS
 
 log = logging.getLogger(__name__)
 HOT = {  # people asking to hire/buy; PER_RUN of these per company each run, in turn
@@ -52,6 +53,7 @@ easy next step (a 15-minute call). Never add clients, results, numbers, prices o
 points; never mention reviews or ratings; we are {company} (never write as if from their company); the person is
 "they"; no signature and no P.S. Also follow1 (under 60 words: a polite nudge about their post, nothing new invented)
 and follow2 (under 40 words: a polite last note).
+{xmas_note}
 Return JSON: {{"subject": "under 8 words, lower case", "body": "...", "follow1": "...", "follow2": "..."}}"""
 
 
@@ -189,12 +191,19 @@ def points(words: str) -> str | fmt.Html:
         x["status"] = "done"
         save(x)
         return f"We've already emailed {x['name']} ({addr}) or they said no, so nothing new is written."
+    xmas = f" For follow-ups, include the Christmas Special Offer: {XMAS}" if x["co"] == "offdefault" else ""
     ls = links(x["co"])
     try:
         y = llm.ask_json(WRITE.format(company=cm.LABEL[x["co"]], sells=cm.SELLS[x["co"]], text=x["text"], need=x["need"],
-                                      points=pts, links="\n".join(ls) or "(none: no links)"), max_tokens=2000) or {}
+                                      points=pts, links="\n".join(ls) or "(none: no links)", xmas_note=xmas), max_tokens=2000) or {}
     except Exception as e:  # noqa: BLE001
         log.warning("Hot ask email failed: %s", type(e).__name__)
+        save(x)
+        return "My writer is busy right now. Send your points again in a few minutes."
+    if not y:
+        # LLM failed: keep the draft in "points" status so owner can retry
+        save(x)
+        x["status"], x["email"] = "points", addr
         save(x)
         return "My writer is busy right now. Send your points again in a few minutes."
     p = {"id": "a" + x["id"], "co": x["co"], "email": addr, "site": x["post"], "dom": dom, "name": x["name"],
