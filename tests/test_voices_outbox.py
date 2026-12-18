@@ -226,6 +226,7 @@ def test_style_test_takes_the_look_from_the_topic_and_reports_qc(monkeypatch, tm
     monkeypatch.setattr(qc, "review_images", lambda *a, **k: [])
     out = style_test.run("83 glow")
     assert seen["style"] == "glow" and "QC: passed" in out and "QC: passed" in sent["cap"]
+    assert "No music in this preview" in out and "No music" in sent["cap"]  # empty library, no "beat" word
     assert sent["buttons"] == [[("✅ Use this style", "style:glow"), ("Keep the current look", "style:keep")]]
     monkeypatch.setattr(qc, "review_images", lambda *a, **k: [{"item": 1, "problem": "text cut off"}])
     assert "text cut off" in style_test.run("83 glow")

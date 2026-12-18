@@ -85,7 +85,7 @@ def run(arg: str = "", style: str | None = None, gemini_voice: str = "gemini:Cha
     telegram.send_video(str(yt or video), caption(reel, script, style, used, sid) + "\n" + look + "\n" + tune,
                         buttons=buttons(style, sid))
     log.info("Style test sent: reel %s, style %s, %.1fs, voice %s", reel["id"], style, v["total"], used)
-    return f"Sent the {style} test of reel {reel['id']} ({v['total']:.0f}s, {used}). {look}"
+    return f"Sent the {style} test of reel {reel['id']} ({v['total']:.0f}s, {used}). {look}\n{tune}"
 
 
 def _qc(video, v: dict, script: dict, work) -> str:
