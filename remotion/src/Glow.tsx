@@ -232,14 +232,28 @@ export const Glow: React.FC<ReelProps> = (props) => {
   const hookEnd = at(0) + Math.round(fps * Math.max(0.3 * d0, Math.min(0.5 * d0, 0.6 * d0 - 0.5)));
   const hook = active === 0 && f < hookEnd && !!(props.title || props.keyword);
   const flash = ease(f, [at(active), at(active) + 7], [1, 0]);
-  const drift = 1 + (t - b.start) * 0.006;
+  // Countach's beat grid (when a music bed is planned): the stage breathes on every beat, cut sounds land on a beat.
+  const mb = props.music_beats || [];
+  let lastBeat = -1;
+  for (const x of mb) { if (x <= t) lastBeat = x; else break; }
+  const pulse = lastBeat >= 0 ? Math.exp(-(t - lastBeat) * 9) : 0;
+  const drift = (1 + (t - b.start) * 0.006) * (1 + 0.012 * pulse);
+  const snap = (sec: number) => { // nearest beat or half-beat, at most 160 ms away (the cut itself stays on the voice)
+    let best = sec;
+    mb.forEach((x, i) => {
+      for (const g of i + 1 < mb.length ? [x, (x + mb[i + 1]) / 2] : [x])
+        if (Math.abs(g - sec) < 0.16 && Math.abs(g - sec) < Math.abs(best - sec)) best = g;
+    });
+    return best;
+  };
+  const cut = (i: number) => Math.max(0, Math.round(snap(beats[i].start) * fps));
 
   return (
     <AbsoluteFill style={{ backgroundColor: G.bg }}>
       <style>{fontCss}</style>
       <Stars f={f} />
       <Floor />
-      <AbsoluteFill style={{ background: "radial-gradient(ellipse 60% 34% at 50% 54%, rgba(255,255,255,0.07), transparent 70%)" }} />
+      <AbsoluteFill style={{ background: `radial-gradient(ellipse 60% 34% at 50% 54%, rgba(255,255,255,${0.07 + 0.05 * pulse}), transparent 70%)` }} />
 
       <AbsoluteFill style={{ transform: `scale(${drift})`, transformOrigin: "540px 1000px", opacity: hook ? 0 : 1 }}>
         {beats.map((bb, i) => {
@@ -272,13 +286,37 @@ export const Glow: React.FC<ReelProps> = (props) => {
 
       {props.audio && <Audio src={staticFile(props.audio)} />}
       {props.sfx && beats.map((_, i) => i > 0 && (
-        <Sequence key={`w${i}`} from={Math.max(0, at(i) - 8)} durationInFrames={24} layout="none">
+        <Sequence key={`w${i}`} from={Math.max(0, cut(i) - 8)} durationInFrames={24} layout="none">
           <Audio src={staticFile("sfx/whoosh.wav")} volume={0.45} />
+        </Sequence>
+      ))}
+      {props.sfx && beats.map((_, i) => i > 0 && (
+        <Sequence key={`h${i}`} from={cut(i)} durationInFrames={21} layout="none">
+          <Audio src={staticFile("sfx/hit.wav")} volume={0.3} />
+        </Sequence>
+      ))}
+      {props.sfx && beats.map((bb, i) => i > 0 && bb.section !== beats[i - 1].section && cut(i) > 30 && (
+        <Sequence key={`r${i}`} from={cut(i) - 27} durationInFrames={27} layout="none">
+          <Audio src={staticFile("sfx/riser.wav")} volume={0.28} />
         </Sequence>
       ))}
       {props.sfx && beats.map((_, i) => (
         <Sequence key={`p${i}`} from={at(i) + 6} durationInFrames={20} layout="none">
           <Audio src={staticFile("sfx/pop.wav")} volume={0.3} />
+        </Sequence>
+      ))}
+      {props.sfx && beats.flatMap((bb, i) => {
+        if (bb.visual?.type !== "terminal") return [];
+        const typing = Math.min(20, String(bb.visual.command || "claude").length * 1.2); // same pace as the terminal visual
+        return Array.from({ length: Math.ceil(typing / 2) }, (_, k) => (
+          <Sequence key={`t${i}-${k}`} from={Math.max(0, at(i) - 1 + k * 2)} durationInFrames={3} layout="none">
+            <Audio src={staticFile("sfx/tick.wav")} volume={0.22} />
+          </Sequence>
+        ));
+      })}
+      {props.sfx && beats.map((bb, i) => bb.visual?.type === "cta" && (
+        <Sequence key={`d${i}`} from={at(i) + 10} durationInFrames={24} layout="none">
+          <Audio src={staticFile("sfx/ding.wav")} volume={0.35} />
         </Sequence>
       ))}
     </AbsoluteFill>

@@ -112,6 +112,10 @@ def produce_motion(reel_id: int, voice_fn=None) -> dict:
 
     sid = _series.of_reel(reel)
     script = {**script, **_series.render_extras(reel)}  # series name above the words, the real repo for repo cards
+    from . import music
+
+    bed = music.plan_for(v, reel_id)  # Countach picks the bed before the render, so the picture moves on its beats
+    script["music_beats"] = (bed or {}).get("beats") or []
     video, cover, props = motion.render(script, v, reel["keyword"] or "", work, f"{reel_id:04d}", theme,
                                         style=_series.style_for(sid))
     from .. import qc
@@ -141,10 +145,8 @@ def produce_motion(reel_id: int, voice_fn=None) -> dict:
                 db.execute("UPDATE reels SET script_json=? WHERE id=?", (to_json(saved), reel_id))
     qc._stat("reel", "flagged" if look else ("redone" if changed else "passed"))
     visuals = [b["visual"]["type"] for b in props["beats"]]
-    from . import music
-
     try:
-        yt = music.with_bed(video, reel_id)  # YouTube copy with an Audio Library track (Instagram: no music)
+        yt = music.with_bed(video, reel_id, bed=bed)  # YouTube copy with an Audio Library track (Instagram: no music)
     except Exception as e:  # noqa: BLE001 - the music bed is optional: a good render still posts, without music
         log.warning("Music bed for reel %d failed (%s); the YouTube copy goes out without music", reel_id, e)
         yt = None
@@ -157,7 +159,7 @@ def produce_motion(reel_id: int, voice_fn=None) -> dict:
     with connect() as db:
         db.execute(
             "UPDATE reels SET video_path=?, production_json=?, status=CASE WHEN status='variant_planned' THEN 'variant_rendered' WHEN status IN ('needs_review','awaiting_approval','approved','posted') THEN status ELSE 'rendered' END, updated_at=? WHERE id=?",
-            (str(video), to_json({"engine": "motion", "theme": theme, "voice": reel_voice, "voice_used": v.get("voice", reel_voice), "visuals": visuals, "duration": v["total"], "cover": str(cover), "frames": [], "yt_video": str(yt) if yt else None, "qc": look}), now(), reel_id),
+            (str(video), to_json({"engine": "motion", "theme": theme, "voice": reel_voice, "voice_used": v.get("voice", reel_voice), "visuals": visuals, "duration": v["total"], "cover": str(cover), "frames": [], "yt_video": str(yt) if yt else None, "qc": look, "music": music.summary(bed, yt)}), now(), reel_id),
         )
     log.info("Rendered reel %d (motion, %s): %s (%.1fs) visuals=%s", reel_id, theme, video, v["total"], visuals)
     from .. import media

@@ -31,6 +31,7 @@ AGENTS: dict[str, str] = {
     "zonda": "diablo.growth.zonda",
     "huayra": "diablo.growth.huayra",
     "veyron": "diablo.growth.veyron",
+    "countach": "diablo.agents.countach",  # sound: music on the beat, sound effects
     "valkyrie": "diablo.agents.valkyrie",
 }
 

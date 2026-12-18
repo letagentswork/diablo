@@ -366,6 +366,15 @@ def poll(wait: int = 0) -> list[dict]:
             if shared:
                 actions.append(shared)
                 continue
+            from .agents import countach
+
+            if countach.is_music(m):  # a music file for the library, not a voice note to transcribe
+                try:
+                    send(countach.intake(m))
+                except Exception as e:  # noqa: BLE001 - a bad file must never break the run
+                    log.warning("Music intake failed: %s", type(e).__name__)
+                    send("🎵 I couldn't read that music file. Send it again as an mp3.")
+                continue
             voice = m.get("voice") or m.get("audio")
             if voice and voice.get("file_id"):
                 heard = hear(voice)

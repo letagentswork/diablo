@@ -293,6 +293,20 @@ un` and
   `[:26]` made "Stop payin"-style QC flags; Pipeline nodes wrap labels instead of "...". Preview: manual job
   `style-test` topic `<reel id> glow` (any word in `motion.STYLES` picks the look); every style test now runs
   Huracan's picture check and puts "🔍 QC" on the preview. Fallback to `Reel` as for every look.
+- **Countach, sound (19 Dec 2026, owner: "add music and beat sync them, a new agent for VFX sounds and bg music")**:
+  `diablo/agents/countach.py` on the team. Music library intake = the owner sends YouTube Audio Library mp3s
+  ("Attribution not required") in the Telegram chat (`countach.is_music` before voice notes; `music.add_bytes`
+  encrypts onto the media release, max 20 MB). `music.plan_for` picks the bed BEFORE the render: numpy beat map
+  (low-band spectral flux + tempo comb, cached kv `beatmap:<file>`, ~15 ms on click tracks), `align` starts the
+  track on a downbeat with the most scene cuts on a beat/half-beat; `script["music_beats"]` -> props -> Glow
+  breathes on each beat and lands whoosh/hit on the nearest beat or half-beat (<=160 ms; the cut stays on the voice).
+  `with_bed(bed=)` seeks to that offset. Same path in `produce_motion` and `style_test` (preview = what posts).
+  New code-drawn SFX: riser (into a new section), hit (each cut), tick (terminal typing), ding (CTA).
+  Music stays YouTube-only: Google's Audio Library help says nothing about use off YouTube. Empty library ->
+  one Telegram ask every 3 days; style-test topic word `beat` = a code-made test loop, PREVIEW ONLY.
+- **Instagram collaborators**: settings `brand.collaborators` (max 3 usernames, default []) go on regular reel
+  containers (never trial reels); the invited account accepts in its app. A refused invite re-makes the
+  container without it; call limits/spam block are not retried.
 
 ## Google logins (two, because Google won't mix YouTube with Drive/Gmail)
 - `YT_REFRESH_TOKEN`: YouTube (working).

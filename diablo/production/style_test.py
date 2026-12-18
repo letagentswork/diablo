@@ -54,6 +54,7 @@ def run(arg: str = "", style: str | None = None, gemini_voice: str = "gemini:Cha
     words = arg.split()
     sid = next((w for w in words if w in series.SERIES), None)
     rid = next((int(w) for w in words if w.isdigit()), None)
+    beat = "beat" in words  # preview-only test beat when the music library is empty
     reel = _reel(rid) if rid or not sid else sample(sid)
     if not reel:
         return "No scripted reel to test the style on."
@@ -63,13 +64,26 @@ def run(arg: str = "", style: str | None = None, gemini_voice: str = "gemini:Cha
     work = ROOT / "renders" / f"style-test-{reel['id']:04d}"
     work.mkdir(parents=True, exist_ok=True)
     v = voice.voice_scenes(script["scenes"], work, voice=gemini_voice)
+    from . import music
+
+    bed = music.plan_for(v, reel["id"], demo=beat)  # the same music + beat sync a real reel gets
+    script["music_beats"] = (bed or {}).get("beats") or []
     video, _cover, props = motion.render(script, v, reel["keyword"] or "", work, f"st{reel['id']:04d}", "dark", style=style)
     from .. import media
 
     media.put(video)  # so the render can be downloaded and checked later
     used = v.get("voice", gemini_voice)
     look = _qc(video, v, script, work)
-    telegram.send_video(str(video), caption(reel, script, style, used, sid) + "\n" + look, buttons=buttons(style, sid))
+    yt = None
+    try:
+        yt = music.with_bed(video, reel["id"], bed=bed) if bed else None
+    except Exception as e:  # noqa: BLE001 - the preview still goes out, without music
+        log.warning("Preview music failed: %s", e)
+    tune = (f"🎵 Music: {bed['title']} ({bed['bpm']:.0f} BPM, cuts on the beat). Posted reels: YouTube copy only; "
+            "Instagram gets the sound effects." if yt and bed else
+            "🎵 No music in this preview (no tracks in the library yet; add the word beat to hear a test beat).")
+    telegram.send_video(str(yt or video), caption(reel, script, style, used, sid) + "\n" + look + "\n" + tune,
+                        buttons=buttons(style, sid))
     log.info("Style test sent: reel %s, style %s, %.1fs, voice %s", reel["id"], style, v["total"], used)
     return f"Sent the {style} test of reel {reel['id']} ({v['total']:.0f}s, {used}). {look}"
 

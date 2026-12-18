@@ -120,7 +120,8 @@ def build_props(script: dict, voiced: dict, keyword: str, audio_name: str, theme
             "beats": beats, "keyword": keyword, "handle": "@" + s["brand"]["instagram"], "sfx": True,
             "theme": theme if theme in ("light", "dark") else "light", "title": str(script.get("title") or script.get("hook") or "")[:70],
             "eyebrow": str(script.get("eyebrow") or "")[:32],
-            "extra": script.get("extra") if isinstance(script.get("extra"), dict) else {}}
+            "extra": script.get("extra") if isinstance(script.get("extra"), dict) else {},
+            "music_beats": [float(b) for b in (script.get("music_beats") or [])][:2000]}
 
 
 def write_sfx(folder: Path) -> None:
@@ -140,6 +141,30 @@ def write_sfx(folder: Path) -> None:
     smooth = np.convolve(noise, np.ones(k) / k, mode="same")  # low-passed noise
     env = np.sin(np.linspace(0, np.pi, n)) ** 2
     sf.write(folder / "whoosh.wav", (smooth * env * 2.2).clip(-1, 1).astype(np.float32), sr)
+    for name, wave in sfx_extra(sr).items():  # Countach's kit: drawn by code too, so nothing to license
+        sf.write(folder / f"{name}.wav", wave.astype(np.float32), sr)
+
+
+def sfx_extra(sr: int = 44100) -> dict:
+    """riser (into a scene cut), hit (the cut itself), tick (a key press), ding (a ticked item / the CTA)."""
+    rng = np.random.default_rng(11)
+    n = int(sr * 0.9)
+    t = np.arange(n) / sr
+    noise = np.convolve(rng.standard_normal(n), np.ones(8) / 8, mode="same")
+    sweep = np.sin(2 * np.pi * np.cumsum(300 + 1500 * (t / t[-1]) ** 2) / sr)
+    riser = (noise * 0.6 + sweep * 0.25) * (t / t[-1]) ** 2.5
+    m = int(sr * 0.7)
+    th = np.arange(m) / sr
+    hit = np.sin(2 * np.pi * np.cumsum(38 + 90 * np.exp(-th * 22)) / sr) * np.exp(-th * 6)
+    hit[: int(sr * 0.02)] += rng.standard_normal(int(sr * 0.02)) * 0.5 * np.linspace(1, 0, int(sr * 0.02))
+    k = int(sr * 0.035)
+    tk = np.arange(k) / sr
+    tick = (rng.standard_normal(k) * 0.5 + np.sin(2 * np.pi * 3200 * tk)) * np.exp(-tk * 160)
+    d = int(sr * 0.8)
+    td = np.arange(d) / sr
+    ding = (np.sin(2 * np.pi * 1318.5 * td) + 0.4 * np.sin(2 * np.pi * 2637 * td)) * np.exp(-td * 6) * np.minimum(1, td * 400)
+    out = {"riser": riser, "hit": hit, "tick": tick, "ding": ding}
+    return {k_: w / (np.abs(w).max() + 1e-9) * 0.85 for k_, w in out.items()}  # peaks at -1.4 dBFS
 
 
 def _browser_args() -> list[str]:
