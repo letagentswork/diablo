@@ -318,7 +318,7 @@ def test_mailbox_check_logs_in_sends_nothing_and_hides_the_password(monkeypatch)
     monkeypatch.setenv("COLD_MAIL_OFFDEFAULT", "off.mail@gmail.com|abcd efgh ijkl mnop")
     cm.command("check")
     assert ("smtp.gmail.com", "abcdefghijklmnop") in logins and ("imap.gmail.com", "abcdefghijklmnop") in logins
-    assert "connected" in sent[-1] and "no mailbox yet" in sent[-1] and "abcd" not in sent[-1]
+    assert "sending ✅; reading ✅" in sent[-1] and "no mailbox yet" in sent[-1] and "abcd" not in sent[-1]
     monkeypatch.setenv("COLD_MAIL_OFFDEFAULT", "off.mail@gmail.com|wrong")
     cm.command("check")
-    assert "login refused" in sent[-1] and "wrong" not in sent[-1]
+    assert "sending ❌" in sent[-1] and "wrong" not in sent[-1] and "5 characters" in sent[-1]

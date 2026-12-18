@@ -189,6 +189,16 @@ def mailbox(co: str) -> dict | None:
     return {"addr": parts[0], "pw": parts[1].replace(" ", ""), "smtp": smtp, "imap": imap}
 
 
+def _smtp_login(box: dict) -> None:
+    with smtplib.SMTP_SSL(box["smtp"], 465, timeout=60) as s:
+        s.login(box["addr"], box["pw"])
+
+
+def _imap_login(box: dict) -> None:
+    with imaplib.IMAP4_SSL(box["imap"], 993, timeout=60) as m:
+        m.login(box["addr"], box["pw"])
+
+
 def _send_smtp(box: dict, msg: EmailMessage) -> None:
     with smtplib.SMTP_SSL(box["smtp"], 465, timeout=60) as s:
         s.login(box["addr"], box["pw"])
@@ -825,15 +835,23 @@ def run(topic: str = "") -> str:
             if not box:
                 lines.append(f"• {LABEL[co]}: no mailbox yet")
                 continue
-            try:
-                with smtplib.SMTP_SSL(box["smtp"], 465, timeout=60) as s:
-                    s.login(box["addr"], box["pw"])
-                with imaplib.IMAP4_SSL(box["imap"], 993, timeout=60) as m:
-                    m.login(box["addr"], box["pw"])
-                lines.append(f"• {LABEL[co]}: ✅ connected (sending and reading work)")
-            except (smtplib.SMTPException, imaplib.IMAP4.error, OSError) as e:
-                lines.append(f"• {LABEL[co]}: ❌ login refused ({type(e).__name__}). Check the app password in the secret.")
-        telegram.send(fmt.Html("📧 <b>Cold email mailboxes</b>\n" + "\n".join(lines) + "\nNothing was sent."))
+            got = []
+            for what, host, login in (("sending", box["smtp"], lambda: _smtp_login(box)),
+                                      ("reading", box["imap"], lambda: _imap_login(box))):
+                try:
+                    login()
+                    got.append(f"{what} ✅")
+                except (smtplib.SMTPException, imaplib.IMAP4.error, OSError) as e:
+                    said = str(e).replace(box["pw"], "***")[:160]
+                    got.append(f"{what} ❌ at {host}: {type(e).__name__} {said}")
+            pw = box["pw"]
+            hint = "" if len(pw) == 16 and pw.isalpha() else (
+                f" Password part is {len(pw)} characters; a Google app password is 16 letters."
+                " Check there is no extra text and only one | between address and password.")
+            lines.append(f"• {LABEL[co]} ({fmt.esc(box['addr'].split('@')[-1])}): " + "; ".join(
+                fmt.esc(g) for g in got) + (fmt.esc(hint) if "❌" in "".join(got) else ""))
+        telegram.send(fmt.Html(f"📧 <b>Cold email mailboxes</b> ({datetime.now(IST):%H:%M})\n" + "\n".join(lines)
+                               + "\nNothing was sent."))
         return "Cold email: mailbox check done"
     if word == "find":
         cos = [c for c in COMPANIES if not rest.strip() or c == rest.strip()]
