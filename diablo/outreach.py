@@ -265,12 +265,13 @@ def follow_up_message(name: str, n: int, co: str = "offdefault") -> str:
                 f"what you would get?" if n == 1 else
                 f"Hi {name} team, last note from me at *{who}*. If you'd like the details later, just reply here any "
                 f"time. All the best!")
+    offer = (f"🎄 *Offdefault Christmas Special*: a custom website for {name} under *₹25k*, with a *free demo* first. "
+             f"Reply *YES* and I'll start your demo.")
     if n == 1:
         return (f"Hi {name} team, just following up on my message about getting *more direct enquiries* with a simple "
-                f"website and a *WhatsApp button*. Happy to make a *free sample* for {name}, no obligation. "
-                f"Would that help?")
+                f"website and a *WhatsApp button*. Happy to make a *free sample* for {name}, no obligation.\n\n{offer}")
     return (f"Hi {name} team, last note from me: if more enquiries on WhatsApp and Google would help this season, I can "
-            f"show you a *free demo* and share pricing. If not, no worries at all. All the best!")
+            f"show you a *free demo*. If not, no worries at all.\n\n{offer}\n\nAll the best!")
 
 
 def _due(now: datetime) -> list[tuple[dict, dict, int]]:

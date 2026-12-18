@@ -206,6 +206,13 @@ def test_follow_up_of_another_company_never_offers_a_website(sent):
     assert "SnoutSync" in outreach.follow_up_message("Paws", 2, "snout")
 
 
+def test_offdefault_follow_ups_carry_the_christmas_offer_per_lead(sent):
+    for n in (1, 2):
+        m = outreach.follow_up_message("Paws", n)
+        assert "Christmas Special" in m and "₹25k" in m and "free demo" in m and "YES" in m and "Paws" in m
+    assert "Christmas" not in outreach.follow_up_message("Paws", 1, "snout")
+
+
 def test_website_lead_gets_its_own_demo_site_in_the_message(sent, monkeypatch):
     made = []
     monkeypatch.setattr(outreach, "_make_demo", lambda x: made.append(x["name"]) or "https://example.github.io/demo/x.html")
