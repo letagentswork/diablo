@@ -76,7 +76,7 @@ def test_find_writes_drafts_that_wait_for_him(monkeypatch):
     assert cm.find("offdefault", MON_11) == 1
     p = cm.prospects("offdefault")[0]
     assert p["status"] == "new" and p["email"] == "priya@acmelogistics.in" and p["name"] == "Priya Raman"
-    assert not p["flags"]
+    assert not cm.flags(p)
     # the same business is never written twice, by either company
     assert cm.find("offdefault", MON_11) == 0
     assert cm.find("socialhouse", MON_11) == 0
@@ -94,7 +94,7 @@ def test_price_or_link_is_flagged_and_left_out_of_approve_all(monkeypatch, mem):
     _found(monkeypatch, reply={"emails": [{**GOOD, "body": GOOD["body"] + " Plans from Rs 50,000. See https://x.in"}]})
     cm.find("offdefault", MON_11)
     p = cm.prospects()[0]
-    assert any("price" in f for f in p["flags"]) and any("link" in f for f in p["flags"])
+    assert any("price" in f for f in cm.flags(p)) and any("link" in f for f in cm.flags(p))
     assert cm.morning_card("offdefault")
     assert "1 flagged" in mem[-1][0] and "No mailbox yet" in mem[-1][0]
     cm.command("all:offdefault")
@@ -283,3 +283,18 @@ def test_candidates_prefer_busy_local_businesses(monkeypatch):
     monkeypatch.setattr("diablo.maps.search", lambda qs, timeout=600: [])
     monkeypatch.setattr("diablo.webtools.search", lambda q, n=5: [{"url": "https://acme.in"}, {"url": "https://wikipedia.org/x"}])
     assert cm._candidates("offdefault", 1) == ["https://acme.in"]
+
+
+def test_invented_claims_and_wrong_company_are_flagged_old_drafts_rechecked():
+    base = {"business": "Sakthi Gear Products", "subject": "gear systems", "follow2": "Last note from me.",
+            "follow1": "We also build dealer portals. Worth a chat?"}
+    ok = {**base, "body": "Hi team, integrating your operations and reporting is what we do. A 15-minute call?"}
+    assert cm._clean_reason(ok) == []  # "integrating", "operations" are not "rating"
+    bad = [("At Sakthi Gear Products, we build ERP.", "writes as if from"), ("At YourCompany, we build ERP.", "invents"),
+           ("Open to a free business automation audit?", "invents"), ("We recently helped similar beauty brands grow.", "invents"),
+           ("We cut admin by 40% for clients.", "invents")]
+    for body, why in bad:
+        assert any(why in f for f in cm._clean_reason({**base, "body": body})), body
+    old = cm.save({**ok, "id": "o1", "co": "offdefault", "email": "a@sakthigear.com", "status": "new",
+                   "flags": ["body mentions reviews or faults", "Comma splice after greeting"]})
+    assert cm.flags(old) == ["Comma splice after greeting"]  # stale rule flag dropped, QC's note kept
