@@ -76,6 +76,8 @@ def test_hourly_waits_for_peak_time(monkeypatch):
     _approved_reel()
     monkeypatch.setattr(telegram, "poll", lambda: [])
     monkeypatch.setattr(ceo, "_local_now", lambda: datetime(2026, 12, 1, 15, 0, tzinfo=ZoneInfo("Asia/Kolkata")))
+    from diablo import website_agency
+    monkeypatch.setattr(website_agency, "due", lambda now=None: False)  # its Monday run reads the real clock
     assert ceo.hourly()["handled"] == []
 
 

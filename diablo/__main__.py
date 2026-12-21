@@ -29,6 +29,13 @@ from . import ceo, meta
 from .agents import hooks, hooktest, research, script, strategy
 
 
+# Which chat a job's messages go to (owner, 21 Dec: Studio = reels/content, Sales = clients). Others: main.
+JOB_CHAT = {**dict.fromkeys(("daily", "run-daily", "approve", "reject", "approve-later", "render", "variants", "post-trial",
+                             "hooktest", "trial-results", "make-next", "style-test", "voices", "reel-lab", "longform",
+                             "crosspost-retry", "watch"), "studio"),
+            **dict.fromkeys(("coldmail", "leads", "client-room", "agency-run", "linkedin"), "sales")}
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="diablo", description="Diablo, CEO agent of Let Agents Work")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -105,6 +112,9 @@ def main(argv: list[str] | None = None) -> int:
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(asctime)s %(name)s: %(message)s")
 
+    from . import telegram as _tg
+
+    _tg.use(JOB_CHAT.get(args.cmd))
     if args.cmd == "setup-meta":
         out = meta.setup_tokens()
     elif args.cmd == "research":

@@ -61,13 +61,14 @@ def _settings_url() -> str | None:
     return ((settings().get("telegram") or {}).get("relay_url") or "").strip() or None
 
 
-def fetch(after: int) -> list[dict]:
-    """Updates the Worker is holding with update_id >= after. [] when the relay isn't set up or can't be reached."""
+def fetch(after: int, bot: str = "main") -> list[dict]:
+    """Updates the Worker is holding for that bot with update_id >= after. [] when the relay isn't set up or
+    can't be reached."""
     base = url()
     if not base:
         return []
     try:
-        r = requests.get(f"{base}/updates", params={"after": after}, timeout=20,
+        r = requests.get(f"{base}/updates", params={"after": after, **({} if bot == "main" else {"bot": bot})}, timeout=20,
                          headers={"authorization": f"Bearer {secret()}"})
         r.raise_for_status()
         data = r.json()
@@ -174,6 +175,10 @@ def setup() -> dict:
         {"type": "plain_text", "name": "CHAT_ID", "text": str(env("TELEGRAM_CHAT_ID"))},
         {"type": "plain_text", "name": "REPO", "text": REPO},
     ]}
+    for bot in ("studio", "sales"):  # the Studio and Sales chats (owner, 21 Dec): webhooks at /tg/<bot>
+        tok = env(f"TELEGRAM_{bot.upper()}_TOKEN", required=False)
+        if tok:
+            meta["bindings"].append({"type": "secret_text", "name": f"BOT_TOKEN_{bot.upper()}", "text": tok})
     if env("GEMINI_API_KEY", required=False):  # the PA's brain (Flash-Lite); Workers AI is its backup
         meta["bindings"].append({"type": "secret_text", "name": "GEMINI_KEY", "text": env("GEMINI_API_KEY")})
     files = {"metadata": None, "worker.js": ("worker.js", worker_js(), "application/javascript+module")}
@@ -200,7 +205,24 @@ def setup() -> dict:
     #    if it still isn't live, the 2-hourly run finishes the job (ensure()) with no action from the owner.
     if not _connect(base, wait_s=300):
         return {"relay": base, "status": "waiting: the Cloudflare address isn't live yet; the next run finishes it"}
-    return {"relay": base, "status": "on", **finish_pa(base)}
+    return {"relay": base, "status": "on", "bots": hook_bots(base), **finish_pa(base)}
+
+
+def hook_bots(base: str) -> dict:
+    """Point the Studio and Sales bots (when their secrets exist) at the Worker too."""
+    out = {}
+    for bot in ("studio", "sales"):
+        tok = env(f"TELEGRAM_{bot.upper()}_TOKEN", required=False)
+        if not tok:
+            continue
+        try:
+            r = requests.post(f"https://api.telegram.org/bot{tok}/setWebhook", timeout=30,
+                              json={"url": f"{base}/tg/{bot}", "secret_token": secret(),
+                                    "allowed_updates": ["message", "callback_query"], "drop_pending_updates": False})
+            out[bot] = bool((r.json() if r.content else {}).get("ok"))
+        except requests.RequestException:
+            out[bot] = False
+    return out
 
 
 def finish_pa(base: str) -> dict:

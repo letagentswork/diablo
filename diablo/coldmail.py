@@ -796,6 +796,7 @@ def _dispatch(topic: str) -> bool:
         return False
 
 
+@telegram.via("sales")
 def tick(now: datetime | None = None) -> str | None:
     """From the 30-minute check."""
     now = now or datetime.now(IST)
@@ -873,6 +874,7 @@ def command(arg: str) -> str | fmt.Html:
     return fmt.Html(status())
 
 
+@telegram.via("sales")
 def run(topic: str = "") -> str:
     """Manual job `coldmail`: 'find [co]' writes today's emails and sends the approval cards."""
     word, _, rest = topic.strip().partition(" ")

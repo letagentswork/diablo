@@ -58,7 +58,8 @@ async function dispatch(env, workflow, inputs) {
 }
 
 async function toActions(env, u) {
-  const key = "u:" + String(u.update_id).padStart(14, "0");
+  // each bot counts its own update ids: the Studio/Sales bots keep theirs apart (b:<bot>:<id>)
+  const key = (env.BOT && env.BOT !== "main" ? `b:${env.BOT}:` : "u:") + String(u.update_id).padStart(14, "0");
   await env.TG.put(key, JSON.stringify(u), {expirationTtl: 604800});
   // Only the number: workflow inputs are public on a public repo. The run reads the update from /updates.
   return dispatch(env, "tap.yml", {update: JSON.stringify({update_id: u.update_id})});
@@ -290,8 +291,15 @@ export default {
     const url = new URL(request.url);
     const bearer = request.headers.get("authorization") === `Bearer ${env.RELAY_SECRET}`;
 
-    if (url.pathname === "/tg" && request.method === "POST") {
+    const hook = url.pathname.match(/^\/tg(?:\/(studio|sales))?$/);
+    if (hook && request.method === "POST") {
       if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.RELAY_SECRET) return new Response("no", {status: 403});
+      const main = env;
+      if (hook[1]) {  // the Studio or Sales chat: answer through that bot (owner, 21 Dec)
+        const tok = env[`BOT_TOKEN_${hook[1].toUpperCase()}`];
+        if (!tok) return new Response("ok");
+        env = {...env, BOT_TOKEN: tok, BOT: hook[1]};
+      }
       const u = await request.json();
       const chatId = String((u.callback_query && u.callback_query.from && u.callback_query.from.id) ||
                           (u.message && u.message.chat && u.message.chat.id) || "");
@@ -300,7 +308,7 @@ export default {
       if (kind === "chat") {
         ctx.waitUntil(chat(env, (u.message.text || u.message.caption || "").trim(), {updateId: u.update_id}));
       } else if (kind === "hq") {
-        ctx.waitUntil(hqButton(env, url.origin));
+        ctx.waitUntil(hqButton(main, url.origin));
       } else if (kind !== "ignore") {
         if (u.callback_query) {
           ctx.waitUntil(TG(env, "answerCallbackQuery", {callback_query_id: u.callback_query.id, text: "Got it ⏳ working on it"}));
@@ -315,12 +323,14 @@ export default {
     if (url.pathname === "/updates") {
       if (!bearer) return new Response("no", {status: 403});
       const after = Number(url.searchParams.get("after") || "0");
+      const bot = url.searchParams.get("bot");
+      const prefix = /^(studio|sales)$/.test(bot || "") ? `b:${bot}:` : "u:";
       const out = [];
       let cursor;
       do {
-        const page = await env.TG.list({prefix: "u:", cursor});
+        const page = await env.TG.list({prefix, cursor});
         for (const k of page.keys) {
-          if (Number(k.name.slice(2)) >= after) {
+          if (Number(k.name.slice(prefix.length)) >= after) {
             const v = await env.TG.get(k.name);
             if (v) out.push(JSON.parse(v));
           }

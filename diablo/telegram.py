@@ -9,9 +9,12 @@
 """
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
+import os
 import re
+from contextlib import contextmanager
 from pathlib import Path
 
 import requests
@@ -90,11 +93,87 @@ def _cfg() -> dict:
         return {}
 
 
-def _url(method: str) -> str:
-    return f"https://api.telegram.org/bot{env('TELEGRAM_BOT_TOKEN')}/{method}"
+# Three chats (owner, 21 Dec): main Diablo, Studio (reels/content) and Sales (leads, asks, emails, invites).
+# A bot without its secret, or one the owner hasn't pressed Start in, falls back to the main chat.
+BOTS = {"main": "TELEGRAM_BOT_TOKEN", "studio": "TELEGRAM_STUDIO_TOKEN", "sales": "TELEGRAM_SALES_TOKEN"}
+_CH: contextvars.ContextVar[str] = contextvars.ContextVar("tg_channel", default="main")
+_DEAD: set[str] = set()  # bots that refused to send in this run
 
 
-def _call(method: str, data: dict | None = None, files: dict | None = None) -> dict:
+def has(bot: str) -> bool:
+    return bot == "main" or bool((os.environ.get(BOTS.get(bot, ""), "") or "").strip().strip('"').strip("'"))
+
+
+def live_bots() -> list[str]:
+    return [b for b in BOTS if has(b)]
+
+
+@contextmanager
+def channel(bot: str | None):
+    """Everything sent inside goes to that bot's chat (inner blocks win)."""
+    tok = _CH.set(bot if bot in BOTS else "main")
+    try:
+        yield
+    finally:
+        _CH.reset(tok)
+
+
+def via(bot: str):
+    """Decorator: what this function sends goes to that bot's chat."""
+    import functools
+
+    def deco(fn):
+        @functools.wraps(fn)
+        def inner(*args, **kw):
+            with channel(bot):
+                return fn(*args, **kw)
+        return inner
+    return deco
+
+
+def use(bot: str | None) -> None:
+    """For a one-job process (python -m diablo <job>): send everything to that bot's chat from now on."""
+    _CH.set(bot if bot in BOTS else "main")
+
+
+def current() -> str:
+    b = _CH.get()
+    return b if has(b) and b not in _DEAD else "main"
+
+
+def _url(method: str, bot: str | None = None) -> str:
+    return f"https://api.telegram.org/bot{env(BOTS[bot or current()])}/{method}"
+
+
+def _refused(e: Exception) -> bool:
+    m = str(e).lower()
+    return any(w in m for w in ("forbidden", "chat not found", "unauthorized", "blocked", "initiate conversation"))
+
+
+def _call(method: str, data: dict | None = None, files: dict | None = None, bot: str | None = None) -> dict:
+    """_call_bot through the current chat's bot; a Studio/Sales bot that refuses to send (no Start pressed yet,
+    bad token) hands the message to the main chat, and the owner is told once."""
+    bot = bot or current()
+    try:
+        return _call_bot(method, data, files, bot)
+    except RuntimeError as e:
+        if bot == "main" or not method.startswith("send") or not _refused(e):
+            raise
+        _DEAD.add(bot)
+        log.warning("The %s bot refused to send; using the main chat", bot)
+        out = _call_bot(method, data, files, "main")
+        with connect() as db:
+            told = kv_get(db, f"tg_dead_told:{bot}")
+            if not told:
+                kv_set(db, f"tg_dead_told:{bot}", "1")
+        if not told:
+            _call_bot("sendMessage", {"chat_id": env("TELEGRAM_CHAT_ID"), "text":
+                      f"ℹ️ The {bot.title()} bot can't message you yet, so its messages come here. Open that bot "
+                      "in Telegram and press Start (or send it hi)."}, None, "main")
+        return out
+
+
+def _call_bot(method: str, data: dict | None, files: dict | None, bot: str) -> dict:
     """Retries a dropped connection, Telegram's flood limit (429) and its 5xx hiccups: one network blip used to
     crash a whole tap run."""
     import time
@@ -106,7 +185,7 @@ def _call(method: str, data: dict | None = None, files: dict | None = None) -> d
                     fh = f[1] if isinstance(f, tuple) else f
                     if hasattr(fh, "seek"):
                         fh.seek(0)
-            r = requests.post(_url(method), data=data, files=files, timeout=300)
+            r = requests.post(_url(method, bot), data=data, files=files, timeout=300)
         except (requests.ConnectionError, requests.Timeout):
             if attempt == 3:
                 raise
@@ -238,10 +317,13 @@ def vary(key: str, options: list[str]) -> str:
     return pick
 
 
-def send(text: str, buttons=None) -> dict:
+def send(text: str, buttons=None, to: str | None = None) -> dict:
     """Send a message. `fmt.Html` text goes out in HTML mode (with a plain-text fallback);
     long text is split into several messages, buttons on the last. buttons=MENU shows the phone keyboard.
     An automatic message identical to one sent in the last few hours is skipped (no nagging)."""
+    if to:
+        with channel(to):
+            return send(text, buttons)
     if not buttons and _is_repeat(text):
         log.info("Skipped a repeat message")
         return {}
@@ -293,24 +375,36 @@ def send_photos(paths: list[str], caption: str = "") -> None:
 
 
 def download(file_id: str, dest: Path) -> Path:
-    info = _call("getFile", {"file_id": file_id})
-    r = requests.get(f"https://api.telegram.org/file/bot{env('TELEGRAM_BOT_TOKEN')}/{info['file_path']}", timeout=300)
+    """A file id only works with the bot that sent or received the file: try the current bot, then the others."""
+    order = [current()] + [b for b in live_bots() if b != current()]
+    for n, bot in enumerate(order):
+        try:
+            with channel(bot):
+                info = _call("getFile", {"file_id": file_id})
+            break
+        except RuntimeError:
+            if n == len(order) - 1:
+                raise
+    r = requests.get(f"https://api.telegram.org/file/bot{env(BOTS[bot])}/{info['file_path']}", timeout=300)
     r.raise_for_status()
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(r.content)
     return dest
 
 
-def _pending_updates(offset: int, wait: int) -> list[dict]:
-    """New updates, oldest first: from the instant-tap relay when it's set up (Telegram then can't be
-    polled), plus the one the tap workflow was started with (env TAP_UPDATE)."""
-    import os
+def _offset_key(bot: str) -> str:
+    return "telegram_offset" if bot == "main" else f"telegram_offset:{bot}"
+
+
+def _pending_updates(offset: int, wait: int, bot: str = "main") -> list[dict]:
+    """New updates for one bot, oldest first: from the instant-tap relay when it's set up (Telegram then can't be
+    polled), plus the one the tap workflow was started with (env TAP_UPDATE). Each bot counts its own update ids."""
     import time
 
     from . import relay
 
     got: list[dict] = []
-    extra = os.environ.get("TAP_UPDATE", "").strip()
+    extra = os.environ.get("TAP_UPDATE", "").strip() if bot == "main" else ""
     if extra:
         try:  # the relay now only sends the update number (the repo is public); the update itself comes below
             u = json.loads(extra)
@@ -321,10 +415,11 @@ def _pending_updates(offset: int, wait: int) -> list[dict]:
     if relay.url():
         if wait:  # the listen loop: pace it instead of long-polling Telegram
             time.sleep(min(wait, 15))
-        got += relay.fetch(offset)
+        got += relay.fetch(offset) if bot == "main" else relay.fetch(offset, bot)
     else:
-        got += _call("getUpdates", {"offset": offset, "timeout": wait,
-                                    "allowed_updates": json.dumps(["message", "callback_query"])})
+        with channel(bot):
+            got += _call("getUpdates", {"offset": offset, "timeout": wait,
+                                        "allowed_updates": json.dumps(["message", "callback_query"])})
     seen, out = set(), []
     fresh_cut = time.time() - 180 if os.environ.get("GITHUB_WORKFLOW") == "Diablo hourly" and relay.url() else 0
     for u in sorted(got, key=lambda x: x.get("update_id", 0)):
@@ -338,11 +433,26 @@ def _pending_updates(offset: int, wait: int) -> list[dict]:
 
 
 def poll(wait: int = 0) -> list[dict]:
-    """Read new taps and messages from the owner. Returns actions for Diablo to run."""
+    """Read new taps and messages from the owner, from every bot. Returns actions for Diablo to run; each
+    action carries the bot it came through ("bot"), so the answer goes back to that chat."""
+    actions: list[dict] = []
+    for n, bot in enumerate(live_bots()):
+        with channel(bot):
+            actions += _poll_bot(bot, wait if n == 0 else 0)
+    return actions
+
+
+def _poll_bot(bot: str, wait: int) -> list[dict]:
     owner = str(env("TELEGRAM_CHAT_ID"))
     with connect() as db:
-        offset = int(kv_get(db, "telegram_offset", "0"))
-    updates = _pending_updates(offset, wait)
+        offset = int(kv_get(db, _offset_key(bot), "0"))
+    try:
+        updates = _pending_updates(offset, wait) if bot == "main" else _pending_updates(offset, wait, bot)
+    except RuntimeError as e:  # a bad Studio/Sales token must not stop the main chat
+        if bot == "main":
+            raise
+        log.warning("Could not read the %s bot: %s", bot, str(e)[:120])
+        return []
     actions, albums = [], {}
     for u in updates:
         offset = max(offset, u["update_id"] + 1)
@@ -399,7 +509,10 @@ def poll(wait: int = 0) -> list[dict]:
     for a in albums.values():
         a["arg"] = seen_text(a.pop("pics"), a.pop("caption"))
     with connect() as db:
-        kv_set(db, "telegram_offset", str(offset))
+        kv_set(db, _offset_key(bot), str(offset))
+    if bot != "main":
+        for a in actions:
+            a["bot"] = bot
     return actions
 
 

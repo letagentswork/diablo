@@ -29,6 +29,8 @@ jobs:
       META_USER_TOKEN: ${{ secrets.META_USER_TOKEN }}
       IG_USER_ID: ${{ secrets.IG_USER_ID }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_STUDIO_TOKEN: ${{ secrets.TELEGRAM_STUDIO_TOKEN }}
+      TELEGRAM_SALES_TOKEN: ${{ secrets.TELEGRAM_SALES_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
       YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}

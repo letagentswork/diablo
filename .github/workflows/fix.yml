@@ -167,6 +167,8 @@ jobs:
         timeout-minutes: 15   # leaves time for 'Save Diablo's memory' before the job limit
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_STUDIO_TOKEN: ${{ secrets.TELEGRAM_STUDIO_TOKEN }}
+          TELEGRAM_SALES_TOKEN: ${{ secrets.TELEGRAM_SALES_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DIABLO_DB_KEY: ${{ secrets.DIABLO_DB_KEY }}
@@ -205,7 +207,7 @@ jobs:
           cp data/diablo.db "$RUNNER_TEMP/keep.db"   # this run's memory (job status, Claude counter): tests must not touch it
           git restore --staged --worktree -- data .github 2>/dev/null || true
           # the tests never get this run's keys (they once messaged Telegram / started a real fix run)
-          OK=0; env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID -u GITHUB_TOKEN -u GITHUB_REPOSITORY -u DIABLO_DB_KEY \
+          OK=0; env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_STUDIO_TOKEN -u TELEGRAM_SALES_TOKEN -u TELEGRAM_CHAT_ID -u GITHUB_TOKEN -u GITHUB_REPOSITORY -u DIABLO_DB_KEY \
             -u COMPANY_GH_TOKEN python -m pytest -q > "$RUNNER_TEMP/tests.log" 2>&1 && OK=1 || tail -30 "$RUNNER_TEMP/tests.log"
           git checkout -- data/ 2>/dev/null; cp "$RUNNER_TEMP/keep.db" data/diablo.db   # back to this run's memory
           SUMMARY="$(cat fix_summary.txt 2>/dev/null || tail -c 600 "$RUNNER_TEMP/coder.log")"; rm -f fix_summary.txt

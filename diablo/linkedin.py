@@ -527,6 +527,7 @@ def make_creative(p: dict) -> dict:
     return p
 
 
+@telegram.via("studio")
 def _send_deck(p: dict, how: bool = False) -> None:
     from . import media
 
@@ -555,6 +556,7 @@ def _card(p: dict) -> fmt.Html:
                     f"{fmt.esc(p['text'])}{extra}\n\n<i>Change it: /li rewrite {p['id']}: what to change</i>")
 
 
+@telegram.via("studio")
 def review(now: datetime | None = None) -> int:
     """Send drafts due for the owner's eyes: today's at once, tomorrow's from 18:00 IST."""
     now = now or datetime.now(IST)
@@ -606,6 +608,7 @@ def skip(pid: str) -> str:
     return f"Skipped {pid}. Nothing goes out for that slot."
 
 
+@telegram.via("studio")
 def set_text(pid: str, text: str, ask: str = "") -> str | fmt.Html:
     """The owner's own words, or a rewrite. Either way the approval is cleared: a new tap is needed."""
     p = get_post(pid)
@@ -654,6 +657,7 @@ def _api_post(text: str) -> dict:
     return li.post(None, text, {})
 
 
+@telegram.via("studio")
 def _manual(p: dict, why: str = "") -> None:
     idn = IDENTITIES[p["identity"]]
     where = ("on your profile" if idn["kind"] == "member"
@@ -669,6 +673,7 @@ def _manual(p: dict, why: str = "") -> None:
     save_post(p)
 
 
+@telegram.via("studio")
 def publish(now: datetime | None = None) -> int:
     """Approved posts whose time has come. Edited after approval -> back to draft. Missed days -> missed."""
     now = now or datetime.now(IST)
@@ -719,6 +724,7 @@ def done(pid: str) -> str:
     return f"🔗 Noted: {pid} is live. Reply to every comment in the first hour if you can (it helps reach)."
 
 
+@telegram.via("studio")
 def token_reminder(now: datetime) -> None:
     left = _token_days_left(now)
     if left is None or not os.environ.get("LINKEDIN_TOKEN"):
@@ -1067,6 +1073,7 @@ def _start(topic: str) -> None:
         run(topic)
 
 
+@telegram.via("sales")
 def tick(now: datetime | None = None) -> str | None:
     """From the 30-minute check. Cheap unless something is due."""
     now = now or datetime.now(IST)
@@ -1223,7 +1230,7 @@ def run(topic: str = "") -> str:
     if topic == "plan":
         msg = plan()
         review()
-        telegram.send(msg)
+        telegram.send(msg, to="studio")
         return msg
     if topic == "prospects":
         msg = find_prospects()

@@ -239,3 +239,25 @@ assert.equal(mod.parseBrain('```json\n{"reply":"hi","action":null}\n```', allowe
 }
 
 console.log("worker tests passed");
+
+// Studio / Sales bots (21 Dec): own webhook path, own update queue, answers through their own token
+{
+  const e = { ...env(), BOT_TOKEN_SALES: "999:sales" };
+  calls = [];
+  const c = ctx();
+  const req = (u) => new Request("https://w.dev/tg/sales", { method: "POST", headers: { "X-Telegram-Bot-Api-Secret-Token": "s3cret" }, body: JSON.stringify(u) });
+  await W.fetch(req({ update_id: 7, callback_query: { id: "cq", from: { id: 42 }, data: "lead:sent:1" } }), e, c);
+  await c.done();
+  assert.ok(calls.some((x) => x.url.includes("/bot999:sales/answerCallbackQuery")));
+  assert.ok(e.TG.m.has("b:sales:00000000000007") && ![...e.TG.m.keys()].some((k) => k.startsWith("u:")));
+  const bearer = { authorization: "Bearer s3cret" };
+  const main = await (await W.fetch(new Request("https://w.dev/updates?after=0", { headers: bearer }), e, ctx())).json();
+  const sales = await (await W.fetch(new Request("https://w.dev/updates?after=7&bot=sales", { headers: bearer }), e, ctx())).json();
+  assert.equal(main.updates.length, 0);
+  assert.equal(sales.updates[0].update_id, 7);
+  // no Sales token: the update is ignored, nothing breaks
+  const e2 = env();
+  assert.equal((await W.fetch(req({ update_id: 8, message: { chat: { id: 42 }, text: "hi" } }), e2, ctx())).status, 200);
+  assert.equal(e2.TG.m.size, 0);
+}
+console.log("bots ok");

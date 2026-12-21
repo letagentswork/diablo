@@ -592,3 +592,18 @@ Owner setup guide (living doc): https://claude.ai/artifact/Vo1F4zVGsgH1dC7Fjrr62
   emailed leads may pass the weekly client share (60) but never the totals. An email opt-out drops it (`drop_emailed`).
   `/now` + phone-menu button "📍 Where I left off" (`diablo/leftoff.py`): open card + last done + counts for asks, WhatsApp
   leads, cold emails and LinkedIn invites, each with a button that brings the card back.
+
+## Three Telegram chats (owner, 21 Dec 2026)
+- Main Diablo bot (`TELEGRAM_BOT_TOKEN`) + **Studio** (`TELEGRAM_STUDIO_TOKEN`, @letagentswork_studio_bot: reels, carousels,
+  style tests, music, LinkedIn post drafts) + **Sales** (`TELEGRAM_SALES_TOKEN`: asks, cold emails, WhatsApp leads, client
+  room, LinkedIn invites, /now). Same owner chat id in all three. No secret, or the bot refuses to send (he hasn't pressed
+  Start: 403/chat not found) -> the message goes to the main chat (`telegram._call`, `_DEAD` for the run, told once kv
+  `tg_dead_told:<bot>`). Without the two secrets everything behaves exactly as before.
+- Routing: `telegram.channel(bot)` / `@telegram.via(bot)` / `send(..., to=)`; inner wins. Taps and commands:
+  `ceo.chat_for` (kind: `SALES_TAPS`, `STUDIO_TAPS`, `li` post words `LI_STUDIO`; else the chat it came from). Jobs:
+  `__main__.JOB_CHAT`. Proactive: decorated ticks (coldmail, outreach, linkedin invites, client room, agency = sales;
+  reel approval/make/post/repost, hook tests, LinkedIn review/publish = studio).
+- Each bot counts its own update ids: kv `telegram_offset` (main) and `telegram_offset:<bot>`; dbmerge keeps the max of
+  every `telegram_offset*`. Worker: webhooks `/tg/studio`, `/tg/sales` (same secret token), queue keys `b:<bot>:<id>`,
+  `/updates?bot=`; bindings `BOT_TOKEN_STUDIO/SALES` only when the secrets exist. A file id only works with its bot:
+  `telegram.download` tries each bot. After adding either secret, run manual job `relay-setup` (sets their webhooks).

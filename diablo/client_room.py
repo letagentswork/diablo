@@ -184,6 +184,7 @@ def _week() -> str:
     return datetime.now(timezone.utc).strftime("%G-W%V")
 
 
+@telegram.via("sales")
 def run(c: dict) -> dict:
     """One client room for a company. Returns {"top": [...], "leads": n} and tells the owner."""
     from . import companies, officers, webtools

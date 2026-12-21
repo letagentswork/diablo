@@ -72,6 +72,7 @@ def _linkedin() -> tuple[list[str], list]:
     return lines, ([[("🤝 Next invite", "li:connect")]] if today < linkedin.DAILY_INVITES else [])
 
 
+@telegram.via("sales")
 def screen() -> str:
     lines, rows = ["<b>📍 Where you left off</b>"], []
     for part in (_asks, _leads, _mail, _linkedin):

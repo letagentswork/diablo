@@ -312,6 +312,7 @@ def next_follow_up(now: datetime | None = None) -> str:
     return ""
 
 
+@telegram.via("sales")
 def tick(now: datetime | None = None) -> str:
     """Once a day (after 10:00 IST): follow-up reminders for leads he messaged with no answer yet."""
     now = now or datetime.now(timezone.utc)

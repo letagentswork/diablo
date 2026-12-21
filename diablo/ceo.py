@@ -140,6 +140,7 @@ def _once(key: str, period: str) -> bool:
         return True
 
 
+@telegram.via("studio")
 def send_for_approval(reel_id: int) -> None:
     with connect() as db:
         r = db.execute("SELECT * FROM reels WHERE id=?", (reel_id,)).fetchone()
@@ -430,6 +431,7 @@ def _make_slot(slot: dict, ctx: dict) -> str | None:
         return f"{slot['format']}: {e}"
 
 
+@telegram.via("studio")
 def retry_slots() -> list[str]:
     """Hourly: retry ONE calendar slot that failed earlier today and whose time hasn't passed.
     Only slots with a recorded failed try, so the hourly run never makes fresh slots before the 06:00 run."""
@@ -566,6 +568,7 @@ MAX_REELS_DAY = 4  # any 24 hours; a backlog clears slowly instead of looking li
 POST_TRIES = 3  # Instagram rejecting the same reel this many times: give up on it so the reels behind it still go out
 
 
+@telegram.via("studio")
 def _post_due_reel(force: bool = False) -> str | None:
     """Post the first due approved reel. A reel Instagram keeps rejecting is set aside ('post_failed') after
     POST_TRIES failed attempts (kv post_tries:<id>), the owner is told once, and the next due reel goes instead."""
@@ -723,14 +726,33 @@ def status_text() -> str:
 def handle_action(a: dict, done: list) -> None:
     """One Telegram tap or command from the owner. A failure is contained: the taps after it in the same batch
     still run (poll() has already marked them read, so an exception here used to lose them)."""
-    try:
-        _handle_action(a, done)
-    except Exception as e:  # noqa: BLE001
-        log.exception("Tap %s failed", a.get("type"))
+    with telegram.channel(chat_for(a)):
         try:
-            telegram.send(f"⚠️ That didn't work ({type(e).__name__}). Please tap it or send it again.")
-        except Exception:  # noqa: BLE001 - Telegram itself is down; the log has it
-            pass
+            _handle_action(a, done)
+        except Exception as e:  # noqa: BLE001
+            log.exception("Tap %s failed", a.get("type"))
+            try:
+                telegram.send(f"⚠️ That didn't work ({type(e).__name__}). Please tap it or send it again.")
+            except Exception:  # noqa: BLE001 - Telegram itself is down; the log has it
+                pass
+
+
+# Three chats (owner, 21 Dec): a tap or command answers in the chat its kind belongs to, else where it came from.
+SALES_TAPS = {"mail", "cm", "lead", "leads", "now", "agency", "clients"}
+STUDIO_TAPS = {"approve", "reject", "xapprove", "xreject", "make", "post", "repost", "repost_no", "reel_lab",
+               "voices", "style", "vo", "reelbuild"}
+LI_STUDIO = {"ok", "okall", "skip", "done", "edit", "rewrite", "plan", "pages", "profile", "personal"}
+
+
+def chat_for(a: dict) -> str:
+    t = a.get("type")
+    if t == "li":
+        return "studio" if str(a.get("arg") or "").split(":")[0].split(" ")[0].lower() in LI_STUDIO else "sales"
+    if t in SALES_TAPS:
+        return "sales"
+    if t in STUDIO_TAPS:
+        return "studio"
+    return a.get("bot") or "main"
 
 
 def _handle_action(a: dict, done: list) -> None:
@@ -971,6 +993,7 @@ def listen(minutes: float = 8) -> dict:
     return {"handled": done}
 
 
+@telegram.via("studio")
 def make_next() -> bool:
     """Make the next reel on the /make queue and send it for approval. True when one was made."""
     with connect() as db:
@@ -1007,6 +1030,7 @@ def start_make_now() -> bool:
         return False
 
 
+@telegram.via("studio")
 def _offer_repost() -> None:
     """Once (8 Dec 2026): reels that failed only because of the old video format get a one-tap retry."""
     with connect() as db:
@@ -1126,7 +1150,9 @@ def hourly() -> dict:
     sync_sheet()
 
     try:  # weekly: sends-per-reach note + a hook test offered for his tap (13 Dec)
-        if hooktest.tick():
+        with telegram.channel("studio"):
+            hooktest_on = hooktest.tick()
+        if hooktest_on:
             done.append("hooktest")
     except Exception as e:  # noqa: BLE001
         log.warning("Hook test offer failed: %s", e)
@@ -1137,7 +1163,7 @@ def hourly() -> dict:
     for pid in parents:
         res = hooktest.evaluate(pid)
         if res.get("status") == "winner":
-            telegram.send(f"🏆 Hook test for reel #{pid}: \"{res['winner']['hook']}\" won.\n{res['lesson']}\n"
+            telegram.send(to="studio", text=f"🏆 Hook test for reel #{pid}: \"{res['winner']['hook']}\" won.\n{res['lesson']}\n"
                           + res.get("action_for_you", ""))
     return {"handled": done}
 

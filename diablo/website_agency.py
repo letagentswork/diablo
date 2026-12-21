@@ -190,6 +190,7 @@ def due(now: datetime | None = None) -> bool:
     return now.weekday() == 0 and now.hour >= 10 and week != now.strftime("%G-W%V")
 
 
+@telegram.via("sales")
 def tick(force: bool = False) -> str | None:
     if not force and not due():
         return None
