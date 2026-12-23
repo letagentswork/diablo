@@ -261,3 +261,6 @@ console.log("worker tests passed");
   assert.equal(e2.TG.m.size, 0);
 }
 console.log("bots ok");
+assert.equal(mod.leadReply("Ravi Kumar replied on LinkedIn: send me your rates").arg, "reply:Ravi Kumar replied on LinkedIn: send me your rates");
+assert.equal(mod.leadReply("post something on LinkedIn today"), null);
+console.log("linkedin replies ok");

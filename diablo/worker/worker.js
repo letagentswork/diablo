@@ -150,7 +150,9 @@ export function leadReply(text) {
   if (/^\s*\//.test(t)) return null;
   const said = /\b(they|he|she|client|customer|lead|hotel|owner)\b[^.!?\n]{0,60}\b(replied|answered|responded|asked|asking|wants?|said|says|interested)\b/i.test(t);
   const chat = /whats\s?app/i.test(t) && /\b(chat|conversation|repl(y|ied)|message)\b/i.test(t) && /picture|image|screenshot/i.test(t);
-  return said || chat ? {cmd: "/lead", arg: ("reply:" + t.replace(/\s+/g, " ").trim()).slice(0, 1200)} : null;
+  // 21 Dec: "Ravi Kumar replied on LinkedIn: ..." (a reply to his connection note)
+  const li = /linked\s?in/i.test(t) && /\b(repl(y|ied|ies)|answered|responded|said|says|wrote|asked|messaged)\b/i.test(t);
+  return said || chat || li ? {cmd: "/lead", arg: ("reply:" + t.replace(/\s+/g, " ").trim()).slice(0, 1200)} : null;
 }
 
 // A LinkedIn ask is open and he sends its points (19 Dec: the brain passed only the email address on and lost them).
@@ -232,7 +234,10 @@ export async function chat(env, text, {updateId = null} = {}) {
     const allowed = (brief.actions || []).map((a) => a.cmd);
     const prompt = buildPrompt(brief, history.slice(-16), notes, text);
     const pts = allowed.includes("/mail") ? askPoints(text, brief.text) : null;  // his points go as written, no brain
+    // a LinkedIn reply goes to the answer writer as he wrote it, no brain (21 Dec)
+    const liRep = !pts && allowed.includes("/lead") && /linked\s?in/i.test(text) ? leadReply(text) : null;
     out = pts ? {reply: "Got your points. Writing the email now; it comes for your OK.", action: pts, remember: null, title: null}
+      : liRep ? {reply: "Got it. Writing your answer to them now.", action: liRep, remember: null, title: null}
       : parseBrain(await think(env, prompt, brief), allowed);
     if (brokenPromise(out)) {  // once: pick the command that does it, or say plainly it can't be done yet
       const again = parseBrain(await think(env, prompt + "\n\nYOUR LAST DRAFT promised work but had NO action: \"" +

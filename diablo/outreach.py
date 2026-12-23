@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 
 from . import db, fmt, telegram
@@ -370,8 +371,9 @@ def _find(text: str) -> dict | None:
     """Which lead his words are about: a name in them, else the one he just marked as replied (48 h)."""
     with db.connect() as c:
         ledger.ensure_tables(c)
-        rows = [dict(r) for r in c.execute(f"SELECT * FROM leads WHERE agent=? AND stage IN ({','.join('?' * len(MESSAGED))})"
-                                           " ORDER BY updated_at DESC", (AGENT, *MESSAGED))]
+        rows = [dict(r) for r in c.execute(f"SELECT * FROM leads WHERE agent=? AND (stage IN ({','.join('?' * len(MESSAGED))})"
+                                           " OR stage='new' AND company='LinkedIn') ORDER BY updated_at DESC",
+                                           (AGENT, *MESSAGED))]
         mark = json.loads(db.kv_get(c, "lead_reply") or "{}")
     low = " ".join(text.lower().split())
     for x in rows:
@@ -433,16 +435,60 @@ def _details(name: str, co: str) -> str:
             f"Shall I show you a free demo and share pricing?")
 
 
+_CO_WORDS = {"socialhouse": ("social house", "socialhouse"), "stay": ("stayedge", "stay edge"),
+             "snout": ("snoutsync", "snout sync"), "offdefault": ("offdefault", "off default")}
+_NOT_NAMES = {"he", "she", "they", "lead", "client", "customer", "someone", "somebody", "person", "guy", "owner", "i", "we"}
+
+
+def _li_lead(name: str, co: str, profile: str, note: str = "", why: str = "") -> dict:
+    """A person he reached on LinkedIn who answered: a lead (already messaged), so the answer flow works."""
+    d = {"co": co, "li": profile, "msg": note, "why": why, "sent_at": datetime.now(timezone.utc).date().isoformat()}
+    lid = ledger.upsert_lead(AGENT, co, profile, name=name, contact="", company="LinkedIn", detail=json.dumps(d),
+                             stage="contacted")
+    with db.connect() as c:
+        return dict(c.execute("SELECT * FROM leads WHERE id=?", (lid,)).fetchone())
+
+
+def _from_linkedin(text: str) -> dict | None:
+    """21 Dec owner: "I sent requests with notes and got replies". One of Diablo's LinkedIn cards (by name), or anyone
+    he names with LinkedIn in his words ("Ravi Kumar replied on LinkedIn: ...") becomes a lead."""
+    from . import linkedin
+
+    low = " ".join(text.lower().split())
+    for pr in linkedin.prospects():
+        words = str(pr.get("name") or "").lower().split()
+        if pr.get("profile") and (len(words) > 1 and " ".join(words[:2]) in low
+                                  or len(words) == 1 and len(words[0]) > 4 and words[0] in low):
+            linkedin._put(f"li:prospect:{pr['id']}", {**pr, "status": "accepted"})  # no more "who accepted?" for them
+            return _li_lead(pr["name"], pr.get("for") or "offdefault", pr["profile"], pr.get("note") or "",
+                            pr.get("why_buy") or "")
+    if not re.search(r"linked\s?in", text, re.I):
+        return None
+    m = next((m for m in re.finditer(r"\b([A-Z][\w.'-]+(?: [A-Z][\w.'-]+){0,2})\s+(?:has\s+)?(?:replied|answered|"
+                                     r"responded|said|says|wrote|asked|messaged|accepted)\b", text)
+              if m.group(1).split()[0].lower() not in _NOT_NAMES), None)
+    if not m:
+        return None
+    name = m.group(1).strip()
+    url = re.search(r"https?://(?:[\w-]+\.)?linkedin\.com/in/[\w%.-]+/?", text)
+    co = next((cid for cid, words in _CO_WORDS.items() if any(w in low for w in words)), "offdefault")
+    profile = url.group(0) if url else ("https://www.linkedin.com/search/results/people/?keywords="
+                                        + name.replace(" ", "%20"))
+    return _li_lead(name, co, profile)
+
+
 def reply(text: str) -> str:
     """/lead reply:<what they said> (his words, their words, or what a chat screenshot shows)."""
-    x = _find(text)
+    x = _find(text) or _from_linkedin(text)
     if x:
         return answer(x, text)
     recent = waiting()[:3]
     if len(recent) == 1 and not _answered(recent[0]):  # the only open question: it's that one (its name is on the card)
         return answer(recent[0], text)
     if not recent:
-        return "💬 Which lead is that? Send it as: /lead reply:<their name> said <their words>"
+        return ("💬 Which lead is that? Send it as: /lead reply:<their name> said <their words>\n"
+                "From LinkedIn? Say so: \"Ravi Kumar replied on LinkedIn: <their words>\" (add their profile link if "
+                "you have it, and the company if it's not OFFDEFAULT).")
     telegram.send("💬 Which lead is that?", buttons=[[(x["name"][:40], f"lead:details:{x['id']}")] for x in recent])
     return ""
 

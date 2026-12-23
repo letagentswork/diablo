@@ -240,3 +240,27 @@ def test_later_chat_is_not_taken_as_an_answered_leads_reply(sent, monkeypatch):
     n = outreach._get(int(lid))["detail"]
     outreach.command("reply:they said the reel looks good")
     assert "Which lead is that?" in sent[-1][0] and outreach._get(int(lid))["detail"] == n
+
+
+def test_a_reply_to_his_linkedin_note_becomes_a_lead_with_an_answer(sent, monkeypatch):
+    """21 Dec: "I sent some requests with notes and got some replies, how can I tell that to Diablo?" Made-up people."""
+    from diablo import linkedin, llm
+
+    monkeypatch.setattr(llm, "ask_json", lambda p, **k: {"declined": False, "message":
+        "Thanks for getting back to me! Happy to share how we'd set this up for you. Would a short call this week work?"})
+    linkedin._put("li:prospect:p1", {"id": "p1", "name": "Priya Testnair", "for": "stay", "status": "contacted",
+                                     "profile": "https://www.linkedin.com/in/priya-test", "note": "Hi Priya, loved your post"})
+    assert outreach.command("reply:Priya Testnair replied: interested, tell me more") == ""
+    text, buttons = sent[-1]
+    assert "Priya Testnair" in text and buttons[0][0][1] == "https://www.linkedin.com/in/priya-test"
+    assert linkedin._get("li:prospect:p1")["status"] == "accepted"
+    # someone he reached himself: his words name them and say LinkedIn
+    outreach.command("reply:Ravi Testkumar replied on LinkedIn for Social House: send me details")
+    lead = next(x for x in outreach.waiting() if x["name"] == "Ravi Testkumar")
+    assert lead["kind"] == "socialhouse" and lead["company"] == "LinkedIn" and lead["stage"] == "replied"
+    assert "search/results/people" in sent[-1][1][0][0][1]
+    # no name: he is asked which one, never given a new lead
+    sent.clear()
+    with dbmod.connect() as c:
+        c.execute("UPDATE leads SET stage='won'")
+    assert "Which lead" in outreach.command("reply:He replied on LinkedIn: ok")

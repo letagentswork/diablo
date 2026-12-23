@@ -607,3 +607,8 @@ Owner setup guide (living doc): https://claude.ai/artifact/Vo1F4zVGsgH1dC7Fjrr62
   every `telegram_offset*`. Worker: webhooks `/tg/studio`, `/tg/sales` (same secret token), queue keys `b:<bot>:<id>`,
   `/updates?bot=`; bindings `BOT_TOKEN_STUDIO/SALES` only when the secrets exist. A file id only works with its bot:
   `telegram.download` tries each bot. After adding either secret, run manual job `relay-setup` (sets their webhooks).
+- **Replies to his LinkedIn notes (owner, 23 Dec)**: he says "<Name> replied on LinkedIn: <their words>" in any chat. worker.js
+  sends any LinkedIn + replied/said/asked message straight to `/lead reply:` (no brain); `outreach.reply` matches a Diablo
+  LinkedIn card by name (prospect -> accepted) or makes a lead from the name he gives (company from his words, default
+  OFFDEFAULT; profile link if pasted, else a people search) and writes his answer with an Open LinkedIn button.
+  Accepted (stage new) LinkedIn leads are matched too.
