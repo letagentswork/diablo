@@ -264,3 +264,11 @@ console.log("bots ok");
 assert.equal(mod.leadReply("Ravi Kumar replied on LinkedIn: send me your rates").arg, "reply:Ravi Kumar replied on LinkedIn: send me your rates");
 assert.equal(mod.leadReply("post something on LinkedIn today"), null);
 console.log("linkedin replies ok");
+{
+  const paste = "Meera Rao\n10:32 AM\nThanks for connecting!\nSanjay Stephen\n10:40 AM\nHappy to help";
+  assert.ok(mod.liChat(paste).arg.startsWith("reply:Meera Rao\n10:32 AM"));
+  assert.ok(mod.liChat("I sent you 1 image.\n[What his picture shows: a LinkedIn chat where Ravi asked for pricing]"));
+  assert.equal(mod.liChat("write a LinkedIn post about our new app"), null);
+  assert.equal(mod.liChat("/lead list"), null);
+}
+console.log("linkedin chats ok");

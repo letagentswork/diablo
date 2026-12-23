@@ -462,13 +462,13 @@ def _from_linkedin(text: str) -> dict | None:
             linkedin._put(f"li:prospect:{pr['id']}", {**pr, "status": "accepted"})  # no more "who accepted?" for them
             return _li_lead(pr["name"], pr.get("for") or "offdefault", pr["profile"], pr.get("note") or "",
                             pr.get("why_buy") or "")
-    if not re.search(r"linked\s?in", text, re.I):
+    if not _li_chat(text):
         return None
     m = next((m for m in re.finditer(r"\b([A-Z][\w.'-]+(?: [A-Z][\w.'-]+){0,2})\s+(?:has\s+)?(?:replied|answered|"
                                      r"responded|said|says|wrote|asked|messaged|accepted)\b", text)
               if m.group(1).split()[0].lower() not in _NOT_NAMES), None)
     if not m:
-        return None
+        return _li_extract(text)
     name = m.group(1).strip()
     url = re.search(r"https?://(?:[\w-]+\.)?linkedin\.com/in/[\w%.-]+/?", text)
     co = next((cid for cid, words in _CO_WORDS.items() if any(w in low for w in words)), "offdefault")
@@ -477,11 +477,48 @@ def _from_linkedin(text: str) -> dict | None:
     return _li_lead(name, co, profile)
 
 
+def _li_chat(text: str) -> bool:
+    """LinkedIn in his words, or a pasted LinkedIn chat (its "View X's profile" line or time stamps on their own lines)."""
+    return bool(re.search(r"linked\s?in|sent the following messages?|view [^\n]{2,40}['’]s profile", text, re.I)
+                or len(re.findall(r"^\s*\d{1,2}:\d{2}\s?(?:am|pm)?\s*$", text, re.I | re.M)) >= 2)
+
+
+LI_EXTRACT = """This is a LinkedIn conversation between Sanjay Stephen (the owner) and one other person: pasted text, or what a
+screenshot of it shows, maybe with a note from Sanjay.
+Return JSON {{"name": the OTHER person's full name exactly as written (never Sanjay's; "" if no name is written),
+"company": "offdefault" | "socialhouse" | "stay" | "snout" | "" (only if the text says which of these it is about),
+"profile": their linkedin.com/in/ link if written, else ""}}.
+TEXT:
+{text}"""
+
+
+def _li_extract(text: str) -> dict | None:
+    """A pasted chat or a screenshot: the model reads who the other person is; the name must be in the text."""
+    from . import llm
+
+    try:
+        out = llm.ask_json(LI_EXTRACT.format(text=text[-3000:]), max_tokens=200)
+    except Exception as e:  # noqa: BLE001 - brains busy: he is asked for the name instead
+        log.warning("LinkedIn chat read failed: %s", type(e).__name__)
+        return None
+    name = " ".join(str(out.get("name") or "").split())[:60]
+    if len(name) < 3 or name.lower() not in text.lower() or name.lower().startswith("sanjay"):
+        return None
+    co = str(out.get("company") or "")
+    co = co if co in _CO_WORDS else "offdefault"
+    url = str(out.get("profile") or "")
+    profile = url if re.match(r"https?://(?:[\w-]+\.)?linkedin\.com/in/", url) and url in text else \
+        "https://www.linkedin.com/search/results/people/?keywords=" + name.replace(" ", "%20")
+    return _li_lead(name, co, profile)
+
+
 def reply(text: str) -> str:
-    """/lead reply:<what they said> (his words, their words, or what a chat screenshot shows)."""
+    """/lead reply:<what they said> (his words, their words, a pasted chat, or what a chat screenshot shows)."""
     x = _find(text) or _from_linkedin(text)
     if x:
         return answer(x, text)
+    if _li_chat(text):  # a LinkedIn chat whose person we couldn't tell: never pin it on another lead
+        return "💬 Who is this chat with? Send their name, e.g. \"Ravi Kumar replied on LinkedIn\", and I'll write your answer."
     recent = waiting()[:3]
     if len(recent) == 1 and not _answered(recent[0]):  # the only open question: it's that one (its name is on the card)
         return answer(recent[0], text)

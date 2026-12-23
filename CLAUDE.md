@@ -612,3 +612,7 @@ Owner setup guide (living doc): https://claude.ai/artifact/Vo1F4zVGsgH1dC7Fjrr62
   LinkedIn card by name (prospect -> accepted) or makes a lead from the name he gives (company from his words, default
   OFFDEFAULT; profile link if pasted, else a people search) and writes his answer with an Open LinkedIn button.
   Accepted (stage new) LinkedIn leads are matched too.
+  Also a whole pasted LinkedIn chat (worker `liChat`: "View X's profile", "sent the following message", or 2+ time-stamp
+  lines) and chat screenshots (the picture description, SEE asks for app + every message with its sender): `_li_extract`
+  asks the model who the other person is; the name must be in the text and not Sanjay's. Unknown -> "Who is this chat
+  with?", never pinned on another lead.

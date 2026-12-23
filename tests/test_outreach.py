@@ -263,4 +263,27 @@ def test_a_reply_to_his_linkedin_note_becomes_a_lead_with_an_answer(sent, monkey
     sent.clear()
     with dbmod.connect() as c:
         c.execute("UPDATE leads SET stage='won'")
-    assert "Which lead" in outreach.command("reply:He replied on LinkedIn: ok")
+    assert "Who is this chat with" in outreach.command("reply:He replied on LinkedIn: ok")
+
+
+def test_a_pasted_linkedin_chat_or_screenshot_is_read_for_the_person(sent, monkeypatch):
+    """23 Dec: "Can I just copy paste the whole chat or send a screenshot?" Made-up people."""
+    from diablo import llm
+
+    def fake(p, **k):
+        if "OTHER person" in p:  # reading who the chat is with
+            return {"name": "Meera Testrao" if "Meera" in p else "Invented Person", "company": "socialhouse", "profile": ""}
+        return {"declined": False, "message": "Thanks Meera! Happy to walk you through it. Would a short call on Friday work?"}
+
+    monkeypatch.setattr(llm, "ask_json", fake)
+    paste = ("Meera Testrao\n10:32 AM\nThanks for connecting! We need help with our Instagram.\n"
+             "Sanjay Stephen\n10:40 AM\nHappy to help, what are you looking for?\nMeera Testrao\n11:02 AM\n"
+             "Mostly reels and ads, what would it cost?")
+    outreach.command("reply:" + paste)
+    lead = next(x for x in outreach.waiting() if x["name"] == "Meera Testrao")
+    assert lead["kind"] == "socialhouse" and "Meera" in sent[-1][0]
+    # a screenshot arrives as his caption + what the picture shows; a name the model made up is refused
+    sent.clear()
+    shot = "[What his picture shows: a LinkedIn messaging screen. Someone wrote: sounds good, call me tomorrow]"
+    assert "Who is this chat with" in outreach.command("reply:" + shot)
+    assert not any(x["name"] == "Invented Person" for x in outreach.waiting())

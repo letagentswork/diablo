@@ -525,8 +525,8 @@ def _picture(m: dict) -> str:
 
 
 SEE = ("The owner (Sanjay) sent you {n} image(s) on Telegram{cap}. Describe what each shows, copying any text, "
-       "numbers, names and error messages exactly, and say what he most likely wants done with it. Plain text, "
-       "under 250 words.")
+       "numbers, names and error messages exactly, and say what he most likely wants done with it. A chat screenshot "
+       "(LinkedIn, WhatsApp, email): name the app and copy every message with who sent it. Plain text, under 250 words.")
 
 
 def seen_text(file_ids: list[str], caption: str = "") -> str:
