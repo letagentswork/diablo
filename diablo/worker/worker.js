@@ -157,11 +157,16 @@ export function leadReply(text) {
 
 // 23 Dec: a whole LinkedIn chat pasted in, or a screenshot's description, or "<name> replied on LinkedIn: ...":
 // it all goes to the answer writer as written (newlines kept, the newest part if it is long).
+export function liPaste(text) {
+  const t = String(text || "");
+  const times = (t.match(/^\s*\d{1,2}:\d{2}\s?(am|pm)?\s*$/gim) || []).length;
+  return !/^\s*\//.test(t) && (/sent the following messages?|view [^\n]{2,40}['’]s profile|\b\d(st|nd|rd|th) degree connection/i.test(t) || times >= 2);
+}
+
 export function liChat(text) {
   const t = String(text || "");
   if (/^\s*\//.test(t)) return null;
-  const times = (t.match(/^\s*\d{1,2}:\d{2}\s?(am|pm)?\s*$/gim) || []).length;
-  const paste = /sent the following messages?|view [^\n]{2,40}['’]s profile/i.test(t) || times >= 2;
+  const paste = liPaste(t);
   const li = /linked\s?in/i.test(t) && /\b(repl\w*|answer\w*|respond\w*|said|says|wrote|asked|messag\w*|conversation|chat)\b/i.test(t);
   return paste || li ? {cmd: "/lead", arg: "reply:" + t.trim().slice(-3000)} : null;
 }
@@ -171,7 +176,7 @@ export function askPoints(text, briefText) {
   const t = String(text || "");
   if (!String(briefText || "").includes("OPEN ASK POINTS") || /^\s*\//.test(t)) return null;
   const long = t.split(/\n/).filter((l) => l.trim()).length >= 3 || t.split(/\s+/).length >= 25;
-  return long || /[\w.+-]+@[\w-]+\.[\w.]+/.test(t) ? {cmd: "/mail", arg: ("points " + t.trim()).slice(0, 1500)} : null;
+  return long || /[\w.+-]+@[\w-]+\.[\w.]+/.test(t) ? {cmd: "/mail", arg: ("points " + t.trim()).slice(0, 3800)} : null;
 }
 
 export function brokenPromise(out) {
@@ -244,7 +249,8 @@ export async function chat(env, text, {updateId = null} = {}) {
   try {
     const allowed = (brief.actions || []).map((a) => a.cmd);
     const prompt = buildPrompt(brief, history.slice(-16), notes, text);
-    const pts = allowed.includes("/mail") ? askPoints(text, brief.text) : null;  // his points go as written, no brain
+    // a pasted LinkedIn chat is never an ask's points (23 Dec: Amit's chat landed in Bharat's points)
+    const pts = allowed.includes("/mail") && !liPaste(text) ? askPoints(text, brief.text) : null;  // his points go as written, no brain
     // a LinkedIn reply goes to the answer writer as he wrote it, no brain (21 Dec)
     const liRep = !pts && allowed.includes("/lead") ? liChat(text) : null;
     out = pts ? {reply: "Got your points. Writing the email now; it comes for your OK.", action: pts, remember: null, title: null}

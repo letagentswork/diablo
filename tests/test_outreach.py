@@ -287,3 +287,36 @@ def test_a_pasted_linkedin_chat_or_screenshot_is_read_for_the_person(sent, monke
     shot = "[What his picture shows: a LinkedIn messaging screen. Someone wrote: sounds good, call me tomorrow]"
     assert "Who is this chat with" in outreach.command("reply:" + shot)
     assert not any(x["name"] == "Invented Person" for x in outreach.waiting())
+
+
+def test_a_pasted_chat_never_lands_in_an_open_posts_points(sent, monkeypatch):
+    """23 Dec: Amit's pasted LinkedIn chat was added to Bharat's email points. Made-up people."""
+    from diablo import asks, llm
+
+    monkeypatch.setattr(llm, "ask_json", lambda p, **k: {"name": "Amit Testpathi", "company": "sol", "profile": ""}
+                        if "OTHER person" in p else {"declined": False, "message": "Thanks Amit, happy to share notes. "
+                                                     "Would a short call next week suit you?"})
+    asks.save({"id": "b1", "name": "Bharat Testsolanki", "co": "offdefault", "status": "points", "post": "https://x/p",
+               "points": "- Address Bharat\n- Ke\nAmit Testpathi (He/Him)\n1st degree connection\nBuilding a fund",
+               "asked_at": "2026-12-23T10:00:00", "text": "", "need": "an app", "profile": "https://x/in/b"})
+    paste = "Amit Testpathi (He/Him)\n1st degree connection\nSanjay Stephen sent the following message at 6:30 PM\nHi Amit"
+    asks.points(paste)
+    assert asks.get("b1")["points"].endswith("Amit Testpathi (He/Him)\n1st degree connection\nBuilding a fund")  # untouched
+    assert any(x["name"] == "Amit Testpathi" and x["kind"] == "sol" for x in outreach.waiting())
+    asks.points("- one more point")  # his next points: the old paste is cut out first
+    assert asks.get("b1")["points"] == "- Address Bharat\n- Ke\n- one more point"
+
+
+def test_a_chat_with_diablos_own_note_keeps_that_cards_company(sent, monkeypatch):
+    """23 Dec owner: "since Diablo gave me the opening message, it should also know which company the lead is for"."""
+    from diablo import linkedin, llm
+
+    monkeypatch.setattr(llm, "ask_json", lambda p, **k: {"declined": False, "message":
+                        "Thanks for replying! Happy to share notes on what we're building. Would a short call suit you?"})
+    note = "Hi Amit, saw your post about the impact fund writing cheques for tech founders. Would love to connect."
+    linkedin._put("li:prospect:s1", {"id": "s1", "name": "A. V. Testpathi", "for": "sol", "status": "contacted",
+                                     "profile": "https://www.linkedin.com/in/avt", "note": note})
+    paste = f"You sent the following message at 6:30 PM\\n{note}\\nThey sent the following message at 7:02 PM\\nSure, let's talk"
+    outreach.command("reply:" + paste)
+    lead = next(x for x in outreach.waiting() if x["name"] == "A. V. Testpathi")
+    assert lead["kind"] == "sol" and linkedin._get("li:prospect:s1")["status"] == "accepted"

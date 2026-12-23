@@ -272,3 +272,6 @@ console.log("linkedin replies ok");
   assert.equal(mod.liChat("/lead list"), null);
 }
 console.log("linkedin chats ok");
+assert.ok(mod.liPaste("Amit T (He/Him)\n1st degree connection\nBuilding a fund\nSanjay Stephen sent the following message at 6:30 PM"));
+assert.equal(mod.liPaste("- Address Bharat directly.\n- Reference his LinkedIn post\n- Offer end-to-end ownership"), false);
+console.log("paste vs points ok");

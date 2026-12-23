@@ -616,3 +616,8 @@ Owner setup guide (living doc): https://claude.ai/artifact/Vo1F4zVGsgH1dC7Fjrr62
   lines) and chat screenshots (the picture description, SEE asks for app + every message with its sender): `_li_extract`
   asks the model who the other person is; the name must be in the text and not Sanjay's. Unknown -> "Who is this chat
   with?", never pinned on another lead.
+  23 Dec: his pasted chat with an investor went into the open ask's points (askPoints ran first). Now a LinkedIn paste
+  (`liPaste`: degree line, "sent the following message", profile line, time stamps) never counts as points (worker and
+  `asks.points` -> `outreach.reply`), `asks.drop_chat` cuts an earlier paste out of saved points, askPoints keeps up to
+  3800 chars (was 1500: his long points were cut). `ANSWER` handles partners/investors (no pitch); company `sol`. A chat that holds the opening note Diablo wrote (first 60
+  chars of `note`) matches that card even if the name differs, so the card's company (`for`) is kept.

@@ -339,7 +339,8 @@ def tick(now: datetime | None = None) -> str:
 
 # ---------------------------------------------------------------- they answered
 
-ANSWER = """You help {owner} answer a potential client in a chat. He works for {co_name}.
+ANSWER = """You help {owner} answer someone in a chat: a potential client, or a partner or investor if the chat
+shows that (then no sales pitch and no demo offer: answer them and suggest a short call). He works for {co_name}.
 WHAT {co_name} DOES (the only facts you may use):
 {kb}
 HIS FIRST MESSAGE TO THEM: {first}
@@ -436,7 +437,7 @@ def _details(name: str, co: str) -> str:
 
 
 _CO_WORDS = {"socialhouse": ("social house", "socialhouse"), "stay": ("stayedge", "stay edge"),
-             "snout": ("snoutsync", "snout sync"), "offdefault": ("offdefault", "off default")}
+             "snout": ("snoutsync", "snout sync"), "sol": ("sol ventures",), "offdefault": ("offdefault", "off default")}
 _NOT_NAMES = {"he", "she", "they", "lead", "client", "customer", "someone", "somebody", "person", "guy", "owner", "i", "we"}
 
 
@@ -457,8 +458,10 @@ def _from_linkedin(text: str) -> dict | None:
     low = " ".join(text.lower().split())
     for pr in linkedin.prospects():
         words = str(pr.get("name") or "").lower().split()
+        note = " ".join(str(pr.get("note") or "").lower().split())[:60]  # the opening note Diablo wrote for him
         if pr.get("profile") and (len(words) > 1 and " ".join(words[:2]) in low
-                                  or len(words) == 1 and len(words[0]) > 4 and words[0] in low):
+                                  or len(words) == 1 and len(words[0]) > 4 and words[0] in low
+                                  or len(note) >= 30 and note in low):
             linkedin._put(f"li:prospect:{pr['id']}", {**pr, "status": "accepted"})  # no more "who accepted?" for them
             return _li_lead(pr["name"], pr.get("for") or "offdefault", pr["profile"], pr.get("note") or "",
                             pr.get("why_buy") or "")
@@ -477,6 +480,13 @@ def _from_linkedin(text: str) -> dict | None:
     return _li_lead(name, co, profile)
 
 
+def li_paste(text: str) -> bool:
+    """A pasted LinkedIn chat (not just the word LinkedIn): its header lines or time stamps on their own lines."""
+    return bool(re.search(r"sent the following messages?|view [^\n]{2,40}['’]s profile|\b\d(?:st|nd|rd|th) degree "
+                          r"connection", text, re.I)
+                or len(re.findall(r"^\s*\d{1,2}:\d{2}\s?(?:am|pm)?\s*$", text, re.I | re.M)) >= 2)
+
+
 def _li_chat(text: str) -> bool:
     """LinkedIn in his words, or a pasted LinkedIn chat (its "View X's profile" line or time stamps on their own lines)."""
     return bool(re.search(r"linked\s?in|sent the following messages?|view [^\n]{2,40}['’]s profile", text, re.I)
@@ -486,7 +496,8 @@ def _li_chat(text: str) -> bool:
 LI_EXTRACT = """This is a LinkedIn conversation between Sanjay Stephen (the owner) and one other person: pasted text, or what a
 screenshot of it shows, maybe with a note from Sanjay.
 Return JSON {{"name": the OTHER person's full name exactly as written (never Sanjay's; "" if no name is written),
-"company": "offdefault" | "socialhouse" | "stay" | "snout" | "" (only if the text says which of these it is about),
+"company": "offdefault" | "socialhouse" | "stay" | "snout" | "sol" | "" (only if the text says which of these it is
+about; "sol" = SOL Ventures, his holding company, e.g. investors or funding),
 "profile": their linkedin.com/in/ link if written, else ""}}.
 TEXT:
 {text}"""

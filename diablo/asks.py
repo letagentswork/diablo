@@ -210,13 +210,25 @@ def tap(kind: str, aid: str) -> str:
             "you want one in." + ("" if x.get("email") else " Add their email address from the post too."))
 
 
+def drop_chat(pts: str) -> str:
+    """Cut a pasted LinkedIn chat out of saved points (23 Dec: Amit's chat was added to Bharat's points)."""
+    m = re.search(r"^[^\n]*\n[^\n]*\b\d(?:st|nd|rd|th) degree connection|^[^\n]*sent the following messages?",
+                  pts, re.I | re.M)
+    return pts[:m.start()].rstrip() if m else pts
+
+
 def points(words: str) -> str | fmt.Html:
     """His points (and maybe the address) -> the email draft, waiting for his ✅ in the cold email desk."""
     from . import qc
 
+    from . import outreach
+
+    if outreach.li_paste(words):  # 23 Dec: a pasted LinkedIn chat landed in an ask's points; it's a lead's reply
+        return outreach.reply(words)
     x = current()
     if not x:
         return "No post is waiting for your points. Send /mail asks to see the next one."
+    x["points"] = drop_chat(x.get("points", ""))
     found = cm.EMAIL.findall(words)
     addr = (found[0] if found else x.get("email") or "").strip(".").lower()
     pts = (x.get("points", "") + "\n" + cm.EMAIL.sub("", words)).strip()
