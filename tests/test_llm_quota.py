@@ -100,6 +100,21 @@ def test_chain_walks_every_video_model(monkeypatch):
     assert [u.split("/models/")[1].split(":")[0] for u in calls] == ["a", "b", "c", "d"]
 
 
+def test_same_question_is_answered_from_memory_even_while_rate_limited(gemini, monkeypatch):
+    run, calls, _ = gemini
+    assert run(OK) == "hi"
+    monkeypatch.setattr(llm, "_cooldown_until", llm.time.time() + 60)
+    assert run() == "hi" and len(calls) == 1
+    with pytest.raises(RuntimeError, match="rate-limiting"):  # a new question still waits
+        llm._gemini("another", "", "flash", 100, False)
+
+
+def test_bad_json_is_not_remembered(gemini, monkeypatch):
+    replies = [_Resp(200, {"candidates": [{"content": {"parts": [{"text": t}]}}]}) for t in ("[1,", "[1]")]
+    monkeypatch.setattr(llm.requests, "post", lambda url, **kw: replies.pop(0))
+    assert [llm._gemini("p", "", "flash", 100, True) for _ in range(3)] == ["[1,", "[1]", "[1]"]
+
+
 def test_json_with_raw_newlines_inside_strings_is_accepted():
     assert llm.extract_json('{"title": "line one\nline two"}') == {"title": "line one\nline two"}
 

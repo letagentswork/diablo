@@ -54,6 +54,7 @@ def _fresh_brain_state(monkeypatch):
 
     monkeypatch.setattr(llm, "_pool_down", {})
     monkeypatch.setattr(llm, "_backup_down_until", 0.0)
+    monkeypatch.setattr(llm, "_cache", {})
 
 
 @pytest.fixture(autouse=True)

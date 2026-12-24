@@ -62,8 +62,11 @@ def test_music_files_are_told_apart_from_voice_notes():
 
 
 def test_intake_stores_the_track_and_says_how_many(monkeypatch, tmp_path):
+    from cryptography.fernet import Fernet
+
     from diablo import media, telegram
 
+    monkeypatch.setenv("DIABLO_DB_KEY", Fernet.generate_key().decode())  # a throwaway key: never the real one
     monkeypatch.setattr(music, "STORE", tmp_path / "music")
     monkeypatch.setattr(media, "put", lambda p: True)
     monkeypatch.setattr(telegram, "download", lambda fid, dest: (dest.write_bytes(b"ID3fake"), dest)[1])

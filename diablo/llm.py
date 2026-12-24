@@ -5,6 +5,7 @@ set models.provider: claude in settings.yaml and ANTHROPIC_API_KEY in .env.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -19,6 +20,8 @@ log = logging.getLogger("diablo.llm")
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 _claude = None
 _slow_models: set[str] = set()  # models that timed out or ran out of free quota this run; use the lighter one
+_cache: dict[str, str] = {}  # this run's Gemini answers: the same question again costs no free quota
+CACHE_SIZE = 100
 
 
 def _quota_reason(r) -> tuple[str, float]:
@@ -119,6 +122,9 @@ def _gemini(prompt: str, system: str, model: str, max_tokens: int, want_json: bo
     # Cap thinking so the stronger model answers in seconds instead of timing out.
     body["generationConfig"]["thinkingConfig"] = {"thinkingBudget": 2048}
     fallback = settings()["models"].get("fast")
+    key = hashlib.sha256(json.dumps([model, chain, body], sort_keys=True).encode()).hexdigest()
+    if key in _cache:  # before the cooldown: a known answer is still good while Gemini is rate-limiting
+        return _cache[key]
     if not model.startswith("gemma"):  # Gemma has its own, much larger free allowance
         _check_cooldown()
     wanted = [m for m in dict.fromkeys([model, *(chain if chain is not None else [fallback])]) if m]
@@ -184,12 +190,28 @@ def _gemini(prompt: str, system: str, model: str, max_tokens: int, want_json: bo
         cands = r.json().get("candidates", [])
         if not cands:
             raise RuntimeError(f"Gemini returned no answer: {r.text[:300]}")
-        return "".join(p.get("text", "") for p in cands[0].get("content", {}).get("parts", []))
+        text = "".join(p.get("text", "") for p in cands[0].get("content", {}).get("parts", []))
+        _remember(key, text, want_json)
+        return text
     if last == "429" and not model.startswith("gemma"):
         global _cooldown_until
         _cooldown_until = time.time() + 15 * 60  # stop hammering: the rest of this run skips LLM work
         raise RuntimeError("Gemini free tier is rate-limiting; try again in a few minutes.")
     raise RuntimeError(f"Gemini is overloaded right now ({last or 'no answer'}); try again in a few minutes.")
+
+
+def _remember(key: str, text: str, want_json: bool) -> None:
+    """Keep a usable answer only: an empty or cut-off JSON reply must be asked again, not replayed."""
+    if not text.strip():
+        return
+    if want_json:
+        try:
+            extract_json(text)
+        except ValueError:
+            return
+    if len(_cache) >= CACHE_SIZE:
+        _cache.pop(next(iter(_cache)))  # oldest first
+    _cache[key] = text
 
 
 def _gemma_body(body: dict) -> dict:
