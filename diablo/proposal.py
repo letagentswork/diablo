@@ -26,7 +26,8 @@ PROOF = re.compile(r"\b(?:our|other|many|past|previous|existing|happy) (?:client
                    r"\btestimonials?\b|\bcase stud|\btrusted by\b|\bproven\b|\bguarantee|\baward|\bexperienced\b|\bexperts?\b|"
                    r"\btrack record\b|\bbest in\b|\bno\.? ?1\b|\bleading\b|\bcertified\b|\bpartner(?:s|ed)?\b", re.I)
 KNOWN = {"whatsapp", "google", "instagram", "facebook", "youtube", "airbnb", "booking", "maps", "crm", "seo", "india",
-         "sanjay", "stephen", "linkedin", "telegram", "razorpay", "shopify", "zoho"}
+         "sanjay", "stephen", "linkedin", "telegram", "razorpay", "shopify", "zoho",
+         "faq", "pdf"}
 LOOK = {"offdefault": "#2F5BFF", "stay": "#0F766E", "socialhouse": "#B4532A", "snout": "#7A4FD0", "sol": "#A67C00"}
 
 PROPOSAL = """You write a short client proposal for {company}. Facts about {company} (the only things it may offer):
@@ -56,7 +57,7 @@ def honest(text: str, known: str) -> str:
 
     low, out = known.lower(), []
     for s in re.split(r"(?<=[.!?])\s+", " ".join(str(text or "").split())):
-        names = re.findall(r"(?<=[a-z,;:] )[A-Z][a-z]{2,}", s)
+        names = re.findall(r"(?<=[a-z,;:] )[A-Z]\w{2,}", s)
         if s and not any(p.search(s) for p in (PRICE, SAID, NEGATIVE, CLAIM, PROOF, TIME)) \
                 and all(re.search(rf"(?<!\d){n}(?!\d)", low) for n in re.findall(r"\d+", s)) \
                 and all(n.lower() in low or n.lower() in KNOWN for n in names):

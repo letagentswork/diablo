@@ -131,8 +131,9 @@ def tap(verb: str, x: dict) -> str:
     move(x, step)
     outreach._stage(x["id"], "replied", answered_at=db.now())  # he spoke to them: no "answer them" reminders
     telegram.send(f"💼 {name}: {STEPS[step].lower()}. " + (
-        "After the call, send them a proposal." if step == "call" else "I remind you if nothing happens in 3 days."),
-        buttons=[next_step(x, get(x))[1], [("💼 All deals", "lead:deals")]])
+        "Read the brief before you call; after it, send them a proposal." if step == "call" else "I remind you if nothing happens in 3 days."),
+        buttons=([[("📋 Call brief", f"lead:brief:{x['id']}")]] if step == "call" else [])
+        + [next_step(x, get(x))[1], [("💼 All deals", "lead:deals")]])
     return ""
 
 

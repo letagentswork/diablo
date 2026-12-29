@@ -38,6 +38,8 @@ def test_claims_nobody_told_us_are_dropped(bad):
 def test_their_own_numbers_and_names_stay():
     said = "We have 12 rooms near Lotus Temple"
     assert proposal.honest("You have 12 rooms near Lotus Temple.", said) == "You have 12 rooms near Lotus Temple."
+    line = "Guests ask on WhatsApp and Google, and a CRM keeps it all."
+    assert proposal.honest(line, "") == line
     assert proposal.honest("You have 2 rooms.", said) == ""  # a piece of a number is not the number
 
 
