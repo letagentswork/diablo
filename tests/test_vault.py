@@ -48,3 +48,17 @@ def test_missing_key_refuses(monkeypatch, tmp_path):
     monkeypatch.setattr(vault, "LOCAL_KEY", tmp_path / "nope")
     with pytest.raises(SystemExit):
         vault._key()
+
+
+def test_new_saves_are_packed_and_old_ones_still_merge(tmp_path):
+    big = [(f"k{i}", "the same words again " * 20) for i in range(300)]
+    _db(tmp_path / "a.db", big)
+    vault.seal(tmp_path / "a.db", tmp_path / "a.enc")
+    raw = (tmp_path / "a.db").read_bytes()
+    assert (tmp_path / "a.enc").stat().st_size < len(raw) / 4
+    (tmp_path / "old.enc").write_bytes(vault._key().encrypt(raw))  # saved before packing existed
+    _db(tmp_path / "b.db", [*big, ("new", "1")])
+    vault.seal(tmp_path / "b.db", tmp_path / "b.enc")
+    assert vault.merge(str(tmp_path / "old.enc"), str(tmp_path / "old.enc"), str(tmp_path / "b.enc")) == 0
+    vault.open_(tmp_path / "old.enc", tmp_path / "m.db")
+    assert sqlite3.connect(tmp_path / "m.db").execute("SELECT COUNT(*) FROM kv").fetchone()[0] == 301

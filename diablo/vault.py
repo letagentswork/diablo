@@ -22,7 +22,7 @@ from .config import DATA_DIR
 PLAIN = DATA_DIR / "diablo.db"
 SEALED = DATA_DIR / "diablo.db.enc"
 LOCAL_KEY = Path.home() / ".diablo" / "db.key"
-PACKED = b"DZ1"  # memory compressed before encryption (about 5x smaller commits)
+PACKED = b"DZ1"  # memory compressed before encryption (about 4x smaller commits)
 
 
 def _key() -> Fernet:
@@ -37,6 +37,10 @@ def _key() -> Fernet:
 def decrypt_bytes(data: bytes) -> bytes:
     plain = _key().decrypt(data) if data else b""
     return zlib.decompress(plain[len(PACKED):]) if plain.startswith(PACKED) else plain
+
+
+def encrypt_bytes(plain: bytes) -> bytes:
+    return _key().encrypt(PACKED + zlib.compress(plain, 9))
 
 
 def open_(src: Path = SEALED, dst: Path = PLAIN) -> bool:
@@ -58,7 +62,7 @@ def seal(src: Path = PLAIN, dst: Path = SEALED) -> bool:
                 return False
         except InvalidToken:
             pass
-    dst.write_bytes(_key().encrypt(plain))
+    dst.write_bytes(encrypt_bytes(plain))
     return True
 
 
@@ -73,7 +77,7 @@ def merge(base: str, cur: str, other: str) -> int:
             out.write_bytes(decrypt_bytes(raw) if raw else b"")
             paths.append(out)
         print("diablo.db merged:", dbmerge.merge(*map(str, paths)), file=sys.stderr)
-        Path(cur).write_bytes(_key().encrypt(paths[1].read_bytes()))
+        Path(cur).write_bytes(encrypt_bytes(paths[1].read_bytes()))
     return 0
 
 
