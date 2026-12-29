@@ -63,7 +63,8 @@ def voice_scenes(scenes: list[dict], out_dir: Path, voice: str | None = None) ->
     out_dir.mkdir(parents=True, exist_ok=True)
     chunks, durations, words, t, sr = [], [], [], 0.0, 24000
     for i, s in enumerate(scenes):
-        audio, sr = speak(s["narration"], s.get("delivery") or DEFAULT_STYLE, voice.split(":", 1)[1], models=MODELS)
+        audio, sr = speak(s["narration"], s.get("delivery") or DEFAULT_STYLE, voice.split(":", 1)[1], models=MODELS,
+                          mark_spent=False)  # its own models: running out here must not silence the English voice
         audio = np.concatenate([audio, np.zeros(int(sr * 0.12), dtype=audio.dtype)])
         dur = len(audio) / sr
         words += [{**w, "scene": i} for w in spread_words(s["narration"].split(), t + 0.05, t + dur - 0.12)]

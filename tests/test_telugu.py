@@ -110,10 +110,10 @@ def test_a_failure_leaves_the_original_alone_and_can_be_retried(awake, sent, mon
 
 def test_the_voice_keeps_whole_telugu_words_and_uses_the_telugu_models(awake, monkeypatch, tmp_path):
     used = []
-    monkeypatch.setattr(tts_gemini, "speak", lambda t, s, v, models=None: used.append((v, models)) or (np.zeros(24000, "float32"), 24000))
+    monkeypatch.setattr(tts_gemini, "speak", lambda t, s, v, models=None, mark_spent=True: used.append((v, models, mark_spent)) or (np.zeros(24000, "float32"), 24000))
     v = telugu.voice_scenes(TE["scenes"], tmp_path / "o", voice="gemini:Orus")
     assert [w["word"] for w in v["words"] if w["scene"] == 0] == TE["scenes"][0]["narration"].split()
-    assert used[0] == ("Orus", telugu.MODELS) and len(v["durations"]) == 2 and (tmp_path / "o" / "voice.wav").is_file()
+    assert used[0] == ("Orus", telugu.MODELS, False) and len(v["durations"]) == 2 and (tmp_path / "o" / "voice.wav").is_file()
 
 
 def test_a_rerender_of_a_telugu_reel_never_uses_the_english_voice(monkeypatch, tmp_path):
@@ -131,7 +131,7 @@ def test_telugu_running_out_does_not_take_the_english_voice_away(monkeypatch):
         status_code, text = 429, "quota per day"
     monkeypatch.setattr(tts_gemini.requests, "post", lambda *a, **k: R())
     with pytest.raises(RuntimeError):
-        tts_gemini.speak("x", models=telugu.MODELS)
+        tts_gemini.speak("x", models=telugu.MODELS, mark_spent=False)
     assert not tts_gemini.spent_today()
 
 
