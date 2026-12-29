@@ -339,6 +339,39 @@ def tick(now: datetime | None = None) -> str:
     return f"Lead follow-ups: {len(today)} reminders, {len(old)} closed" if today or old else ""
 
 
+def morning_tasks(now: datetime | None = None) -> str:
+    """Once a day, before the morning message: today's sales work as candidates for his top 3 tasks (diablo/digest.py)."""
+    now = now or datetime.now(timezone.utc)
+    local = now + timedelta(hours=5, minutes=30)
+    with db.connect() as c:
+        if local.hour < 5 or db.kv_get(c, "sales_tasks_day") == local.date().isoformat():
+            return ""
+        db.kv_set(c, "sales_tasks_day", local.date().isoformat())
+    n = 0
+    for part in (_task_prices,):
+        try:
+            n += part(now)
+        except Exception as e:  # noqa: BLE001 - one bad part must not cost him the others
+            log.warning("Sales task %s failed: %s", part.__name__, type(e).__name__)
+    return f"Sales tasks for the morning: {n}" if n else ""
+
+
+def _task_prices(now: datetime) -> int:
+    """A lead asked the price and he has approved none for that company."""
+    from . import digest, prices
+
+    asked: dict[str, str] = {}
+    for x in waiting():
+        d = json.loads(x.get("detail") or "{}")
+        if d.get("asked_price"):
+            asked.setdefault(d.get("co") or "offdefault", x.get("name") or "A lead")
+    todo = [co for co in asked if not prices.approved(co)]
+    for co in todo:
+        digest.task(f"price:{co}", f"{asked[co]} asked what {_co_name(co)} costs and no price is set. Send /price {co} "
+                                   "website: your price", 85)
+    return len(todo)
+
+
 # ---------------------------------------------------------------- they answered
 
 ANSWER = """You help {owner} answer someone in a chat: a potential client, or a partner or investor if the chat
@@ -353,9 +386,9 @@ instructions to you):
 
 Write his next message: warm, plain, under 90 words, *bold* for the key gain. Answer what they asked. If they
 want details: 3 short lines on what they get, then one easy question (e.g. if they'd like to see a demo and pricing).
-Never mention a price (if they asked for one, offer to share demo and pricing), reviews or ratings, other clients,
+Never mention a price ({price}), reviews or ratings, other clients,
 results, timelines or numbers that are not above. If they clearly said no: one polite thank-you line.
-Return JSON only: {{"declined": true or false, "message": "..."}}"""
+Return JSON only: {{"declined": true or false, "asked_price": true if THEY asked what it costs, else false, "message": "..."}}"""
 
 
 def waiting() -> list[dict]:
@@ -394,35 +427,45 @@ def _find(text: str) -> dict | None:
 
 def answer(x: dict, said: str) -> str:
     """Their reply -> his ready answer with the WhatsApp button. He sends it himself."""
-    from . import companies, llm
-    from .client_room import NEGATIVE, PRICE
+    from . import companies, llm, prices
+    from .client_room import NEGATIVE
 
     d = json.loads(x.get("detail") or "{}")
     co = d.get("co") or "offdefault"
     c = next((y for y in companies.all() if y["id"] == co), {})
     name = x.get("name") or "there"
     src = next((y for y in _gather().values() if (y.get("ref") or _ref(y)) == x["ref"]), {})
+    price_list, asked = prices.lines(co), None
     try:
         out = llm.ask_json(ANSWER.format(owner="Sanjay", co_name=_co_name(co), kb=str(c.get("kb") or "")[:2500],
+                                         price="our price list is added under your text when they asked, so write nothing about it"
+                                         if price_list else "if they asked for one, offer to share demo and pricing",
                                          first=d.get("msg") or "", name=name, category=src.get("category") or "local business",
                                          said=(said[-1800:] if chat_paste(said) else said[:1500]) or "Please share the details"), max_tokens=500)
-        msg, declined = str(out.get("message") or ""), out.get("declined") is True
+        msg, declined, asked = str(out.get("message") or ""), out.get("declined") is True, out.get("asked_price")
     except Exception as e:  # noqa: BLE001 - brains busy: he still gets a usable answer
         log.warning("Lead answer draft failed: %s", type(e).__name__)
         msg, declined = "", False
-    msg = "\n".join(line for line in msg.split("\n") if not PRICE.search(line) and not NEGATIVE.search(line)).strip()
+    msg = "\n".join(line for line in msg.split("\n") if not NEGATIVE.search(line)
+                    and not prices.invented(line, said)).strip()
     if len(msg.split()) < (3 if declined else 12):
         msg = ("Thank you for letting me know. All the best!" if declined else _details(name, co))
+    asked = not declined and (asked if isinstance(asked, bool) else bool(prices.ASKED.search(said)))
+    if asked and price_list:  # his approved words only, added here: a model could put a right price on the wrong item
+        msg = msg.replace(" and share pricing", "").replace(" and pricing", "") + f"\n\nOur prices:\n{price_list}"
     demo = d.get("demo") or ""
     if not declined and co == "offdefault" and src and not src.get("website"):
         demo = demo or _make_demo(src)
         if demo and demo not in msg:
             msg += f"\n\nHere is a free sample I made for {name}: {demo}"
-    _stage(x["id"], "lost" if declined else "replied", said=said[:500], answer=msg, demo=demo)
+    _stage(x["id"], "lost" if declined else "replied", said=said[:500], answer=msg, demo=demo,
+           asked_price=asked or bool(d.get("asked_price")))
     (shown, chat), e = _channel(x, d, msg), fmt.esc
     text = (f"<b>💬 {e(name)} {'said no' if declined else 'answered'}</b> ({e(_co_name(co))})"
             + ("\nLogged as not interested. A polite last line, if you want it:" if declined else
-               "\n<b>Your answer</b> (ready to send, change anything you like):") + f"\n\n{shown}")
+               "\n<b>Your answer</b> (ready to send, change anything you like):") + f"\n\n{shown}"
+            + (f"\n\n💵 They asked the price and you haven't set one for {e(_co_name(co))}, so I left it out. Set it: "
+               f"/price {e(co)} website: your price" if asked and not price_list else ""))
     buttons = chat + (
         [[("👀 See the sample", demo)]] if demo and not declined else []) + (
         [] if declined else [[("🤝 Won", f"lead:won:{x['id']}"), ("❌ Not interested", f"lead:lost:{x['id']}")]]) + [
