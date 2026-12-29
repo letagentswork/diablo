@@ -58,7 +58,7 @@ def test_linkedin_client_gets_a_copy_button_that_fits():
 def test_words_are_saved_as_they_are_and_private_until_yes(sent):
     lid = won()
     words = "Good work: they  was quick\nand kind.. 5 stars"
-    assert ref.command(f"hill test: {words}") == ""
+    assert ref.command(ref.telegram.text_action(f"/now hill test: {words}")["arg"]) == ""  # as a typed command brings it
     t = ref._rows("testimonial:")[f"{lid}-1"]
     assert t["words"] == words and t["ok"] is False and words in sent[-1][0]
     ref.command(f"hill test: {words}")

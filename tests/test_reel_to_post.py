@@ -46,6 +46,22 @@ def test_good_reel_becomes_one_draft_for_his_approval(monkeypatch, brains):
     assert li.publish(datetime(2027, 1, 2, 10, 5, tzinfo=li.IST)) == 0  # no tap, no post
 
 
+def test_after_the_tap_only_the_post_itself_goes_out(monkeypatch, brains):
+    reels(monkeypatch)
+    li.from_reel(NOW)
+    pid, out = li.posts()[0]["id"], []
+    assert pid in li.command(f"show {pid}") and "from reel #11" in brains[-1][0]
+    li.command(f"edit {pid}: {POST} Tell me.")
+    assert li.get_post(pid)["text"].endswith("Tell me.")
+    li.command(f"rewrite {pid}: shorter")
+    assert li.get_post(pid)["status"] == "draft"
+    li.command(f"ok:{pid}")
+    monkeypatch.setattr(li, "_can_api", lambda p: True)
+    monkeypatch.setattr(li, "_api_post", lambda text: out.append(text) or {"url": "https://example.com/p"})
+    assert li.publish(datetime.fromisoformat(f"{li.get_post(pid)['day']}T10:05:00+05:30")) == 1
+    assert out == [li.get_post(pid)["text"]] and "reel" not in out[0] and "3.0" not in out[0]
+
+
 def test_once_a_week_and_never_the_same_reel(monkeypatch):
     reels(monkeypatch)
     li.from_reel(NOW)

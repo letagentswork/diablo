@@ -105,6 +105,24 @@ def test_brains_busy_still_gives_plain_messages(monkeypatch):
     assert all(con._ok(m, m.split()[1].strip(",")) for m in msgs) and any("not launched" in m for m in msgs)
 
 
+def test_half_an_answer_turns_nobody_down(monkeypatch):
+    load(monkeypatch)
+    monkeypatch.setattr(con.llm, "ask_json", lambda *a, **k: {"people": [{"n": 1, "fit": "8/10", "why": "x", "msg": ""}]})
+    assert con.tick(MON) == "1 connections picked"
+    assert not [x for x in con.people().values() if x.get("s") == "no"] and len(con.ranked()) == 2
+    monkeypatch.setattr(con.llm, "ask_json", lambda *a, **k: {"people": [{"n": 1, "fit": 7.0}, {"n": 2, "fit": 3.5}]})
+    assert con.tick(MON.replace(day=29)) == "1 connections picked" and con.ranked() == []
+
+
+def test_never_says_whether_they_talked_before():
+    x = {"n": "Asha Testhost"}
+    tail = " I'm working on StayEdge for homestays. Is that something on your list this year?"
+    for claim in ("we haven't talked yet.", "we've never properly met.", "great meeting you last time.", "we have not spoken."):
+        assert not con._ok(f"Hi Asha, {claim}{tail}", "Asha")
+    assert all(con._ok(con._plain(x, co), "Asha") for co in con.SECTOR)
+    assert all(li.IDENTITIES[co]["icp"] and li.IDENTITIES[co]["label"] for co in con.SECTOR)
+
+
 def test_known_leads_stay_as_they_are_and_new_export_keeps_history(monkeypatch):
     outreach.ledger.upsert_lead("outreach", "stay", "https://www.linkedin.com/in/asha-testhost/", name="Asha T", stage="won")
     load(monkeypatch)
