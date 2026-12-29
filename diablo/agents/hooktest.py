@@ -164,6 +164,7 @@ def pick() -> int | None:
     with connect() as db:
         rows = db.execute("""SELECT id, insights_json FROM reels WHERE status='posted' AND parent_id IS NULL
                              AND ig_media_id IS NOT NULL AND posted_at >= ? AND script_json IS NOT NULL
+                             AND COALESCE(production_json, '') NOT LIKE '%"engine": "camera"%'
                              AND id NOT IN (SELECT parent_id FROM reels WHERE parent_id IS NOT NULL)""",
                           (since,)).fetchall()
     best = max(rows, key=lambda r: _views(json.loads(r["insights_json"] or "{}")), default=None)

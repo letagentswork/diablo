@@ -9,12 +9,13 @@ import logging
 
 log = logging.getLogger("diablo.reel_desk")
 
-DRAFTS = "diablo.engage.drafts"
+DRAFTS, CAMERA = "diablo.engage.drafts", "diablo.production.camera"
 # button -> (module, function taking the value and returning the reply text, or None when it answered itself)
 TAPS = {"retire": ("retire", "retire"), "restore": ("retire", "restore"), "oldlist": ("retire", "show"),
         "keep": ("retire", "keep"), "hook": ("hookpick", "choose"),
-        "replies": (DRAFTS, "show"), "reply": (DRAFTS, "send_one"), "replyall": (DRAFTS, "send_all"), "noreply": (DRAFTS, "skip")}
-TICKS = [("retire", "propose"), ("diablo.publish.uploads", "weekly"), (DRAFTS, "tick")]
+        "replies": (DRAFTS, "show"), "reply": (DRAFTS, "send_one"), "replyall": (DRAFTS, "send_all"), "noreply": (DRAFTS, "skip"),
+        "say": (CAMERA, "say")}
+TICKS = [("retire", "propose"), ("diablo.publish.uploads", "weekly"), (DRAFTS, "tick"), (CAMERA, "weekly")]
 
 
 def _call(name: str, func: str, *args):

@@ -16,6 +16,10 @@ RENDERS = ROOT / "renders"
 def produce(reel_id: int, make_frame=None, voice_fn=None) -> dict:
     """Render one reel. make_frame / voice_fn can be swapped out in tests."""
     render.require_ffmpeg()
+    with connect() as db:
+        own = db.execute("SELECT 1 FROM reels WHERE id=? AND production_json LIKE '%\"engine\": \"camera\"%'", (reel_id,)).fetchone()
+    if own:  # the owner on camera (camera.py): there is nothing to render again
+        raise ValueError(f"Reel {reel_id} is the owner's own video; it can't be remade")
     if settings()["content"].get("style") == "motion" and make_frame is None:
         return produce_motion(reel_id, voice_fn)
     make_frame = make_frame or images.make_frame
