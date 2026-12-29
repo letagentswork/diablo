@@ -1,4 +1,5 @@
-"""Weekly reel series (owner approved 2 Dec 2026): one of each, Monday to Friday. Weekends stay normal reels.
+"""Weekly reel series (owner approved 2 Dec 2026): one of each, Monday to Friday. Since 29 Dec two reels a week (Thursday
+and Saturday) are for owners of small Indian businesses. Sundays stay normal reels.
 
 The planner tags that weekday's first slot with its series; the series brief rides along with the topic into
 the script; the style comes from the series (kv style:<series> once its own look is approved, else the reel style
@@ -24,11 +25,57 @@ SERIES = {
               "brief": "8 free tools or GitHub repos for one job, numbered, each with what it replaces"},
     "repo": {"name": "Free Repo Friday", "day": 4, "format": "reel",
              "brief": "one free GitHub repo: its stars, what paid tool it replaces, how to use it in 3 steps"},
+    "owners": {"name": "For Business Owners", "day": (3, 5), "format": "reel",
+               "brief": "one problem an owner of a small Indian business has today and what an AI agent does about it, step "
+                        "by step; what it would do, never what it did for someone"},
 }
+
+# (who, the problem they have today, what an agent does about it). Taken in turn, so the trades keep changing.
+OWNER_CASES = [
+    ("clinic", "patients message for an appointment after closing time and nobody answers until morning",
+     "answers on WhatsApp at any hour, offers the free slots and writes the booking into the calendar"),
+    ("small hotel", "guests ask about rooms on Instagram, WhatsApp and the phone, and the front desk misses some",
+     "collects every question in one place, answers the common ones and passes the rest to the desk with a summary"),
+    ("shop", "customers ask \"is this in stock?\" all day while the owner is serving someone else",
+     "checks the stock sheet and replies with the answer, the price in that sheet and the shop's hours"),
+    ("restaurant", "table bookings come by phone during the dinner rush and get written on paper",
+     "takes the booking by message, confirms the time and number of people, and keeps one list for the evening"),
+    ("clinic", "people book and then don't turn up, and the slot stays empty",
+     "sends a reminder the day before, asks for a yes or no, and offers a freed slot to the waiting list"),
+    ("small hotel", "guests arrive and ask the same ten questions about breakfast, wifi and checkout",
+     "sends each guest one clear message before arrival and answers those questions by itself"),
+    ("shop", "regular customers are never told when something they like comes back",
+     "keeps a list of who asked for what and drafts a message for the owner to approve when it arrives"),
+    ("restaurant", "nobody has time to thank people for reviews or answer the unhappy ones",
+     "drafts a polite reply to every new review for the owner to approve with one tap"),
+    ("clinic", "the same questions about timings, fees and which doctor is in take up the front desk's morning",
+     "answers them from the clinic's own list and hands medical questions to a person at once"),
+    ("small hotel", "a guest asks for a group booking and the reply comes two days later",
+     "asks for the dates and number of rooms right away and prepares a quote for the owner to check"),
+    ("shop", "bills and supplier invoices sit in a drawer until the accountant calls",
+     "reads a photo of each bill, files it in a sheet and lists what is due this week"),
+    ("restaurant", "the kitchen finds out something has run out in the middle of service",
+     "asks for a two minute stock check every afternoon and writes the order list for the morning"),
+]
 
 
 def for_day(weekday: int, fmt: str) -> str | None:
-    return next((k for k, s in SERIES.items() if s["day"] == weekday and s["format"] == fmt), None)
+    return next((k for k, s in SERIES.items() if s["format"] == fmt
+                 and weekday in (s["day"] if isinstance(s["day"], tuple) else (s["day"],))), None)
+
+
+def pick_owner_case(record: bool = True) -> dict:
+    with connect() as db:
+        turn = int(kv_get(db, "owners_turn", "0") or 0)
+        if record:
+            kv_set(db, "owners_turn", str(turn + 1))
+    return dict(zip(("who", "problem", "agent"), OWNER_CASES[turn % len(OWNER_CASES)]))
+
+
+def owner_angle(c: dict) -> str:
+    return (f"Talk to the owner of a {c['who']} in India. The problem they have today: {c['problem']}. Start with that moment, name the "
+            f"business in the first line, then show step by step how an AI agent {c['agent']}. Say what it WOULD do. It is an example, "
+            f"not a client: never invent a business, a result, money saved or a number. End with one question to the owner.")
 
 
 def angle(series_id: str | None, angle_text: str | None) -> str | None:
@@ -140,6 +187,9 @@ def prepare(series_id: str, angle_text: str | None = None, record: bool = True) 
         if not repo:
             return None
         out.update(repo=repo, topic=repo_topic(repo), angle=f"{out['angle']} {repo_angle(repo)}")
+    elif series_id == "owners":
+        case = pick_owner_case(record=record)
+        out.update(topic=f"For {case['who']} owners: {case['problem']}", angle=f"{angle(series_id, None)} {owner_angle(case)}")
     elif series_id in ("built", "company_map"):
         try:
             if series_id == "built":
