@@ -152,12 +152,16 @@ def _shown(ref: str) -> bool:
         return bool(c.execute("SELECT 1 FROM leads WHERE agent=? AND ref=? AND stage='new'", (AGENT, ref)).fetchone())
 
 
-def message(x: dict, demo: str = "") -> str:
+def message(x: dict, demo: str = "", ab: str = "") -> str:
     """Gain-first first message (his 5 Dec rule: never reviews, ratings or what's wrong with them; 12 Dec: never a
     price). A lead with no website gets the link to the demo we made for them."""
     from .client_room import clean_message
 
     name = x.get("name") or "there"
+    if ab == "B":
+        from . import abtest
+
+        return clean_message(abtest.second(x.get("co") or "offdefault", name, demo), name, {})
     if demo:
         return clean_message(
             f"Hi {name} team! I'm Sanjay from Offdefault. I made a *free sample website* for {name} to show how you "
@@ -175,6 +179,7 @@ def message(x: dict, demo: str = "") -> str:
 
 def serve(city: str = "", note: str = "") -> str:
     """Send the next lead with its ready WhatsApp message and Sent / No WhatsApp / Skip buttons. Returns a status."""
+    from . import abtest
     from .leadlist import btype, site_line
 
     leads = sorted(pool(city), key=lambda x: not _shown(x["ref"]))  # the untapped one first
@@ -186,10 +191,11 @@ def serve(city: str = "", note: str = "") -> str:
     co = x.get("co") or "offdefault"
     old = _lead_detail(x["ref"])
     demo = old.get("demo") or (_make_demo(x) if co == "offdefault" and not x.get("website") else "")
-    msg = message(x, demo)
+    ab = abtest.assign(co, x, demo, old)
+    msg = message(x, demo, ab)
     lid = ledger.upsert_lead(AGENT, co, x["ref"], name=x.get("name"), contact=x.get("phone"),
                              company=_town(x), detail=json.dumps({**old, "why": x.get("why"), "msg": msg,
-                                                                  "demo": demo, "co": co, "scope": city,
+                                                                  "demo": demo, "co": co, "scope": city, "ab": ab,
                                                                   "type": btype(x)}),
                              score=int(x.get("score") or 0), stage="new")
     wa = telegram.wa_link(x.get("phone") or "", msg)
@@ -348,8 +354,10 @@ def morning_tasks(now: datetime | None = None) -> str:
         if local.hour < 5 or db.kv_get(c, "sales_tasks_day") == local.date().isoformat():
             return ""
         db.kv_set(c, "sales_tasks_day", local.date().isoformat())
+    from . import abtest
+
     n = 0
-    for part in (_task_prices,):
+    for part in (_task_prices, abtest.task):
         try:
             n += part(now)
         except Exception as e:  # noqa: BLE001 - one bad part must not cost him the others
@@ -723,7 +731,14 @@ def command(arg: str) -> str:
     if verb in ("stats", "funnel"):
         from . import leadstats
 
-        return leadstats.report()
+        text, buttons = leadstats.report()
+        if buttons:
+            telegram.send(text, buttons=buttons)
+        return "" if buttons else text
+    if verb == "ab":
+        from . import abtest
+
+        return abtest.choose(rest)
     if verb == "reply":
         return reply(rest.strip())
     if verb in ("list", "board", "status"):

@@ -12,7 +12,6 @@ from . import db, fmt
 from .money import ledger
 
 SHOW_MIN = 10  # fewer messaged than this: counts only, no percentage
-OPENINGS = {"A": "opening A", "B": "opening B"}
 
 
 def sent_rows() -> list[dict]:
@@ -57,18 +56,21 @@ def _by(rows: list[dict], key, top: int) -> list[tuple[str, list[dict]]]:
                                                  -len(t[1])))[:top]
 
 
-def report() -> str:
-    """/lead stats: the funnel, then reply rates with the counts next to every one."""
-    from . import outreach
+def report() -> tuple[str, list]:
+    """/lead stats: the funnel, then reply rates with the counts next to every one. (text, buttons)"""
+    from . import abtest, outreach
 
     e, rows = fmt.esc, sent_rows()
     lines = [e(outreach.funnel()), "", "<b>📊 Who replies</b> (everyone you messaged from a lead card)"]
     if not rows:
-        return fmt.Html("\n".join(lines + ["Nothing messaged yet. Send /lead for the first one."]))
+        return fmt.Html("\n".join(lines + ["Nothing messaged yet. Send /lead for the first one."])), []
     lines.append(f"All: <b>{rate(rows)} replied</b>, {sum(r['no'] for r in rows)} said no")
     sample = lambda r: "with a free sample site" if r["sample"] else "words only"  # noqa: E731
     for title, key, top in (("By company", lambda r: outreach._co_name(r["co"]), 6), ("By message", sample, 2),
                             ("By business type", lambda r: r["type"], 8), ("By city", lambda r: r["city"], 6)):
         lines += ["", f"<b>{title}</b>"] + [f"• {e(name)}: {rate(g)}" for name, g in _by(rows, key, top)]
+    test, buttons = abtest.lines(rows)
+    if test:
+        lines += ["", f"<b>First message test</b> (A = {abtest.NAMES['A']}, B = {abtest.NAMES['B']})"] + [e(t) for t in test]
     lines += ["", f"<i>No % until {SHOW_MIN} were messaged. Email and LinkedIn replies are not in here.</i>"]
-    return fmt.Html("\n".join(lines))
+    return fmt.Html("\n".join(lines)), buttons
