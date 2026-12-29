@@ -140,6 +140,11 @@ def serve(head: str = "") -> str:
 WAIT_H = 24  # the open card waits this long for his points, then the next one comes
 
 
+def _back(x: dict) -> int:
+    """The "later" count that puts this one behind every other waiting post (+1 alone could show it again at once)."""
+    return max((y.get("later", 0) for y in queue() if y["id"] != x["id"]), default=x.get("later", 0)) + 1
+
+
 def unstick(now: datetime | None = None) -> bool:
     """29 Dec: one card waited 6 days for its address and 55 posts behind it never came. It goes to the back, points kept."""
     now = now or datetime.now(cm.IST)
@@ -148,7 +153,7 @@ def unstick(now: datetime | None = None) -> bool:
         return False
     if not queue(now):
         return False
-    x["status"], x["later"], x["points"] = "new", x.get("later", 0) + 1, drop_chat(x.get("points", ""))
+    x["status"], x["later"], x["points"] = "new", _back(x), drop_chat(x.get("points", ""))
     save(x)
     why = "their email address" if x["points"] else "your points"
     serve(f"⏭ <b>{fmt.esc(x['name'])}</b> waited a day for {why}, so it moved to the back. Name them in your message to "
@@ -221,7 +226,7 @@ def tap(kind: str, aid: str) -> str:
         return "That post is gone."
     if kind in ("askno", "asklater"):
         x["status"] = "skipped" if kind == "askno" else "new"
-        x["later"] = x.get("later", 0) + (kind == "asklater")
+        x["later"] = _back(x) if kind == "asklater" else x.get("later", 0)
         save(x)
         others = [y for y in queue() if y["id"] != aid]
         if kind == "asklater" and not others:
@@ -229,14 +234,26 @@ def tap(kind: str, aid: str) -> str:
             save(x)
             return "⏭ It's the only one left, so it stays open: send the points when you're ready."
         return serve("❌ Not a fit. Next:\n" if kind == "askno" else "⏭ Later. Next:\n")
-    for other in awaiting():  # an old card's ✍️ button: one open at a time
-        if other["id"] != aid:
+    _open(x)
+    return (f"✍️ Send me your points for the email to {x['name']} in one message: what to say, what to stress, a price if "
+            "you want one in." + ("" if x.get("email") else " Add their email address from the post too."))
+
+
+def _open(x: dict) -> None:
+    """Make this the one ask waiting for his points (an old card's ✍️ button, or he named it)."""
+    for other in awaiting():
+        if other["id"] != x["id"]:
             other["status"] = "new"
             save(other)
     x["status"], x["asked_at"] = "points", datetime.now(cm.IST).isoformat()
     save(x)
-    return (f"✍️ Send me your points for the email to {x['name']} in one message: what to say, what to stress, a price if "
-            "you want one in." + ("" if x.get("email") else " Add their email address from the post too."))
+
+
+def _reopen(aid: str) -> None:
+    """The card that was open before he named another one is open again once that one is written."""
+    was = get(aid)
+    if was and was["status"] == "new":
+        save({**was, "status": "points"})
 
 
 def drop_chat(pts: str) -> str:
@@ -257,13 +274,18 @@ def points(words: str) -> str | fmt.Html:
 
     if outreach.chat_paste(words):  # 23 Dec: a pasted LinkedIn chat landed in an ask's points; it's a lead's reply
         return outreach.reply(words)
-    x = _named(words) or current()
+    named, was = _named(words), current()
+    x = named or was
     if not x:
         return "No post is waiting for your points. Send /mail asks to see the next one."
+    if named:  # open it: his next message (often only the address) is about them, not the other card
+        x["was"] = was["id"] if was else ""
+        _open(x)
     x["points"] = drop_chat(x.get("points", ""))
     found = cm.EMAIL.findall(words)
     addr = (found[0] if found else x.get("email") or "").strip(".").lower()
-    pts = (x.get("points", "") + "\n" + cm.EMAIL.sub("", words)).strip()
+    pts, new = x.get("points", ""), cm.EMAIL.sub("", words).strip()
+    pts = pts if new in pts else f"{pts}\n{new}".strip()  # sent again after "my writer is busy": once is enough
     x["points"] = pts
     if not addr:
         save(x)
@@ -275,10 +297,11 @@ def points(words: str) -> str | fmt.Html:
     biz = cm._domain(addr)
     dom = biz if biz not in cm.FREEMAIL else "linkedin.com/" + x["profile"].rsplit("/", 1)[-1].lower()
     if cm.stopped(addr) or cm._get(f"cm:dom:{dom}"):
-        x["status"] = "done"
+        x["status"], back = "done", x.pop("was", "")
         save(x)
+        _reopen(back)
         return serve(f"We've already emailed {x['name']} ({addr}) or they said no, so nothing new is written. Next:\n")
-    ls = links(x["co"])
+    ls, x["email"] = links(x["co"]), addr
     try:
         y = llm.ask_json(WRITE.format(company=cm.LABEL[x["co"]], sells=cm.SELLS[x["co"]], text=x["text"], need=x["need"],
                                       points=pts, links="\n".join(ls) or "(none: no links)"), max_tokens=2000) or {}
@@ -303,7 +326,9 @@ def points(words: str) -> str | fmt.Html:
     cm._put(f"cm:dom:{dom}", x["co"])
     cm.save(p)
     x["status"], x["email"], x["drafted_at"] = "drafted", addr, datetime.now(cm.IST).isoformat()
+    back = x.pop("was", "")
     save(x)
+    _reopen(back)
     box = "" if cm.mailbox(x["co"]) else (f"\n⚠️ No {cm.LABEL[x['co']]} mailbox yet: once approved it waits until the "
                                           f"secret COLD_MAIL_{x['co'].upper()} exists.")
     telegram.send(fmt.Html("✍️ <b>Your email from your points</b>\n") + cm._card(p) + fmt.Html(box),

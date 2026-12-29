@@ -323,3 +323,33 @@ def test_mailbox_check_logs_in_sends_nothing_and_hides_the_password(monkeypatch)
     monkeypatch.setenv("COLD_MAIL_OFFDEFAULT", "off.mail@gmail.com|wrong")
     cm.command("check")
     assert "sending ❌" in sent[-1] and "wrong" not in sent[-1] and "5 characters" in sent[-1]
+
+
+def test_an_email_he_has_on_his_screen_is_never_rewritten(monkeypatch, mem):
+    """His ✅ must send the words on the card, not a later rewrite."""
+    _approved(status="new", body="We helped similar brands grow. Open to a 15-minute call this week?")
+    monkeypatch.setattr("diablo.qc.check_text", lambda text, kind="post": (text, []))
+    monkeypatch.setattr(cm.llm, "ask_json", lambda *a, **k: {"body": "Other words. Open to a 15-minute call this week?"})
+    cm.command("review offdefault")
+    cm.tick(MON_11)
+    assert cm.get("p1")["body"].startswith("We helped") and not cm.refix(cm.get("p1"))
+
+
+def test_real_qc_notes_survive_apostrophes():
+    p = {"co": "socialhouse", "subject": "hi", "body": "Hello there"}
+    assert cm._real_note("The email doesn't end properly and it's cut off", p)
+    assert not cm._real_note("Placeholder 'YourCompany' should be replaced", p)
+    assert cm._real_note("Signed as OFFDEFAULT, the wrong company", p)
+    assert not cm._real_note("Offdefault looks misspelled", {**p, "co": "offdefault"})
+
+
+def test_his_running_offer_with_a_link_goes_out(outbox, monkeypatch):
+    _approved(status="sent", sent=[{"at": "2026-12-18T11:00:00+05:30", "id": "<a@b>", "step": 0}])
+    monkeypatch.setattr("diablo.offers.active", lambda co, today=None: "New year offer: https://offdefault.in/offer")
+    assert cm.send_due(MON_11, sleep=lambda s: None) == 1
+    assert "offdefault.in/offer" in outbox[0].get_content() and cm.get("p1")["status"] == "sent"
+
+
+def test_a_line_break_in_a_subject_doesnt_stop_the_desk(outbox):
+    _approved(subject="dispatch\nfor acme")
+    assert cm.send_due(MON_11, sleep=lambda s: None) == 1 and outbox[0]["Subject"] == "dispatch for acme"

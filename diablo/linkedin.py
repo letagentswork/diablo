@@ -425,7 +425,7 @@ def plan(now: datetime | None = None, start: date | None = None) -> str:
 def _plan_profile(start: date, end: date, text: str) -> str:
     """Pages-on-profile week: one post a weekday on his profile about one company (see pages_on_profile)."""
     for p in posts():  # unapproved drafts from the old page plan, from today on: replaced by this plan
-        if p["status"] == "draft" and not p.get("on_profile") and p["day"] >= start.isoformat():
+        if p["status"] == "draft" and not p.get("on_profile") and not p.get("reel") and p["day"] >= start.isoformat():
             p["status"] = "skipped"
             save_post(p)
     have = {p["day"] for p in posts() if p.get("on_profile") and p["status"] != "skipped"}
@@ -525,6 +525,77 @@ def make_creative(p: dict) -> dict:
     except Exception as e:  # noqa: BLE001
         log.warning("LinkedIn carousel for %s failed: %s", p["id"], type(e).__name__)
     return p
+
+
+REEL = """Turn this Instagram reel, which people liked, into ONE LinkedIn post for Sanjay Stephen's own profile.
+
+WHO HE IS (never invent facts beyond this):
+{brief}
+
+{notes}
+PLAYBOOK:
+{playbook}
+
+THE REEL (its script; the only other facts you may use):
+{script}
+
+Rules: teach the reel's main idea to business owners, as a post that stands on its own (never "in this video", no views,
+likes or how well it did). 120-220 words, short paragraphs, plain text, no markdown, 0-3 hashtags, one real question at the
+end. NEVER add numbers, clients, results or personal stories that are not above; no "I built", "we helped", "last week". If the
+reel shows a sample or made-up business, say it is an example.
+Return JSON: {{"hook": "first line", "text": "the full post"}}"""
+REEL_RATIO, REEL_PRIOR, REEL_DAYS = 2.0, 8, 30  # clearly better than usual, against at least 8 earlier reels, last 30 days
+
+
+def from_reel(now: datetime | None = None) -> str:
+    """The best reel of the last month becomes one draft for the usual review. Once a week, each reel once."""
+    from . import pa, qc
+    from .agents import analytics
+
+    now = now or datetime.now(IST)
+    week = f"li:reelweek:{_monday(now.date())}"
+    if _get(week):
+        return "LinkedIn: this week's post from a reel is already written."
+    done = analytics.performance(min_hours=analytics._cfg().get("collect_after_hours", 48))
+    if len(done) <= REEL_PRIOR:
+        return f"LinkedIn: not enough data yet to say which reel did better than usual ({len(done)} of {REEL_PRIOR + 1})."
+    since = (now - timedelta(days=REEL_DAYS)).isoformat()
+    good = sorted((r for r in done[REEL_PRIOR:] if (r["ratio"] or 0) >= REEL_RATIO and datetime.fromisoformat(
+        r["posted_at"].replace("Z", "+00:00")).astimezone(IST).isoformat() >= since), key=lambda r: -r["ratio"])
+    taken = {p["day"] for p in posts() if p["status"] != "skipped" and (p.get("on_profile") or p["identity"] == "personal")}
+    day = next((d for d in (now.date() + timedelta(days=i) for i in range(1, 8)) if d.weekday() < 6
+                and d.isoformat() not in taken), None)
+    for r in good if day else []:
+        with db.connect() as conn:
+            row = conn.execute("SELECT script_json, parent_id FROM reels WHERE id=?", (r["id"],)).fetchone()
+        used = f"li:reel:{row['parent_id'] or r['id']}"  # a hook variant is the same reel
+        script = json.loads(row["script_json"] or "{}")
+        said = " ".join(str(s.get("narration") or "") for s in script.get("scenes") or [])
+        if _get(used) or len(said.split()) < 30:
+            continue
+        text = brief()
+        try:
+            out = llm.ask_json(REEL.format(brief=brief_for("personal", text)[:3000], notes=pa.notes_text(), playbook=_playbook(),
+                                           script=f"{script.get('hook') or ''}\n{said}"[:3000]), max_tokens=2000) or {}
+        except Exception as e:  # noqa: BLE001
+            log.warning("LinkedIn post from a reel failed: %s", type(e).__name__)
+            return "LinkedIn: the writer is busy, so no post from a reel now. I'll try again tomorrow."
+        body, left = qc.check_text(_clean(out.get("text", "")), "LinkedIn post")
+        source = f"{text}\n{script.get('hook') or ''}\n{said}"
+        flags = check(body, "personal", source)
+        sums = re.findall(r"\d[\d,.]*\s?(?:%|x\b|times\b|percent|seconds?|minutes?|hours?|days?|weeks?|months?|lakhs?|crores?)", body, re.I)
+        if (len(body.split()) < 40 or any(f.startswith("numbers not in") for f in flags)
+                or any(n.lower() not in source.lower() for n in sums)):  # never an invented number, small ones included
+            return "LinkedIn: the post from a reel wasn't good enough to show you. I'll try again tomorrow."
+        pid = f"{day:%m%d}r"
+        save_post({"id": pid, "identity": "personal", "reel": r["id"], "day": day.isoformat(), "time": "10:00",
+                   "hook": str(out.get("hook") or body.split("\n")[0])[:160], "text": body, "pillar": "", "funnel": "awareness",
+                   "cta": "", "creative": f"For you only: from reel #{r['id']}, which did {r['ratio']}x your usual score",
+                   "flags": flags, "qc": left, "status": "draft", "hash": _hash(body), "approved_hash": "", "reviewed": False})
+        _put(used, 1)
+        _put(week, 1)
+        return f"LinkedIn: draft {pid} written from reel #{r['id']}. It comes to you for approval before {day:%A}."
+    return "LinkedIn: no new reel did clearly better than usual, so no post from one."
 
 
 @telegram.via("studio")
@@ -790,6 +861,7 @@ def _is_them(name: str, x: dict) -> bool:
 
 def find_prospects(now: datetime | None = None) -> str:
     from .client_room import NEGATIVE, PRICE
+    from .connections import slug, slugs
 
     now = now or datetime.now(IST)
     s = sections(brief())
@@ -799,7 +871,7 @@ def find_prospects(now: datetime | None = None) -> str:
         dm = knowledge.excerpt("li-dm", 700)
     except Exception:  # noqa: BLE001
         dm = ""
-    known = {pr.get("profile", "").lower() for pr in prospects()}
+    known, have = {pr.get("profile", "").lower() for pr in prospects()}, slugs()  # no invite to someone he already knows
     turn, sent = now.toordinal(), {}
     for co in prospect_for():
         try:
@@ -812,7 +884,7 @@ def find_prospects(now: datetime | None = None) -> str:
             for q in qs:
                 for h in _look(q):
                     x = _person(h, now)
-                    if x and x["url"].lower() not in known | seen:
+                    if x and x["url"].lower() not in known | seen and slug(x["url"]) not in have:
                         seen.add(x["url"].lower())
                         found.append(x)
             found = found[:20]
@@ -880,9 +952,12 @@ def _ready(pr: dict) -> dict:
 def _queue(now: datetime) -> list[dict]:
     """New people: emailed LinkedIn asks first, then other asks, then people we just emailed, then the company he has
     contacted least this week, then best fit."""
-    mon, ps = _monday(now.date()).isoformat(), prospects()
+    from .connections import slug, slugs
+
+    mon, ps, have = _monday(now.date()).isoformat(), prospects(), slugs()  # already connected: no invite needed
     done = {c: sum(p.get("for") == c and (p.get("sent_at") or "") >= mon for p in ps) for c in IDENTITIES}
-    return sorted((p for p in ps if p.get("status") == "new" and p.get("profile")),  # older cards named no person
+    return sorted((p for p in ps if p.get("status") == "new" and p.get("profile")  # older cards named no person
+                   and slug(p["profile"]) not in have),
                   key=lambda p: (not (p.get("post") and p.get("emailed")), not p.get("post"), not p.get("emailed"),
                                  done[p["for"]], -int(p.get("score") or 0)))
 
@@ -1095,6 +1170,12 @@ def tick(now: datetime | None = None) -> str | None:
         did.append("review")
     if publish(now):
         did.append("publish")
+    if now.weekday() < 5 and now.hour >= 11 and _flag(f"li:reeltry:{now.date()}"):  # a reel that did well -> one draft a week
+        try:
+            if "written from reel" in from_reel(now):
+                did.append("post from a reel")
+        except Exception as e:  # noqa: BLE001
+            log.warning("LinkedIn post from a reel failed: %s", type(e).__name__)
     if now.weekday() < 5 and now.hour >= 10 and _flag(f"li:invday:{now.date()}"):  # today's invites, one at a time
         if not next_invite(now, f"🔗 <b>Today's LinkedIn invites</b> ({DAILY_INVITES}; tap Sent and the next comes)\n"):
             did.append("invites")
@@ -1103,6 +1184,13 @@ def tick(now: datetime | None = None) -> str | None:
         did.append("prospects")
     if now.weekday() < 6 and now.hour >= 18 and _flag(f"li:acc:{now.date()}") and accepted_check(now):
         did.append("who accepted")
+    try:  # people he already knows (his Connections.csv): up to 5 warm messages a weekday
+        from . import connections
+
+        if connections.tick(now):
+            did.append("connections")
+    except Exception as e:  # noqa: BLE001
+        log.warning("Connections failed: %s", type(e).__name__)
     token_reminder(now)
     if now.weekday() == 5 and now.hour >= 18 and _flag(f"li:week:{now.date()}"):
         telegram.send(fmt.Html(status(now)))
@@ -1150,7 +1238,7 @@ def status(now: datetime | None = None) -> str:
         lines.append("\nNext:")
         lines += [f"• {p['id']} {datetime.fromisoformat(p['day']):%a} {p['time']} {fmt.esc(IDENTITIES[p['identity']]['label'])}"
                   f" · {p['status']}{' ⚠️' if p.get('flags') else ''}" for p in up]
-    lines.append("\n/li plan · /li show &lt;id&gt; · /li rewrite &lt;id&gt;: … · /li edit &lt;id&gt;: text · "
+    lines.append("\n/li plan · /li reel · /li show &lt;id&gt; · /li rewrite &lt;id&gt;: … · /li edit &lt;id&gt;: text · "
                  "/li pause · /li resume · /li connect · /li accepted · /li prospects")
     return "\n".join(lines)
 
@@ -1181,6 +1269,8 @@ def command(arg: str) -> str | fmt.Html:
     if word == "plan":
         _start("plan")
         return "Shion is writing the week's LinkedIn drafts. They come to you on the day (tomorrow's after 6 pm)."
+    if word == "reel":
+        return from_reel()
     if word in ("connect", "invite", "invites"):
         return next_invite() or ""
     if word in ("accepted", "accept"):
