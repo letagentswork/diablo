@@ -24,6 +24,8 @@ MESSAGED = ("contacted", "replied", "won", "lost", "no_reply")
 FOLLOW_UPS = (3, 7)  # days after Sent: a ready follow-up message for him to send
 CLOSE_DAYS = 14  # still no answer: closed as no_reply
 MAX_REMINDERS = 5  # a day, so a busy week doesn't flood his Telegram
+ALERT_HOURS = 3  # a lead who answered: told again this often until he answered them (or closed the lead)
+ALERT_DAY = (9, 21)  # IST hours
 
 
 def add_room_lead(c: dict, t: dict) -> None:
@@ -277,6 +279,13 @@ def _stage(lid: int, stage: str, **detail) -> None:
         c.execute("UPDATE leads SET stage=?, detail=?, updated_at=? WHERE id=?", (stage, json.dumps(d), db.now(), lid))
 
 
+def _note(lid: int, **detail) -> None:
+    """Remember something about a lead without counting it as a contact (updated_at stays)."""
+    with db.connect() as c:
+        r = c.execute("SELECT detail FROM leads WHERE id=?", (lid,)).fetchone()
+        c.execute("UPDATE leads SET detail=? WHERE id=?", (json.dumps({**json.loads((r[0] if r else None) or "{}"), **detail}), lid))
+
+
 def follow_up_message(name: str, n: int, co: str = "offdefault", pick: int = 0) -> str:
     """n = 1 (day 3) or 2 (day 7, the last one). Short, gain-first, easy to say no to; pick = which angle (angles.py)."""
     from . import angles, offers
@@ -415,7 +424,45 @@ def waiting() -> list[dict]:
 
 
 def _answered(x: dict) -> bool:
-    return bool(json.loads(x.get("detail") or "{}").get("answer"))
+    """An answer is written (or he said he sent his own)."""
+    d = json.loads(x.get("detail") or "{}")
+    return bool(d.get("answer") or d.get("answered_at"))
+
+
+def unanswered(x: dict) -> bool:
+    """They wrote and he hasn't confirmed an answer. A written draft is not an answer: only his tap knows it went out
+    (an email reply answered from the mailbox comes back with `answer` and no `drafted`)."""
+    d = json.loads(x.get("detail") or "{}")
+    return x["stage"] == "replied" and not d.get("answered_at") and not (
+        d.get("email") and d.get("answer") and not d.get("drafted"))
+
+
+@telegram.via("sales")
+def alert_tick(now: datetime | None = None) -> str:
+    """Every 30-minute check: leads waiting for his answer, again every ALERT_HOURS between 09:00 and 21:00 IST. The first
+    alert is the card he got when they replied (his own tap, their pasted words, or the cold email desk), so the clock
+    starts at the lead's last change."""
+    now = now or datetime.now(timezone.utc)
+    if not ALERT_DAY[0] <= (now + timedelta(hours=5, minutes=30)).hour < ALERT_DAY[1]:
+        return ""
+    wait = [x for x in reversed(waiting()) if unanswered(x)]  # longest wait first
+    with db.connect() as c:
+        last = {x["id"]: max(x["updated_at"], db.kv_get(c, f"lead_alert:{x['id']}") or "") for x in wait}
+        due = [x for x in wait if now - datetime.fromisoformat(last[x["id"]]) >= timedelta(hours=ALERT_HOURS)][:5]
+        for x in due:  # its own row: a change on the lead itself would count as "you messaged someone"
+            db.kv_set(c, f"lead_alert:{x['id']}", now.isoformat(timespec="seconds"))
+    if not due:
+        return ""
+    e, lines, buttons = fmt.esc, [], []
+    for x in due:
+        d, name = json.loads(x.get("detail") or "{}"), x.get("name") or "A lead"
+        lines += [f"<b>{e(name)}</b> · {e(_co_name(d.get('co') or 'offdefault'))}",
+                  f"<i>They said:</i> {e(d.get('said') or 'not told yet: paste their words here')[:300]}", ""]
+        buttons.append([(f"💬 Answer {name[:20]}", f"lead:details:{x['id']}"), ("✅ I answered", f"lead:answered:{x['id']}")])
+    telegram.send(fmt.Html(f"<b>🔔 {len(due)} lead{'s are' if len(due) != 1 else ' is'} waiting for your answer</b>\n\n"
+                           + "\n".join(lines) + f"<i>I remind you every {ALERT_HOURS} hours until you tap I answered.</i>"),
+                  buttons=buttons + [[("📋 My leads (close one there)", "lead:board")]])
+    return f"Lead alerts: {len(due)} waiting for his answer"
 
 
 def _find(text: str) -> dict | None:
@@ -473,7 +520,9 @@ def answer(x: dict, said: str) -> str:
         demo = demo or _make_demo(src)
         if demo and demo not in msg:
             msg += f"\n\nHere is a free sample I made for {name}: {demo}"
+    old = d.get("chat") or ""
     _stage(x["id"], "lost" if declined else "replied", said=said[:500], answer=msg, demo=demo,
+           chat=(old if said in old else f"{old}\n{said}".strip())[-3000:], drafted=True,
            asked_price=asked or bool(d.get("asked_price")), **({"talked": True} if declined and _answered(x) else {}))
     (shown, chat), e = _channel(x, d, msg), fmt.esc
     text = (f"<b>💬 {e(name)} {'said no' if declined else 'answered'}</b> ({e(_co_name(co))})"
@@ -483,7 +532,8 @@ def answer(x: dict, said: str) -> str:
                f"/price {e(co)} website: your price" if asked and not price_list else ""))
     buttons = chat + (
         [[("👀 See the sample", demo)]] if demo and not declined else []) + (
-        [] if declined else [[("🤝 Won", f"lead:won:{x['id']}"), ("❌ Not interested", f"lead:lost:{x['id']}")]]) + [
+        [] if declined else [[("✅ I answered", f"lead:answered:{x['id']}")],
+                             [("🤝 Won", f"lead:won:{x['id']}"), ("❌ Not interested", f"lead:lost:{x['id']}")]]) + [
         [("📋 My leads", "lead:board")]]
     telegram.send(fmt.Html(text), buttons=buttons)
     return ""
@@ -624,12 +674,14 @@ def reply(text: str) -> str:
     """/lead reply:<what they said> (his words, their words, a pasted chat, or what a chat screenshot shows)."""
     x = _find(text) or _from_linkedin(text)
     if x:
-        return answer(x, text)
+        _note(x["id"], answered_at="")  # new words from them: his last answer doesn't cover these
+        return answer(_get(x["id"]) or x, text)
     if _li_chat(text) or chat_paste(text):  # a chat whose person we couldn't tell: never pin it on another lead
         return "💬 Who is this chat with? Send their name, e.g. \"Ravi Kumar replied on LinkedIn\", and I'll write your answer."
     recent = waiting()[:3]
     if len(recent) == 1 and not _answered(recent[0]):  # the only open question: it's that one (its name is on the card)
-        return answer(recent[0], text)
+        _note(recent[0]["id"], answered_at="")
+        return answer(_get(recent[0]["id"]), text)
     if not recent:
         return ("💬 Which lead is that? Send it as: /lead reply:<their name> said <their words>\n"
                 "From LinkedIn? Say so: \"Ravi Kumar replied on LinkedIn: <their words>\" (add their profile link if "
@@ -657,7 +709,8 @@ def board(now: datetime | None = None) -> str:
         ready[x.get("co") or "offdefault"] = ready.get(x.get("co") or "offdefault", 0) + 1
     lines = ["<b>📋 Your leads</b>", "", f"<b>1. They replied, answer first: {len(hot)}</b>"]
     lines += [f"• {e(x['name'])} ({e(_co_name(json.loads(x['detail'] or '{}').get('co') or 'offdefault'))})"
-              + (" · answer written" if _answered(x) else "") for x in hot[:5]]
+              + (" · you answered" if not unanswered(x) else " · answer written, tap ✅ when sent" if _answered(x) else "")
+              for x in hot[:5]]
     if fresh:
         lines += ["", f"<b>🤝 Accepted on LinkedIn, say hello: {len(fresh)}</b>"] + [f"• {e(x['name'])}" for x in fresh[:5]]
     lines += ["", f"<b>2. Follow-ups due: {len(due)}</b>", "", "<b>3. New ones ready to message</b>"]
@@ -687,7 +740,7 @@ def command(arg: str) -> str:
     """/lead [city] -> next lead. /lead list -> everything on one screen. /lead reply:<words> -> a ready answer.
     /lead stats -> the funnel and reply rates. /lead best -> today's 10 best. Buttons: sent|nowa|skip|replied|details|won|lost|fu:<id>, next:<city>, fudue, board."""
     verb, _, rest = (arg or "").strip().partition(":")
-    if verb in ("sent", "nowa", "skip", "replied", "won", "lost", "fu", "details", "hello") and rest.isdigit():
+    if verb in ("sent", "nowa", "skip", "replied", "won", "lost", "fu", "details", "hello", "answered") and rest.isdigit():
         x = _get(int(rest))
         if not x:
             return "🎯 I can't find that lead any more."
@@ -713,6 +766,11 @@ def command(arg: str) -> str:
         if verb == "hello":
             return add_linkedin({"for": d["co"], "profile": d["li"], "hello": d["msg"], "why_buy": d.get("why"),
                                  "name": x["name"], "score": x.get("score")})
+        if verb == "answered":
+            if not unanswered(x):
+                return f"👍 Already logged for {x.get('name')}."
+            _stage(x["id"], "replied", answered_at=db.now())
+            return f"✅ Logged: you answered {x.get('name')}. No more reminders until they write again."
         if verb == "details":
             return answer(x, json.loads(x.get("detail") or "{}").get("said") or "Please share the details")
         if verb == "sent":
@@ -725,6 +783,8 @@ def command(arg: str) -> str:
             _stage(x["id"], "no_wa" if verb == "nowa" else "skipped")
             return f"Skipped {x.get('name')}." if _li(x) else serve(_scope(x))
         # "lost" after a real talk still counts as a reply in /lead stats; a plain no doesn't
+        if verb == "replied":  # a new message from them: the old words and answer are done
+            _note(x["id"], answered_at="", said="", answer="")
         _stage(x["id"], verb, **({"talked": True} if verb == "lost" and x["stage"] == "replied" and _answered(x) else {}))
         if verb == "replied":
             with db.connect() as c:
@@ -732,6 +792,7 @@ def command(arg: str) -> str:
             telegram.send(fmt.Html(f"💬 <b>{name}</b> replied. What did they say?\nTap one, or paste their words or a "
                                    "screenshot here, and I write your answer."),
                           buttons=[[("📄 Asked for details", f"lead:details:{x['id']}")],
+                                   [("✅ I answered already", f"lead:answered:{x['id']}")],
                                    [("❌ Not interested", f"lead:lost:{x['id']}")]])
             return ""
         return {"won": f"🤝 Client won: {x.get('name')}! Logged.", "lost": f"Logged: {x.get('name')} isn't interested. Send /lead list for who is next."}[verb]
