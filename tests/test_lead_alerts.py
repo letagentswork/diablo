@@ -39,6 +39,15 @@ def test_alert_has_name_company_words_and_buttons_then_repeats_every_3_hours(sen
     assert outreach.alert_tick(DAY + timedelta(hours=3)) and len(sent) == 2
 
 
+def test_many_waiting_leads_make_one_message_every_3_hours(sent):
+    for i in range(12):
+        lead(f"Biz {i}", at=DAY - timedelta(hours=4, minutes=20 * i))
+    late = lead("Late Biz", at=DAY + timedelta(hours=1, minutes=30))
+    told = [t for t in range(13) if outreach.alert_tick(DAY + timedelta(minutes=30 * t))]
+    assert told == [0, 6, 12] and "12 leads are waiting" in sent[0][0] and "+7 more" in sent[0][0]
+    assert "13 leads are waiting" in sent[1][0] and outreach._get(late)  # the newer one joins the next message
+
+
 def test_quiet_at_night_and_right_after_the_first_card(sent):
     lead(at=DAY - timedelta(minutes=30))  # the "they replied" card just went out: no second one in the same half hour
     assert outreach.alert_tick(DAY) == ""

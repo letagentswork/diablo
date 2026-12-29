@@ -30,7 +30,8 @@ def out(monkeypatch):
 @pytest.mark.parametrize("bad", [
     "It costs Rs 5,000.", "We offer a 20% discount.", "Our clients love it.", "We have helped many clinics.",
     "Trusted by top brands.", "Ready in two weeks.", "It goes live by Friday.", "You get 30 more bookings.",
-    "Results are guaranteed.", "Your reviews are bad.", "We partnered with Google.", "It works like Taj Dental does."])
+    "Results are guaranteed.", "Your reviews are bad.", "We partnered with Google.", "Double your bookings.", "Get twice the enquiries.", "Thirty more guests.",
+    "Zenith doubled its bookings.", "Ready in no time.", "You will get more customers.", "Grow 10x.", "It works like Taj Dental does."])
 def test_claims_nobody_told_us_are_dropped(bad):
     assert proposal.honest(f"You get a simple page. {bad}", "we are a clinic") == "You get a simple page."
 
@@ -103,7 +104,9 @@ def test_brains_and_chrome_down_he_still_gets_the_words(out, monkeypatch):
 def test_a_number_only_chat_has_no_number_as_its_name(out):
     lead("+91 90000 00001")
     proposal.command("+91 90000 00001")
-    assert "Proposal for you" in out["pages"][0]
+    assert "Proposal for you" in out["pages"][0] and "+91 90000 00001" in out["docs"][0][1]
+    text, buttons = out["sent"][-1]
+    assert "Hi, thank you" in text and "Hi%2C%20thank" in buttons[0][0][1]
 
 
 @pytest.mark.skipif(not os.environ.get("REMOTION_BROWSER"), reason="needs a local Chrome")

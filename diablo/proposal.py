@@ -24,7 +24,9 @@ TIME = re.compile(r"\b(?:minutes?|hours?|days?|weeks?|weekend|months?|years?|ove
 PROOF = re.compile(r"\b(?:our|other|many|past|previous|existing|happy) (?:clients?|customers?|projects?|hosts?|brands?)\b|"
                    r"\bwe(?:'ve| have) (?:helped|built|worked|delivered|done|served|grown)\b|\bwe (?:helped|built|served|grew)\b|"
                    r"\btestimonials?\b|\bcase stud|\btrusted by\b|\bproven\b|\bguarantee|\baward|\bexperienced\b|\bexperts?\b|"
-                   r"\btrack record\b|\bbest in\b|\bno\.? ?1\b|\bleading\b|\bcertified\b|\bpartner(?:s|ed)?\b", re.I)
+                   r"\b(?:doubl|tripl|quadrupl)\w*|\b(?:twice|thrice|in no time|instantly|ten|twenty|thirty|forty|fifty|dozens?|"
+                   r"hundreds?|thousands?|lakhs?)\b|\b\w*(?:\d|two|three|five|ten)x\b|"
+                   r"\byou(?:'ll| will) (?:get|gain|earn|have|see|win) (?:more|extra|new)\b|\btrack record\b|\bbest in\b|\bno\.? ?1\b|\bleading\b|\bcertified\b|\bpartner(?:s|ed)?\b", re.I)
 KNOWN = {"whatsapp", "google", "instagram", "facebook", "youtube", "airbnb", "booking", "maps", "crm", "seo", "india",
          "sanjay", "stephen", "linkedin", "telegram", "razorpay", "shopify", "zoho",
          "faq", "pdf"}
@@ -75,12 +77,11 @@ def facts(x: dict) -> dict:
     src = next((y for y in outreach._gather().values() if (y.get("ref") or outreach._ref(y)) == x["ref"]), {})
     said = d.get("chat") or d.get("said") or ""
     kb = "\n".join(filter(None, (honest(s, s) for s in str(c.get("kb") or "").split("\n"))))[:2500]  # no price tiers
-    name = x.get("name") or ""
     city = x.get("company") if x.get("company") not in ("LinkedIn", "WhatsApp", x.get("name")) and not d.get("email") else ""
     kind = src.get("category") or leadlist.btype(src) or d.get("type") or ""
     return {"d": d, "co": co, "c": c, "company": c["name"], "src": src, "said": said, "kb": kb or str(c.get("what") or ""),
             "city": city or "", "type": kind or "a business",
-            "name": name if re.search(r"[^\W\d]", name) else "you",  # a WhatsApp chat may only have a number
+            "name": outreach._name(x) or "you",
             "known": f"{said}\n{x.get('name')} {city} {kind} {c['name']} {c.get('what')}"}  # not our notes: internal names and targets stay in
 
 
@@ -177,12 +178,13 @@ def make(x: dict) -> str:
             src, out = Path(tmp) / "proposal.html", Path(tmp) / file
             src.write_text(page(x, w, f, today), encoding="utf-8")
             guide_pdf._print(src, out)
-            telegram.send_document(str(out), f"📄 Proposal for {f['name']} ({f['company']}). Read it first: only you send it.")
+            telegram.send_document(str(out), f"📄 Proposal for {x.get('name')} ({f['company']}). Read it first: only you send it.")
     except Exception as e:  # noqa: BLE001 - no Chrome here: he still gets the words
         log.warning("Proposal PDF failed (%s); sending text", type(e).__name__)
         telegram.send("📄 I couldn't make the PDF just now, so here are the words:\n\n" + as_text(w, f))
     outreach._note(x["id"], proposal_at=db.now())
-    note = f"Hi {f['name']}, thank you for the chat. Here is our short proposal. Happy to go through it on a call, what time suits you?"
+    name = outreach._name(x)
+    note = f"Hi{' ' + name if name else ''}, thank you for the chat. Here is our short proposal. Happy to go through it on a call, what time suits you?"
     shown, chat = outreach._channel(x, f["d"], note)
     from . import prices
 

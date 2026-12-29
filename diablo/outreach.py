@@ -424,34 +424,52 @@ def old_leads(now: datetime) -> list[dict]:
     return out
 
 
+def _name(x: dict) -> str:
+    """The lead's name, or "" when all we have is a phone number (a WhatsApp chat of someone not saved)."""
+    return (x.get("name") or "") if re.search(r"[^\W\d_]", x.get("name") or "") else ""
+
+
 def _utc(at: str) -> datetime:
     t = datetime.fromisoformat(at)
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)  # LinkedIn leads keep only the day
 
 
 def win_back(now: datetime | None = None) -> str:
-    """The next old lead with a fresh message, at most BACK_A_DAY a day. Showing the card uses up its one time."""
+    """The next old lead with a fresh message, at most BACK_A_DAY a day. Showing the card uses up its one time, so a card
+    he hasn't tapped yet comes back before a new one is opened."""
     from . import angles, offers
 
     now = now or datetime.now(timezone.utc)
     left, old = _back_left(now), old_leads(now)
-    if left <= 0 or not old:
-        return "👋 That's all the old leads for today." if left <= 0 else "👋 No old leads to write to again right now."
-    x = old[0]
-    d, name = json.loads(x.get("detail") or "{}"), x.get("name") or "there"
-    co = d.get("co") or "offdefault"
-    options = angles.BACK.get(co) or angles.BACK[""]
-    extra = offers.active(co)
-    msg = options[angles.turn(f"{co}:back") % len(options)].format(name=name, who=_co_name(co)) + (f"\n\n{extra}" if extra else "")
-    _note(x["id"], winback=now.date().isoformat())
     with db.connect() as c:
-        db.kv_set(c, "winback_day", json.dumps({"day": (now + timedelta(hours=5, minutes=30)).date().isoformat(),
-                                                "n": BACK_A_DAY - left + 1}))
+        card = json.loads(db.kv_get(c, "winback_card") or "{}")
+    x = _get(card["id"]) if card else None
+    d = json.loads((x or {}).get("detail") or "{}")
+    if x and x["stage"] == "no_reply" and not d.get("winback_sent") and not d.get("winback_left"):
+        if now - _utc(card["at"]) < timedelta(minutes=10):
+            return f"👍 {x.get('name')} is just above. Tap Sent or Leave them there, then the next one comes."
+        msg = card["msg"]
+    elif left <= 0 or not old:
+        return "👋 That's all the old leads for today." if left <= 0 else "👋 No old leads to write to again right now."
+    else:
+        x = old[0]
+        d = json.loads(x.get("detail") or "{}")
+        co = d.get("co") or "offdefault"
+        options, extra = angles.BACK.get(co) or angles.BACK[""], offers.active(co)
+        msg = options[angles.turn(f"{co}:back") % len(options)].format(name=_name(x) or "there", who=_co_name(co))
+        msg = msg.replace("there team", "there") + (f"\n\n{extra}" if extra else "")
+        _note(x["id"], winback=now.date().isoformat())
+        with db.connect() as c:
+            db.kv_set(c, "winback_day", json.dumps({"day": (now + timedelta(hours=5, minutes=30)).date().isoformat(),
+                                                    "n": BACK_A_DAY - left + 1}))
+    with db.connect() as c:
+        db.kv_set(c, "winback_card", json.dumps({"id": x["id"], "at": now.isoformat(), "msg": msg}, ensure_ascii=False))
+    name, co = x.get("name") or "there", d.get("co") or "offdefault"
     (shown, chat), e = _channel(x, d, msg), fmt.esc
     days = (now - _utc(d.get("sent_at") or x["updated_at"])).days
     telegram.send(fmt.Html(f"<b>👋 One more try · {e(name)}</b> ({e(_co_name(co))})\nYou wrote {days} days ago and they never "
                            f"answered. This is the only time I bring them back.\n\n<b>Message</b>:\n{shown}"),
-                  buttons=chat + [[("✅ Sent", f"lead:back:{x['id']}"), ("⏭ Leave them", "lead:backs")],
+                  buttons=chat + [[("✅ Sent", f"lead:back:{x['id']}"), ("⏭ Leave them", f"lead:backs:{x['id']}")],
                                   [("💬 They replied", f"lead:replied:{x['id']}"), ("❌ Not interested", f"lead:lost:{x['id']}")]])
     return ""
 
@@ -518,19 +536,23 @@ def alert_tick(now: datetime | None = None) -> str:
     wait = [x for x in reversed(waiting()) if unanswered(x)]  # longest wait first
     with db.connect() as c:
         last = {x["id"]: max(x["updated_at"], db.kv_get(c, f"lead_alert:{x['id']}") or "") for x in wait}
-        due = [x for x in wait if now - datetime.fromisoformat(last[x["id"]]) >= timedelta(hours=ALERT_HOURS)][:5]
+        quiet = {i: now - datetime.fromisoformat(at) for i, at in last.items()}
+        said = db.kv_get(c, "lead_alert_at")  # one message for all of them, not one per lead every half hour
+        if (max(quiet.values(), default=timedelta()) < timedelta(hours=ALERT_HOURS)
+                or said and now - datetime.fromisoformat(said) < timedelta(hours=ALERT_HOURS)):
+            return ""
+        db.kv_set(c, "lead_alert_at", now.isoformat(timespec="seconds"))
+        due = [x for x in wait if quiet[x["id"]] >= timedelta(hours=1)]  # a newer reply joins now, not 3 hours later
         for x in due:  # its own row: a change on the lead itself would count as "you messaged someone"
             db.kv_set(c, f"lead_alert:{x['id']}", now.isoformat(timespec="seconds"))
-    if not due:
-        return ""
     e, lines, buttons = fmt.esc, [], []
-    for x in due:
+    for x in due[:5]:
         d, name = json.loads(x.get("detail") or "{}"), x.get("name") or "A lead"
         lines += [f"<b>{e(name)}</b> · {e(_co_name(d.get('co') or 'offdefault'))}",
                   f"<i>They said:</i> {e(d.get('said') or 'not told yet: paste their words here')[:300]}", ""]
         buttons.append([(f"💬 Answer {name[:20]}", f"lead:details:{x['id']}"), ("✅ I answered", f"lead:answered:{x['id']}")])
     telegram.send(fmt.Html(f"<b>🔔 {len(due)} lead{'s are' if len(due) != 1 else ' is'} waiting for your answer</b>\n\n"
-                           + "\n".join(lines) + f"<i>I remind you every {ALERT_HOURS} hours until you tap I answered.</i>"),
+                           + "\n".join(lines) + (f"+{len(due) - 5} more in My leads.\n" if len(due) > 5 else "") + f"<i>I remind you every {ALERT_HOURS} hours until you tap I answered.</i>"),
                   buttons=buttons + [[("📋 My leads (close one there)", "lead:board")]])
     return f"Lead alerts: {len(due)} waiting for his answer"
 
@@ -813,7 +835,7 @@ def command(arg: str) -> str:
     /lead stats -> the funnel and reply rates. /lead best -> today's 10 best. Buttons: sent|nowa|skip|replied|details|won|lost|fu:<id>, next:<city>, fudue, board."""
     verb, _, rest = (arg or "").strip().partition(":")
     if verb in ("sent", "nowa", "skip", "replied", "won", "lost", "fu", "details", "hello", "answered", "call", "propsent",
-                "proposal", "brief", "back") and rest.isdigit():
+                "proposal", "brief", "back", "backs") and rest.isdigit():
         x = _get(int(rest))
         if not x:
             return "🎯 I can't find that lead any more."
@@ -854,15 +876,18 @@ def command(arg: str) -> str:
             from . import proposal
 
             return proposal.tap(x)
-        if verb == "back":  # stays no_reply, so no follow-ups start again; "They replied" still works on the card
-            if d.get("winback_sent"):
+        if verb in ("back", "backs"):  # Sent / Leave them. Stays no_reply, so no follow-ups start again
+            if d.get("winback_sent") or d.get("winback_left"):
                 return f"👍 Already logged for {x.get('name')}."
-            _stage(x["id"], x["stage"], winback_sent=db.now())
+            if verb == "back":
+                _stage(x["id"], x["stage"], winback_sent=db.now())
+            else:
+                _note(x["id"], winback_left=db.now())
             return win_back() or ""
         if verb == "brief":
             from . import callbrief
 
-            return callbrief.send(x)
+            return callbrief.tap(x)
         if verb == "details":
             return answer(x, json.loads(x.get("detail") or "{}").get("said") or "Please share the details")
         if verb == "sent":

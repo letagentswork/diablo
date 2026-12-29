@@ -4,7 +4,10 @@ Calendly bookings are not read (we only have the public booking link), so he ask
 lead who replied. Every line a model writes goes through proposal.honest()."""
 from __future__ import annotations
 
-from . import fmt, telegram
+import json
+from datetime import datetime, timedelta, timezone
+
+from . import db, fmt, telegram
 
 BRIEF = """Sanjay ({company}) is about to call a lead. Facts about {company} (the only things it offers):
 {kb}
@@ -37,7 +40,7 @@ def send(x: dict) -> str:
     who = [f["type"] if f["type"] != "a business" else "", f["city"], f"{src['reviews']} Google reviews" if src.get("reviews") else "",
            f"website: {leadlist.site_line(src)}" if src else "", x.get("contact") or d.get("li") or ""]
     price = prices.lines(f["co"])
-    lines = [f"<b>📋 Before you call {e(f['name'])}</b> ({e(f['company'])})", e(" · ".join(w for w in who if w)), "",
+    lines = [f"<b>📋 Before you call {e(x.get('name') or 'them')}</b> ({e(f['company'])})", e(" · ".join(w for w in who if w)), "",
              "<b>They said</b>", e(f["said"][-500:] or "Nothing noted yet."), "",
              "<b>We offered</b>", e((d.get("msg") or "Not noted.")[:400]), "", "<b>Ask</b>",
              *(f"{n}. {e(q)}" for n, q in enumerate(qs if len(qs) == 3 else QUESTIONS, 1)), "", "<b>If they say</b>",
@@ -52,6 +55,17 @@ def send(x: dict) -> str:
     telegram.send(fmt.Html("\n".join(lines)), buttons=[
         [("📄 Make the proposal", f"lead:proposal:{x['id']}"), ("📞 Call booked", f"lead:call:{x['id']}")]])
     return ""
+
+
+def tap(x: dict) -> str:
+    """The button on a lead: a double tap doesn't send a second one (/callbrief <name> always does)."""
+    from . import outreach, proposal
+
+    at = json.loads(x.get("detail") or "{}").get("brief_at") or ""
+    if at > (datetime.now(timezone.utc) - timedelta(minutes=proposal.AGAIN_MIN)).isoformat():
+        return f"👍 I just sent the brief for {x.get('name')}, it's above."
+    outreach._note(x["id"], brief_at=db.now())
+    return send(x)
 
 
 def command(arg: str) -> str:

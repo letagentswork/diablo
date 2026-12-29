@@ -17,6 +17,8 @@ def test_brief_has_everything_on_one_screen_and_nothing_invented(sent, monkeypat
         assert part in text
     assert "doubled" not in text and "/price offdefault" in text and len(text) < 3900
     assert f"lead:proposal:{lid}" in str(buttons)
+    n = len(sent)
+    assert "just sent the brief" in outreach.command(f"brief:{lid}") and len(sent) == n  # a double tap
     prices.command("offdefault website: Rs 12,345 one time")
     assert callbrief.command("test dental") == "" and "• website: Rs 12,345 one time" in sent[-1][0]
 
