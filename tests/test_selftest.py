@@ -34,7 +34,9 @@ def test_every_step_works_and_nothing_real_is_touched(monkeypatch):
     ("import sys; sys.addaudithook = lambda h: None", "the test is sealed off"),
 ])
 def test_a_real_breakage_is_named(broken, step):
+    before = _files()
     out = selftest.run(broken + MAIN)
+    assert _files() == before  # not even when the guard is off
     assert [f["step"] for f in out["failed"]] == [step]
     assert out["failed"][0]["at"] and step not in out["ok"]
 
@@ -70,8 +72,9 @@ def test_a_failure_makes_a_job_and_a_message(monkeypatch):
     said, started = [], []
     monkeypatch.setattr("diablo.telegram.send", lambda t, **k: said.append(str(t)))
     monkeypatch.setattr(engineer, "dispatch", lambda *a, **k: started.append(1))
-    monkeypatch.setattr(selftest, "run", lambda: {"ok": ["a"], "failed": [{"step": "tapping Sent", "why": "KeyError: 'x'", "at": "outreach.py:1"}]})
+    monkeypatch.setattr(selftest, "run", lambda: {"ok": ["a"], "failed": [{"step": "tapping Sent", "why": "KeyError: 'x'", "at": "outreach.py:1"},
+                                                              {"step": "approving the reel", "why": "x", "at": "ceo.py:2"}]})
     selftest.tick(NOW)
-    job = engineer.jobs()[-1]
-    assert started and job["status"] == "queued" and job["source"] == "selftest" and "outreach.py:1" in job["detail"]
-    assert len(said) == 1 and "tapping Sent" in said[0] and "KeyError" not in said[0] and digest.take("evening") == []
+    (job,) = engineer.jobs()
+    assert started and job["status"] == "queued" and job["source"] == "selftest" and "outreach.py:1" in job["detail"] and "ceo.py:2" in job["detail"]
+    assert len(said) == 1 and "tapping Sent" in said[0] and "approving the reel" in said[0] and "KeyError" not in said[0] and digest.take("evening") == []

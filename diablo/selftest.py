@@ -40,13 +40,16 @@ def seal(folder: Path) -> None:
     def inside(path) -> bool:
         if isinstance(path, int) or str(path) in (os.devnull, ":memory:"):
             return True
-        return Path(os.path.realpath(os.fsdecode(path))).is_relative_to(folder)
+        path = os.fsdecode(path)
+        return not path.startswith("file:") and Path(os.path.realpath(path)).is_relative_to(folder)
 
     def guard(event: str, args: tuple) -> None:
         if event in ("socket.connect", "socket.getaddrinfo", "socket.gethostbyname", "socket.sendto", "subprocess.Popen",
                      "os.system", "os.exec", "os.posix_spawn", "os.startfile"):
             raise Sealed(event)
-        if event == "sqlite3.connect" and not inside(args[0]):
+        if event in ("sqlite3.connect", "os.remove", "os.rmdir", "os.truncate") and not inside(args[0]):
+            raise Sealed(event)
+        if event == "os.rename" and not (inside(args[0]) and inside(args[1])):  # os.replace too
             raise Sealed(event)
         if event == "open":
             path, mode, how = args
@@ -261,16 +264,20 @@ CHAINS = (lead_chain, email_chain, reel_chain)
 
 
 def sealed_off(folder: Path) -> None:
-    """The guard really guards, before anything else runs."""
+    """The guard really guards, before anything else runs. The paths don't exist, so even without it nothing is made."""
     import socket
     import sqlite3
 
-    for what in (lambda: sqlite3.connect(DATA_DIR / "diablo.db"), lambda: open(DATA_DIR / "selftest.tmp", "w"),
+    real = DATA_DIR / "no-such-folder"
+    for what in (lambda: sqlite3.connect(real / "x.db"), lambda: sqlite3.connect(f"file:{real / 'x.db'}?mode=ro", uri=True),
+                 lambda: open(real / "x.tmp", "w"), lambda: os.remove(real / "x.tmp"), lambda: os.rename(real / "x", real / "y"),
                  lambda: socket.create_connection(("192.0.2.1", 9), timeout=1), lambda: subprocess.run([sys.executable, "-V"])):
         try:
             what()
         except Sealed:
             continue
+        except (OSError, sqlite3.Error):
+            pass
         raise AssertionError("the self-test is not sealed off")
     need(db.DB_PATH.is_relative_to(folder), "the self-test has the wrong memory")
 
@@ -351,10 +358,10 @@ def tick(now: datetime | None = None) -> list[str]:
     if not out["failed"]:
         digest.note("evening", f"🧪 Self-test: all {len(out['ok'])} steps work", key="selftest")
         return [f"Self-test: all {len(out['ok'])} steps work"]
-    for f in out["failed"]:
-        engineer.queue(f"The weekly self-test fails at the step \"{f['step']}\"", "selftest",
-                       f"{f['why']} (at {f['at']}). Reproduce: python -m diablo.selftest. The steps are in diablo/selftest.py; fix the "
-                       "real code, and change the test only if the behaviour was changed on purpose.")
+    engineer.queue("The weekly self-test fails: " + "; ".join(f["step"] for f in out["failed"]), "selftest",
+                   "\n".join(f"{f['step']}: {f['why']} (at {f['at']})" for f in out["failed"])
+                   + "\nReproduce: python -m diablo.selftest. The steps are in diablo/selftest.py; fix the real code, and change "
+                   "the test only if the behaviour was changed on purpose.")
     names = "\n".join(f"• {fmt.esc(f['step'])}" for f in out["failed"])
     telegram.send(fmt.Html(f"🧪 <b>My weekly self-test found a problem</b>\nThis step doesn't work:\n{names}\n"
                            f"{len(out['ok'])} other steps work. My engineer is on it, you don't need to do anything."))
