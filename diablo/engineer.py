@@ -388,7 +388,7 @@ def audit(lines: list[str] | None = None) -> list[str]:
         fresh = _now() - datetime.strptime(brains.get("at", ""), "%Y-%m-%d %H:%M UTC").replace(tzinfo=timezone.utc) < timedelta(days=2)
     except ValueError:
         fresh = False
-    dead = [k for k, v in brains.items() if fresh and k in llm.pool() and str(v).startswith("FAILED")
+    dead = [k for k, v in brains.items() if fresh and k in llm.pool() and k not in llm.dropped() and str(v).startswith("FAILED")
             and "overloaded" not in str(v)]
     if dead:
         found.append(("These free AI brains fail in pa-test: " + ", ".join(dead) +
