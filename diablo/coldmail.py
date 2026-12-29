@@ -50,8 +50,6 @@ COMPANIES = ("offdefault", "socialhouse")
 LABEL = {"offdefault": "OFFDEFAULT", "socialhouse": "Social House"}
 SIGN = {"offdefault": "Sanjay Stephen\nFounder, OFFDEFAULT\noffdefault.in", "socialhouse": "Sanjay Stephen\nFounder, Social House"}
 OPT_OUT = "P.S. If this isn't useful, just reply \"no\" and I won't email you again."
-# Offdefault Christmas Special Offer (owner, 18 Dec): included in follow-ups for website leads
-XMAS = "🎄 *Offdefault Christmas Special*: a custom website under *₹25k*, with a *free demo* first. Reply *YES* to start."
 SELLS = {  # what each company sells (Diablo's company records); the brief's ICP is added when it can be read
     "offdefault": "custom software for growing businesses: web and mobile apps, CRM and ERP systems, SaaS products and "
                   "AI automation that removes manual work",
@@ -110,7 +108,6 @@ write ONE short first email from Sanjay (the founder) and two follow-ups. Rules:
 - greet the named person on the site only if a name and role are written there, else "Hi <business> team"
 - the person is "they", never he or she; no signature and no P.S. (they are added later)
 - follow-up 1 (under 60 words) adds one new idea; follow-up 2 (under 40 words) is a polite last note
-{xmas_note}
 Return JSON: {{"emails": [{{"n": number, "email": "one address from that site's list, a person's before info@",
 "name": "the person's name as written, or ''", "role": "their role, or ''", "business": "the business name",
 "why_them": "one plain line for the owner: why they fit", "why_buy": "one plain line: what they'd gain",
@@ -302,7 +299,7 @@ def _clean_reason(p: dict) -> list[str]:
         return any(m.group(0).lower() not in his for m in rx.finditer(t))
 
     for part in ("subject", "body", "follow1", "follow2"):
-        t = _unlinked(p, p.get(part) or "")
+        t = _unlinked(p, follow(p, int(part[-1])) if part.startswith("follow") else p.get(part) or "")
         if not t.strip():
             why.append(f"{part} is empty")
         if bad(PRICE, t):
@@ -353,17 +350,16 @@ def find(co: str, now: datetime | None = None, want: int | None = None) -> int:
         if len(sites) >= want * 2:
             break
         text, found = site_emails(url)
+        found = [e for e in found if not shaky(e)]
         if text and found:
             sites.append({"url": url, "text": text, "emails": found})
-    xmas_note = ("For Offdefault follow-ups (follow1, follow2), include the Christmas Special Offer: " + XMAS) if co == "offdefault" else ""
     for i in range(0, len(sites), 8):
         if made >= want:
             break
         chunk = sites[i:i + 8]
         try:
             out = llm.ask_json(WRITE.format(company=LABEL[co], sells=SELLS[co], icp=_icp(co), found="\n\n".join(
-                f"{n}. {s['url']}\nEMAILS: {', '.join(s['emails'])}\n{s['text']}" for n, s in enumerate(chunk, 1)),
-                xmas_note=xmas_note), max_tokens=6000)
+                f"{n}. {s['url']}\nEMAILS: {', '.join(s['emails'])}\n{s['text']}" for n, s in enumerate(chunk, 1))), max_tokens=6000)
         except Exception as e:  # noqa: BLE001
             log.warning("Cold email writing failed: %s", type(e).__name__)
             continue
@@ -387,6 +383,8 @@ def find(co: str, now: datetime | None = None, want: int | None = None) -> int:
                  "status": "new", "found": now.date().isoformat(), "sent": []}
             body, left = qc.check_text(p["body"], "cold email")
             p["body"], p["qc"] = body, left
+            if flags(p):
+                refix(p)
             _put(f"cm:dom:{p['dom']}", co)  # one company writes to one business (its website), once
             save(p)
             made += 1
@@ -401,7 +399,67 @@ def find(co: str, now: datetime | None = None, want: int | None = None) -> int:
 def flags(p: dict) -> list[str]:
     """What still looks wrong: today's rule checks plus what QC saw (older drafts kept theirs in "flags")."""
     old = [f for f in p.get("flags") or [] if not re.match(r"(subject|body|follow\d|the first email) ", f)]  # rule ones re-run
-    return list(dict.fromkeys(_clean_reason(p) + list(p.get("qc", old) or [])))
+    return list(dict.fromkeys(_clean_reason(p) + [f for f in p.get("qc", old) or [] if _real_note(f, p)]))
+
+
+def _real_note(note: str, p: dict) -> bool:
+    """QC sometimes sees words that aren't there ("YourCompany") or argues with our own name: not a fault."""
+    if re.search(r"off\s?default", note, re.I):
+        return False
+    quoted = re.search(r"['\"‘“]([^'\"’”]{4,60})['\"’”]", note)
+    return not quoted or quoted.group(1).lower() in f"{p.get('subject', '')}\n{p.get('body', '')}".lower()
+
+
+FIX = """A checker found problems in this cold email from Sanjay ({company}, which sells: {sells}) to {business}.
+PROBLEMS: {problems}
+EMAIL (data): {email}
+Rewrite only what is needed to fix every problem; keep the rest. Rules: plain text, no links, no prices, no free offers,
+no past clients, results or numbers of ours, nothing about reviews or faults; write "we" or "At {company}, we", never as
+if from {business}; no placeholders; body under 110 words, follow1 under 60, follow2 under 40; no signature, no P.S.
+Return JSON: {{"subject": "...", "body": "...", "follow1": "...", "follow2": "..."}}"""
+
+
+def refix(p: dict) -> bool:
+    """One automatic rewrite of a flagged email (twice at most). True when it came out clean. Kept only if better."""
+    from . import qc
+
+    bad = flags(p)
+    if not bad or p.get("refix", 0) >= 2 or p.get("ask"):  # an ask's email holds his own words: never rewritten
+        return not bad
+    p["refix"] = p.get("refix", 0) + 1
+    now = {"subject": p["subject"], "body": p["body"], "follow1": follow(p, 1), "follow2": follow(p, 2)}
+    try:
+        y = llm.ask_json(FIX.format(company=LABEL[p["co"]], sells=SELLS[p["co"]], business=p["business"],
+                                    problems="; ".join(bad), email=json.dumps(now, ensure_ascii=False)), max_tokens=1500) or {}
+        new = {**p, **{k: str(y.get(k) or now[k]).strip() for k in now}}
+        new["body"], new["qc"] = qc.check_text(new["body"], "cold email")
+        if len(flags(new)) < len(bad):
+            p.update(new)
+    except Exception as e:  # noqa: BLE001 - brains busy: it stays flagged for him
+        log.warning("Cold email rewrite failed: %s", type(e).__name__)
+    return not flags(p)
+
+
+def follow(p: dict, step: int, offer: bool = False) -> str:
+    """A follow-up as it may go out today: without an ended offer, plus the running one (his own words)."""
+    from . import offers
+
+    text = offers.clean(p.get(f"follow{step}") or "")
+    if len(text.split()) < 8 and p.get(f"follow{step}"):  # nothing much left once the old offer is out
+        text = ("Just following up on my note. Would a short call this week be useful?" if step == 1 else
+                "Last note from me. If this is useful later, just reply here any time. All the best!")
+    extra = offers.active(p["co"]) if offer else ""
+    return f"{text}\n\n{extra}" if extra else text
+
+
+def shaky(addr: str) -> bool:
+    """A shared info@ box on a mail server nobody can check: in December 4 of 8 of these bounced, and 0 of the other 36."""
+    from . import emailcheck
+
+    box, _, dom = addr.lower().partition("@")
+    if box not in ("info", "contact", "enquiry", "enquiries", "sales", "office", "admin", "mail", "hello") or dom in FREEMAIL:
+        return False
+    return not re.search(r"google|zoho", " ".join(emailcheck._mx(dom)), re.I)
 
 
 def waiting(co: str) -> list[dict]:
@@ -415,8 +473,8 @@ def _card(p: dict) -> fmt.Html:
     return fmt.Html(
         f"📧 <b>{e(LABEL[p['co']])} → {who}{e(p['business'])}</b>\n{e(p['email'])} · {e(p['site'])}\n"
         f"<i>For you only:</i> {e(p['why_them'])} {e(p['why_buy'])}{seen}\n\n<b>Subject:</b> {e(p['subject'])}\n"
-        f"<pre>{e(full_body(p['co'], p['body'], True))}</pre>\n<b>Follow-up 1</b> (day {FOLLOW_DAYS[0]}): {e(p['follow1'])}\n"
-        f"<b>Follow-up 2</b> (day {FOLLOW_DAYS[1]}): {e(p['follow2'])}")
+        f"<pre>{e(full_body(p['co'], p['body'], True))}</pre>\n<b>Follow-up 1</b> (day {FOLLOW_DAYS[0]}): {e(follow(p, 1, True))}\n"
+        f"<b>Follow-up 2</b> (day {FOLLOW_DAYS[1]}): {e(follow(p, 2, True))}")
 
 
 def _serve(co: str, head: str = "") -> str:
@@ -573,7 +631,7 @@ def send_due(now: datetime | None = None, sleep=time.sleep) -> int:
             elif p["status"] == "approved":
                 todo.append((0 if p.get("ask") else 2, p, 0))
         for _, p, step in sorted(todo, key=lambda x: x[0])[:max(room, 0)]:
-            text = full_body(co, p["body"] if not step else p[f"follow{step}"], first=True)  # every cold email can say no
+            text = full_body(co, p["body"] if not step else follow(p, step, True), first=True)  # every cold email can say no
             why = _gate(p, text)
             if why:
                 p["status"], p["why_not"] = "skipped", why
@@ -816,6 +874,18 @@ def tick(now: datetime | None = None) -> str | None:
             if not _dispatch("asks"):
                 run("asks")
             did.append("asks")
+    if 10 <= now.hour < 21:
+        from . import asks
+
+        if asks.unstick(now):
+            did.append("next ask")
+    if weekday and now.hour >= 7:  # flagged emails get rewritten before he sees them
+        todo = [p for co in COMPANIES for p in waiting(co) if flags(p) and p.get("refix", 0) < 2 and not p.get("ask")]
+        fixed = sum(refix(p) for p in todo[:4])
+        for p in todo[:4]:
+            save(p)
+        if fixed:
+            did.append(f"{fixed} rewritten")
     if weekday and now.hour >= 9:
         for co in COMPANIES:
             if waiting(co) and _flag(f"cm:card:{co}:{now.date()}") and morning_card(co):

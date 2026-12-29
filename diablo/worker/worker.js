@@ -53,8 +53,27 @@ async function dispatch(env, workflow, inputs) {
     headers: {"authorization": `Bearer ${env.GH_TOKEN}`, "accept": "application/vnd.github+json",
               "user-agent": "diablo-tg", "content-type": "application/json"},
     body: JSON.stringify({ref: "main", inputs})});
+  if (r.status === 401 && !(await env.TG.get("key_told"))) {  // the key ended: taps can't start anything, so say it now
+    await env.TG.put("key_told", "1", {expirationTtl: 86400});
+    await say(env, "🔑 My instant-tap key has ended, so buttons are slow now: I pick them up at the 30-minute check. " +
+      "Renew RELAY_GH_TOKEN here: https://github.com/settings/personal-access-tokens and save it in the repo's secrets.");
+  }
   if (!r.ok) await env.TG.put("last_error", `${workflow} ${r.status} ${await r.text()}`, {expirationTtl: 604800});
   return r.ok;
+}
+
+// When the instant-tap key ends (GitHub sends the date with every answer), checked every 6 hours. Never the key itself.
+async function keyHealth(env) {
+  const old = await getJSON(env, "gh_key", null);
+  if (old && old.ok && Date.now() - old.at < 6 * 3600 * 1000) return old;
+  try {
+    const r = await fetch("https://api.github.com/rate_limit", {headers: {"authorization": `Bearer ${env.GH_TOKEN}`,
+      "accept": "application/vnd.github+json", "user-agent": "diablo-tg"}});
+    const k = {ok: r.status === 401 ? false : r.ok ? true : null, at: Date.now(),
+               expires: r.headers.get("github-authentication-token-expiration") || ""};
+    await env.TG.put("gh_key", JSON.stringify(k));
+    return k;
+  } catch { return old; }
 }
 
 async function toActions(env, u) {
@@ -160,7 +179,13 @@ export function leadReply(text) {
 export function liPaste(text) {
   const t = String(text || "");
   const times = (t.match(/^\s*\d{1,2}:\d{2}\s?(am|pm)?\s*$/gim) || []).length;
-  return !/^\s*\//.test(t) && (/sent the following messages?|view [^\n]{2,40}['’]s profile|\b\d(st|nd|rd|th) degree connection/i.test(t) || times >= 2);
+  const stamp = "\\d{1,2}[:.]\\d{2}\\s?(?:am|pm)?";
+  // 29 Dec: WhatsApp's copy format, "(6:41 PM)" stamps and descriptions of chat screenshots are chats too
+  const wa = new RegExp(`^\\s*\\[(?:${stamp},\\s*[\\d/.-]+|[\\d/.-]+,\\s*${stamp})\\][^\\n:]{1,60}:`, "im").test(t) ||
+    new RegExp(`^\\s*\\d{1,2}/\\d{1,2}/\\d{2,4},\\s*${stamp}\\s*-\\s*[^\\n:]{1,60}:`, "im").test(t) ||
+    (t.match(/\(\s*\d{1,2}:\d{2}\s?(am|pm)\s*\)/gi) || []).length >= 2 ||
+    /\[What his picture shows:[\s\S]{0,400}\b(whats\s?app|linked\s?in|instagram|telegram|chat|conversation|messag\w+)\b[\s\S]{0,200}\b(chat|conversation|messag\w+|sent|from|replied|said)\b/i.test(t);
+  return !/^\s*\//.test(t) && (wa || /sent the following messages?|view [^\n]{2,40}['’]s profile|\b\d(st|nd|rd|th) degree connection/i.test(t) || times >= 2);
 }
 
 export function liChat(text) {
@@ -369,6 +394,7 @@ export default {
       await env.TG.put("last_run", String(Date.now()));
       // the owner's standing instructions go back to GitHub, so the reel lab, strategist and agents follow them too
       return Response.json({ok: true, link: `${url.origin}/hq?k=${await linkKey(env)}`, title: await env.TG.get("owner_title"),
+                            key: await keyHealth(env),
                             notes: await getJSON(env, "notes", []),
                             chat: (await getJSON(env, "chat", [])).slice(-40)});  // into the encrypted memory only
     }

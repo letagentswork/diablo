@@ -260,19 +260,21 @@ def _stage(lid: int, stage: str, **detail) -> None:
 
 def follow_up_message(name: str, n: int, co: str = "offdefault") -> str:
     """n = 1 (day 3) or 2 (day 7, the last one). Short, gain-first, easy to say no to."""
-    if co != "offdefault":  # the website offer below is only Offdefault's
+    from . import offers
+
+    extra = offers.active(co)  # his own offer while it runs (/offer), never an ended one
+    extra = f"\n\n{extra}" if extra else ""
+    if co != "offdefault":
         who = _co_name(co)
         return (f"Hi {name} team, just following up on my message from *{who}*. Shall I send you the short details of "
-                f"what you would get?" if n == 1 else
+                f"what you would get?{extra}" if n == 1 else
                 f"Hi {name} team, last note from me at *{who}*. If you'd like the details later, just reply here any "
-                f"time. All the best!")
-    offer = (f"🎄 *Offdefault Christmas Special*: a custom website for {name} under *₹25k*, with a *free demo* first. "
-             f"Reply *YES* and I'll start your demo.")
+                f"time. All the best!{extra}")
     if n == 1:
         return (f"Hi {name} team, just following up on my message about getting *more direct enquiries* with a simple "
-                f"website and a *WhatsApp button*. Happy to make a *free sample* for {name}, no obligation.\n\n{offer}")
-    return (f"Hi {name} team, last note from me: if more enquiries on WhatsApp and Google would help this season, I can "
-            f"show you a *free demo*. If not, no worries at all.\n\n{offer}\n\nAll the best!")
+                f"website and a *WhatsApp button*. Happy to make a *free sample* for {name}, no obligation.{extra}")
+    return (f"Hi {name} team, last note from me: if more enquiries on WhatsApp and Google would help, I can "
+            f"show you a *free demo*. If not, no worries at all.{extra}\n\nAll the best!")
 
 
 def _due(now: datetime) -> list[tuple[dict, dict, int]]:
@@ -381,6 +383,10 @@ def _find(text: str) -> dict | None:
         words = str(x.get("name") or "").lower().split()
         if len(words) > 1 and " ".join(words[:2]) in low or len(words) == 1 and len(words[0]) > 4 and words[0] in low:
             return x
+    phones = _phones(text) if chat_paste(text) else []
+    hit = next((x for x in rows if _digits(x.get("contact") or "") in phones), None)
+    if hit or phones:  # a number we don't know is somebody new, never the lead he marked last
+        return hit
     if mark and mark.get("at", "") >= (datetime.now(timezone.utc) - timedelta(hours=48)).isoformat():
         return next((x for x in rows if x["id"] == mark.get("id")), None)
     return None
@@ -399,7 +405,7 @@ def answer(x: dict, said: str) -> str:
     try:
         out = llm.ask_json(ANSWER.format(owner="Sanjay", co_name=_co_name(co), kb=str(c.get("kb") or "")[:2500],
                                          first=d.get("msg") or "", name=name, category=src.get("category") or "local business",
-                                         said=said[:1500] or "Please share the details"), max_tokens=500)
+                                         said=(said[-1800:] if chat_paste(said) else said[:1500]) or "Please share the details"), max_tokens=500)
         msg, declined = str(out.get("message") or ""), out.get("declined") is True
     except Exception as e:  # noqa: BLE001 - brains busy: he still gets a usable answer
         log.warning("Lead answer draft failed: %s", type(e).__name__)
@@ -466,7 +472,7 @@ def _from_linkedin(text: str) -> dict | None:
             return _li_lead(pr["name"], pr.get("for") or "offdefault", pr["profile"], pr.get("note") or "",
                             pr.get("why_buy") or "")
     if not _li_chat(text):
-        return None
+        return _from_whatsapp(text) if chat_paste(text) else None
     m = next((m for m in re.finditer(r"\b([A-Z][\w.'-]+(?: [A-Z][\w.'-]+){0,2})\s+(?:has\s+)?(?:replied|answered|"
                                      r"responded|said|says|wrote|asked|messaged|accepted)\b", text)
               if m.group(1).split()[0].lower() not in _NOT_NAMES), None)
@@ -480,11 +486,44 @@ def _from_linkedin(text: str) -> dict | None:
     return _li_lead(name, co, profile)
 
 
+def _from_whatsapp(text: str) -> dict | None:
+    """A WhatsApp chat with someone who isn't a lead yet: their number (or the name on the chat) makes the lead."""
+    low = text.lower()
+    co = next((cid for cid, words in _CO_WORDS.items() if any(w in low for w in words)), "offdefault")
+    m = next((m for m in re.finditer(r"\+?\d[\d\s()-]{8,16}\d", text) if _phones(m.group(0))), None)
+    if not m:
+        x = _li_extract(text)
+        return x
+    phone = "+" + re.sub(r"\D", "", m.group(0)) if len(re.sub(r"\D", "", m.group(0))) > 10 else m.group(0).strip()
+    d = {"co": co, "msg": "", "sent_at": datetime.now(timezone.utc).date().isoformat()}
+    lid = ledger.upsert_lead(AGENT, co, f"wa:{_digits(phone)}", name=phone, contact=phone, company="WhatsApp",
+                             detail=json.dumps(d), stage="contacted")
+    return _get(lid)
+
+
 def li_paste(text: str) -> bool:
     """A pasted LinkedIn chat (not just the word LinkedIn): its header lines or time stamps on their own lines."""
     return bool(re.search(r"sent the following messages?|view [^\n]{2,40}['’]s profile|\b\d(?:st|nd|rd|th) degree "
                           r"connection", text, re.I)
                 or len(re.findall(r"^\s*\d{1,2}:\d{2}\s?(?:am|pm)?\s*$", text, re.I | re.M)) >= 2)
+
+
+def chat_paste(text: str) -> bool:
+    """Any pasted or screenshot chat with a lead: LinkedIn, WhatsApp's copy format, or Diablo's own description of a chat
+    picture (29 Dec: two chat screenshots landed in an ask's points and nobody was answered)."""
+    stamp = r"\d{1,2}[:.]\d{2}\s?(?:am|pm)?"
+    return bool(li_paste(text)
+                or re.search(rf"^\s*\[(?:{stamp},\s*[\d/.-]+|[\d/.-]+,\s*{stamp})\][^\n:]{{1,60}}:", text, re.I | re.M)
+                or re.search(rf"^\s*\d{{1,2}}/\d{{1,2}}/\d{{2,4}},\s*{stamp}\s*-\s*[^\n:]{{1,60}}:", text, re.I | re.M)
+                or len(re.findall(r"\(\s*\d{1,2}:\d{2}\s?(?:am|pm)\s*\)", text, re.I)) >= 2
+                or re.search(r"\[What his picture shows:.{0,400}\b(?:whats\s?app|linked\s?in|instagram|telegram|chat|"
+                             r"conversation|messag\w+)\b.{0,200}\b(?:chat|conversation|messag\w+|sent|from|replied|said)\b",
+                             text, re.I | re.S))
+
+
+def _phones(text: str) -> list[str]:
+    return [_digits(m) for m in re.findall(r"\+?\d[\d\s()-]{8,16}\d", text)
+            if 10 <= len(re.sub(r"\D", "", m)) <= 13]
 
 
 def _li_chat(text: str) -> bool:
@@ -493,7 +532,7 @@ def _li_chat(text: str) -> bool:
                 or len(re.findall(r"^\s*\d{1,2}:\d{2}\s?(?:am|pm)?\s*$", text, re.I | re.M)) >= 2)
 
 
-LI_EXTRACT = """This is a LinkedIn conversation between Sanjay Stephen (the owner) and one other person: pasted text, or what a
+LI_EXTRACT = """This is a LinkedIn or WhatsApp conversation between Sanjay Stephen (the owner) and one other person: pasted text, or what a
 screenshot of it shows, maybe with a note from Sanjay.
 Return JSON {{"name": the OTHER person's full name exactly as written (never Sanjay's; "" if no name is written),
 "company": "offdefault" | "socialhouse" | "stay" | "snout" | "sol" | "" (only if the text says which of these it is
@@ -528,7 +567,7 @@ def reply(text: str) -> str:
     x = _find(text) or _from_linkedin(text)
     if x:
         return answer(x, text)
-    if _li_chat(text):  # a LinkedIn chat whose person we couldn't tell: never pin it on another lead
+    if _li_chat(text) or chat_paste(text):  # a chat whose person we couldn't tell: never pin it on another lead
         return "💬 Who is this chat with? Send their name, e.g. \"Ravi Kumar replied on LinkedIn\", and I'll write your answer."
     recent = waiting()[:3]
     if len(recent) == 1 and not _answered(recent[0]):  # the only open question: it's that one (its name is on the card)
@@ -594,8 +633,17 @@ def command(arg: str) -> str:
         if not x:
             return "🎯 I can't find that lead any more."
         name = fmt.esc(x.get("name") or "")
+        d = json.loads(x.get("detail") or "{}")
+        target = {"sent": "contacted", "nowa": "no_wa", "skip": "skipped"}.get(verb, verb)
+        with db.connect() as c:
+            mark = json.loads(db.kv_get(c, "lead_reply") or "{}")
+        if verb == "replied" and not (mark.get("id") == x["id"] and mark.get("at", "") >= (
+                datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()):
+            target = ""  # they wrote again later: that's new, only a double tap is not
+        if (target == x["stage"] or verb == "sent" and x["stage"] in MESSAGED
+                or verb == "fu" and int(d.get("followed") or 0) >= int(d.get("reminded") or 0) > 0):
+            return f"👍 Already logged for {x.get('name')}."  # a double tap used to send the next card again
         if verb == "fu":
-            d = json.loads(x.get("detail") or "{}")
             _stage(x["id"], "contacted", followed=int(d.get("followed") or 0) + 1)
             left = [t for t in _due(datetime.now(timezone.utc)) if t[2] < CLOSE_DAYS]
             logged = f"✅ Logged your follow-up to {x.get('name')}."
@@ -604,7 +652,6 @@ def command(arg: str) -> str:
             telegram.send(logged)
             return next_follow_up()
         if verb == "hello":
-            d = json.loads(x.get("detail") or "{}")
             return add_linkedin({"for": d["co"], "profile": d["li"], "hello": d["msg"], "why_buy": d.get("why"),
                                  "name": x["name"], "score": x.get("score")})
         if verb == "details":

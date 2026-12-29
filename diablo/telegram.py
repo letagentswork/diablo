@@ -74,7 +74,7 @@ Tap a button below, send a voice note, or type:
 
 TEAM_COMMANDS = ("/team", "/approvals", "/health", "/dms", "/money", "/lead", "/aff", "/earn", "/deal", "/paid", "/exp", "/budget", "/sub", "/ask", "/hire", "/agents", "/fire")
 DIABLO_COMMANDS = ("/status", "/make", "/post", "/pause", "/resume", "/help", "/start", "/calendar", "/goal",
-                   "/propose", "/reelbuild", "/approveall", "/setnum", "/hq", "/fix", "/voices", "/company", "/project", "/ceo", "/officer", "/brief", "/ideas", "/agency", "/skills", "/clients", "/leads", "/lead", "/paper", "/li", "/mail", "/now")
+                   "/propose", "/reelbuild", "/approveall", "/setnum", "/hq", "/fix", "/voices", "/company", "/project", "/ceo", "/officer", "/brief", "/ideas", "/agency", "/skills", "/clients", "/leads", "/lead", "/paper", "/li", "/mail", "/offer", "/now")
 
 # Persistent phone keyboard under the chat box. Pass buttons=MENU to send() to show it.
 MENU = "menu"
@@ -453,7 +453,7 @@ def _poll_bot(bot: str, wait: int) -> list[dict]:
             raise
         log.warning("Could not read the %s bot: %s", bot, str(e)[:120])
         return []
-    actions, albums = [], {}
+    actions, albums, taps = [], {}, set()
     for u in updates:
         offset = max(offset, u["update_id"] + 1)
         if "callback_query" in u:
@@ -461,6 +461,10 @@ def _poll_bot(bot: str, wait: int) -> list[dict]:
             if str(cq["from"]["id"]) != owner:
                 continue
             kind, _, reel_id = (cq.get("data") or "").partition(":")
+            tap = (cq.get("data"), (cq.get("message") or {}).get("message_id"))
+            if tap in taps:  # the same button tapped twice while the first was waiting
+                continue
+            taps.add(tap)
             actions.append({"type": kind, "reel_id": int(reel_id) if reel_id.isdigit() else None, "arg": reel_id})
             try:
                 _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": "Got it"})

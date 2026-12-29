@@ -78,6 +78,8 @@ ACTIONS = [
      "(use when he asks how leads are going or who is next). reply:<what the lead said, with their name> = a lead "
      "ANSWERED him (his words, their words pasted, or a chat screenshot): writes his answer to that lead; never send "
      "him a new lead then. stats = the client funnel"},
+    {"cmd": "/offer", "arg": "<'' | company until YYYY-MM-DD the offer in his words | company off>", "does": "a special offer "
+     "that is added to a company's follow-ups until its end date (an end date is required), or list/stop offers"},
     {"cmd": "/leads", "arg": "<city> [100]", "does": "leads in a CITY: the next one at once if we have some there, "
      "else search Google Maps (10-20 min; 100 = the CSV). Never a company name"},
     {"cmd": "/clients", "arg": "<company>", "does": "run the client room for a company now: find its top 3 paying "

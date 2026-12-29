@@ -206,11 +206,17 @@ def test_follow_up_of_another_company_never_offers_a_website(sent):
     assert "SnoutSync" in outreach.follow_up_message("Paws", 2, "snout")
 
 
-def test_offdefault_follow_ups_carry_the_christmas_offer_per_lead(sent):
-    for n in (1, 2):
-        m = outreach.follow_up_message("Paws", n)
-        assert "Christmas Special" in m and "₹25k" in m and "free demo" in m and "YES" in m and "Paws" in m
-    assert "Christmas" not in outreach.follow_up_message("Paws", 1, "snout")
+def test_follow_ups_carry_only_a_running_offer(sent):
+    from diablo import offers
+
+    assert "Christmas" not in outreach.follow_up_message("Paws", 1) and "₹" not in outreach.follow_up_message("Paws", 2)
+    assert "end date" in offers.command("offdefault A site for two weeks only")
+    assert "end date" in offers.command("offdefault until 2020-01-01 An old one")
+    assert "runs until" in offers.command("offdefault until 2099-01-31 Summer deal: free setup this month")
+    assert "Summer deal" in outreach.follow_up_message("Paws", 1) and "Summer deal" in outreach.follow_up_message("Paws", 2)
+    assert "Summer deal" not in outreach.follow_up_message("Paws", 1, "snout")
+    import datetime as dt
+    assert offers.active("offdefault", dt.date(2099, 2, 1)) == ""
 
 
 def test_website_lead_gets_its_own_demo_site_in_the_message(sent, monkeypatch):

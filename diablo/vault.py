@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -21,6 +22,7 @@ from .config import DATA_DIR
 PLAIN = DATA_DIR / "diablo.db"
 SEALED = DATA_DIR / "diablo.db.enc"
 LOCAL_KEY = Path.home() / ".diablo" / "db.key"
+PACKED = b"DZ1"  # memory compressed before encryption (about 5x smaller commits)
 
 
 def _key() -> Fernet:
@@ -33,7 +35,8 @@ def _key() -> Fernet:
 
 
 def decrypt_bytes(data: bytes) -> bytes:
-    return _key().decrypt(data) if data else b""
+    plain = _key().decrypt(data) if data else b""
+    return zlib.decompress(plain[len(PACKED):]) if plain.startswith(PACKED) else plain
 
 
 def open_(src: Path = SEALED, dst: Path = PLAIN) -> bool:

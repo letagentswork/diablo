@@ -81,7 +81,8 @@ Think like an owner-operator: what moves {name} toward its goal THIS WEEK? Retur
                           "steps": ["for owner: things only he can do, under 30 minutes"]{code_fields}}}}}]}}
 "moves" = your OWN extra moves (max 1 when officers proposed, else max 2). "draft" = you write it the moment he taps Approve and send it to him; nothing
 goes out to anyone without his tap. Never spend money, spam, or contact people without his tap. Never invent
-clients, numbers or results: if you don't know, say so. Finding and messaging clients already runs through the
+clients, numbers or results: if you don't know, say so. Say something is signed, agreed, paid or live only when WHAT YOU
+KNOW says it; an officer's report or your own note is not proof. Finding and messaging clients already runs through the
 owner's lead cards (/lead): never propose approving outreach, reviewing leads or writing cold messages. Never write a
 reference number, application id, deadline, amount or deck figure you were not given: use [placeholders]. If nothing is worth his time today, return no moves."""
 
@@ -393,7 +394,7 @@ def kinds() -> list[str]:
 
 
 def run_ceo(c: dict, today: str) -> str:
-    from . import pa, strategist
+    from . import claims, pa, strategist
     from .money import ledger
 
     ctx = context(c)
@@ -426,6 +427,9 @@ def run_ceo(c: dict, today: str) -> str:
         officers=officer_lines, proposals=prop_lines, weekly=weekly), max_tokens=2200)
     status = str(plan.get("status") or "").strip()[:300]
     prios = [str(x).strip()[:120] for x in (plan.get("priorities") or []) if str(x).strip()][:3]
+    facts = _kb(c) + "\n" + (pa.notes_text() or "")
+    if claims.unproven(status, facts):  # and it must not come back tomorrow as his own note
+        status += " (not confirmed by you)"
     if status:
         c["log"] = ((c.get("log") or []) + [{"at": today, "text": status, "priorities": prios}])[-14:]
         save(c)
@@ -462,6 +466,8 @@ def run_ceo(c: dict, today: str) -> str:
         who = f"{m['role'].upper()}: " if m.get("role") else ""
         title = f"[{c['name']}] {who}{str(m['title'])[:90]}"
         detail = str(m.get("why") or "")[:300]
+        doubt = claims.unproven(f"{m['title']}\n{detail}", facts)
+        detail = f"⚠️ Not confirmed by you: {doubt}. {detail}"[:400] if doubt else detail
         aid = ledger.queue_approval("diablo", strategist.ACTION, title, detail,
                                     {"kind": kind, "title": title, **pl, "company": c["id"], "role": m.get("role", "")})
         moves.append((aid, kind, who + str(m["title"])[:90], detail))

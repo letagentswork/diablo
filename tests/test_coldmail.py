@@ -27,6 +27,7 @@ def mem(tmp_path, monkeypatch):
     monkeypatch.setattr(cm.telegram, "send", lambda text, buttons=None: sent.append((str(text), buttons)))
     monkeypatch.setattr(cm, "_dispatch", lambda topic: True)
     monkeypatch.setattr(cm, "_icp", lambda co: "SMEs")
+    monkeypatch.setattr("diablo.emailcheck._mx", lambda d: ["aspmx.l.google.com"])
     return sent
 
 

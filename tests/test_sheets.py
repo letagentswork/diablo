@@ -22,8 +22,12 @@ def test_sync_writes_every_tab(tmp_path, monkeypatch):
         return {"sheets": [{"properties": {"title": "Reels", "sheetId": 1}}, {"properties": {"title": "Sheet1", "sheetId": 0}}]} if method == "GET" else {}
 
     monkeypatch.setattr(sheets, "_req", fake_req)
-    with dbmod.connect():
-        pass  # make sure base tables exist
+    from diablo.agents import planner
+    from diablo.publish import guides
+
+    with dbmod.connect() as conn:
+        guides.ensure_tables(conn)
+        planner.ensure_tables(conn)  # a fresh copy of the repo has no memory file
     counts = sheets.sync()
     assert "Dashboard" in counts and "Reels" in counts and "Calendar" in counts
     added = [r["addSheet"]["properties"]["title"] for m, u, kw in calls if u.endswith("SID:batchUpdate") for r in kw["json"]["requests"] if "addSheet" in r]

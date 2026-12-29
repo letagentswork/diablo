@@ -275,3 +275,12 @@ console.log("linkedin chats ok");
 assert.ok(mod.liPaste("Amit T (He/Him)\n1st degree connection\nBuilding a fund\nSanjay Stephen sent the following message at 6:30 PM"));
 assert.equal(mod.liPaste("- Address Bharat directly.\n- Reference his LinkedIn post\n- Offer end-to-end ownership"), false);
 console.log("paste vs points ok");
+
+// 29 Dec: WhatsApp chats and chat screenshots go to the answer writer, never to an ask's points
+{
+  const wa = "[6:41 pm, 24/12/2026] +91 90000 81234: How much you charge for this";
+  const pic = "(no words, just the picture)\n[What his picture shows: A WhatsApp chat screenshot. +91 90000 81234 sent (6:41 PM): How much]";
+  assert(mod.liPaste(wa) && mod.liPaste(pic) && mod.liChat(wa).cmd === "/lead", "whatsapp chat is a chat");
+  assert(!mod.liPaste("1. site is slow\n2. no booking\n3. call at 5:30 pm"), "his notes are not a chat");
+  console.log("whatsapp chats ok");
+}

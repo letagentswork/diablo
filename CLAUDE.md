@@ -621,3 +621,22 @@ Owner setup guide (living doc): https://claude.ai/artifact/Vo1F4zVGsgH1dC7Fjrr62
   `asks.points` -> `outreach.reply`), `asks.drop_chat` cuts an earlier paste out of saved points, askPoints keeps up to
   3800 chars (was 1500: his long points were cut). `ANSWER` handles partners/investors (no pitch); company `sol`. A chat that holds the opening note Diablo wrote (first 60
   chars of `note`) matches that card even if the name differs, so the card's company (`for`) is kept.
+
+## Ten urgent fixes (29 Dec 2026, from the owner's list of 50)
+- Chats: `outreach.chat_paste` (worker `liPaste`) also knows WhatsApp's copy format, "(6:41 PM)" stamps and Diablo's own description
+  of a chat screenshot. Such a text never becomes an ask's points. A lead is matched by name, then phone; an unknown
+  number makes a new lead (`wa:<digits>`), never the lead he marked last.
+- Offers: `diablo/offers.py`, `/offer <co> until <date> <words>`. Added to follow-ups at SEND time while it runs, never
+  written into stored text by a model. `offers.clean` takes December's Christmas offer out of stored follow-ups.
+- Double taps: `outreach.command` answers "Already logged" when the stage is already that; the same button twice in one poll = one tap.
+- Keys: `diablo/keys.py` (daily, in `ceo.hourly`) warns 7/3/1 days before a GitHub key ends and every 2nd day after. The
+  instant-tap key lives in the Worker, which reports it in `/brief` (kv `relay_key`); once ended, relay-setup is restarted daily.
+- Asks: `asks.unstick` parks a card after 24 h without points/address (points kept; naming the person brings it back);
+  posts older than `HOT_DAYS` drop out.
+- Cold email: `coldmail.shaky` drops info@-type boxes unless Google or Zoho hosts the domain's mail (December: 4 of 8 of those
+  bounced, 0 of 36 others). `coldmail.refix` rewrites a flagged email once or twice before he sees it (never an ask's email).
+  `flags` ignores QC notes about words that aren't in the text.
+- Reels: `planner.max_waiting_reels` (10) and `max_reels_day` (1) in settings; checked in `due_to_make`, so catch-up and retries obey too.
+- Claims: `diablo/claims.py`: "signed / LOI / partnered / paying customers..." must be in the company's knowledge, else the
+  status says "not confirmed by you", the approval shows ⚠️ and Approve all leaves it out.
+- Memory: `vault.decrypt_bytes` reads packed memory (`DZ1` + zlib); writing it packed is a later push (old runs must be able to read).

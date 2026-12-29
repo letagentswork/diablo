@@ -330,6 +330,9 @@ def run_calendar_day() -> dict:
     except Exception as e:
         log.warning("Corrections failed: %s", e)
     planner.sync_statuses()
+    cap = planner.opts().get("max_waiting_reels")
+    if cap is not None and planner.reels_waiting() > int(cap):
+        lines.append(f"🎬 {planner.reels_waiting()} reels are waiting to post, so I'm not making new ones until it's {cap} or fewer.")
     ctx = {"researched": False, "special": _team_topic()}
     for slot in planner.due_to_make():
         res = _make_slot(slot, ctx)
@@ -391,6 +394,18 @@ def _tools_anchor_reel() -> int | None:
     return row[0] if row else None
 
 
+def _carousel_reel() -> int | None:
+    """The newest posted reel without a carousel."""
+    with connect() as db:
+        try:
+            row = db.execute("SELECT id FROM reels WHERE parent_id IS NULL AND status='posted' AND id NOT IN "
+                             "(SELECT reel_id FROM extras WHERE kind='carousel' AND reel_id IS NOT NULL) "
+                             "ORDER BY posted_at DESC LIMIT 1").fetchone()
+        except Exception:  # no extras table yet
+            return None
+    return row[0] if row else None
+
+
 def _make_slot(slot: dict, ctx: dict) -> str | None:
     """Make one calendar slot. Returns 'made', None (nothing to do yet) or a line for the morning message.
     A failure keeps the slot 'planned' for one retry (kv slot_tries:<id>); the last failure marks it failed and
@@ -411,6 +426,8 @@ def _make_slot(slot: dict, ctx: dict) -> str | None:
                 src = _tools_anchor_reel()
                 if src:
                     log.warning("Tools carousel slot %s has no reel of its own; using reel #%s", slot["id"], src)
+            if not src and slot["format"] == "carousel":
+                src = _carousel_reel()  # no new reel was made while many wait: use a good one that has no carousel yet
             if not src:
                 return None  # its reel isn't made yet
             xid = carousel.make(src, slot["format"], series=slot.get("series"))
@@ -738,7 +755,7 @@ def handle_action(a: dict, done: list) -> None:
 
 
 # Three chats (owner, 21 Dec): a tap or command answers in the chat its kind belongs to, else where it came from.
-SALES_TAPS = {"mail", "cm", "lead", "leads", "now", "agency", "clients"}
+SALES_TAPS = {"offer", "mail", "cm", "lead", "leads", "now", "agency", "clients"}
 STUDIO_TAPS = {"approve", "reject", "xapprove", "xreject", "make", "post", "repost", "repost_no", "reel_lab",
                "voices", "style", "vo", "reelbuild"}
 LI_STUDIO = {"ok", "okall", "skip", "done", "edit", "rewrite", "plan", "pages", "profile", "personal"}
@@ -895,6 +912,10 @@ def _handle_action(a: dict, done: list) -> None:
                       "newest format fix included." if ids else "No failed reels to retry.")
     elif t == "repost_no":
         telegram.send("OK, the failed reels stay aside.")
+    elif t == "offer":  # /offer <company> until <date> <words>: his special offer, with an end date
+        from . import offers
+
+        telegram.send(offers.command(str(a.get("arg") or "")))
     elif t == "now":  # 📍 where he left off: the open card in every queue, with buttons to bring it back
         from . import leftoff
 
@@ -1074,6 +1095,14 @@ def hourly() -> dict:
             telegram.send(f"⚠️ Couldn't post the approved reel to Instagram: {e}\nI'll keep retrying every hour.")
 
     done += run_departments()
+    try:  # GitHub keys that end soon (or ended)
+        from . import keys
+
+        line = keys.tick()
+        if line:
+            done.append(line)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Key check failed: %s", type(e).__name__)
     try:  # Diablo's engineer: daily self-audit -> fix jobs; keep the queue moving
         from . import engineer
 

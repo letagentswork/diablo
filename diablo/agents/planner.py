@@ -486,7 +486,37 @@ def due_to_make(at: datetime | None = None) -> list[dict]:
             continue
         src = by_id.get(r["source_id"]) if r["source_id"] else None
         out.append({**r, "make_date": _make_date(r, by_id).isoformat(), "source_reel_id": src["reel_id"] if src else None})
+    out = _worth_making(out, rows)
     return sorted(out, key=lambda r: (FORMATS.index(r["format"]), r["date"], r["slot_time"]))
+
+
+def reels_waiting() -> int:
+    """Finished reels not posted yet (approved, or waiting for his OK)."""
+    with connect() as db:
+        return db.execute("SELECT COUNT(*) FROM reels WHERE parent_id IS NULL AND status IN "
+                          "('approved','awaiting_approval','needs_review')").fetchone()[0]
+
+
+def _worth_making(due: list[dict], rows: list[dict]) -> list[dict]:
+    """Owner, 29 Dec: no new reels while more than `max_waiting_reels` are waiting, and one strong reel a day."""
+    o = opts()
+    cap, per_day = o.get("max_waiting_reels"), o.get("max_reels_day")
+    if cap is not None and reels_waiting() > int(cap):
+        return [r for r in due if r["format"] != "reel"]
+    if per_day is None:
+        return due
+    made = {}
+    for r in rows:
+        if r["format"] == "reel" and r["reel_id"]:
+            made[r["date"]] = made.get(r["date"], 0) + 1
+    out = []
+    for r in due:
+        if r["format"] == "reel":
+            if made.get(r["date"], 0) >= int(per_day):
+                continue
+            made[r["date"]] = made.get(r["date"], 0) + 1
+        out.append(r)
+    return out
 
 
 def topic_for(slot: dict) -> str | None:

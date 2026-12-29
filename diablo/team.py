@@ -347,10 +347,13 @@ def send_digest(force: bool = False) -> int:
 
 def digest_text(items: list[dict]) -> str:
     """'3 things need your OK' + one numbered line per item: '1 · Ultima — Launch …'."""
-    n = len(items)
+    from . import claims
+
+    n, facts = len(items), claims.known()
     lines = [f"<b>🗂 {n} thing{'s' if n != 1 else ''} need{'s' if n == 1 else ''} your OK</b>", ""]
     for k, i in enumerate(items, 1):
-        lines.append(f"{k} · {fmt.b(i['agent'].title())} — {fmt.esc(_short(i['title'], 90))}")
+        lines.append(f"{k} · {fmt.b(i['agent'].title())} — {fmt.esc(_short(i['title'], 90))}"
+                     + (" ⚠️ not confirmed" if claims.flag(i, facts) else ""))
     return fmt.Html("\n".join(lines))
 
 
@@ -374,10 +377,15 @@ def handle_tap(kind: str, arg: str) -> str | None:
         load(name)
     from . import engineer, strategist  # noqa: F401 - registers Diablo's own actions (proposals, code fixes)
     if kind == "dg" and arg == "all":
-        results = [ledger.decide(i["id"], True) for i in ledger.pending_approvals()]
+        from . import claims
+
+        facts, items = claims.known(), ledger.pending_approvals()
+        held = {i["id"] for i in items if claims.flag(i, facts)}  # rests on something he never confirmed: one by one only
+        results = [ledger.decide(i["id"], True) for i in items if i["id"] not in held]
         failed = results.count("failed")
         n = len(results)
-        return f"✅ Approved {n} item{'s' if n != 1 else ''}." + (f"\n⚠️ {failed} failed. See the Sheet." if failed else "")
+        return f"✅ Approved {n} item{'s' if n != 1 else ''}." + (f"\n⚠️ {failed} failed. See the Sheet." if failed else "") + (
+            f"\n⚠️ {len(held)} left out: they claim something you haven't confirmed. Send /approvals to see them." if held else "")
     if kind == "dg" and arg == "review":
         _review_each()
         return None

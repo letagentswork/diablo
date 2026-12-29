@@ -127,7 +127,8 @@ Do today's most useful piece of your job. Return JSON only:
 Rules: answer the requests in your inbox first. Anything that needs real facts from the web (leads, prices,
 competitors, grants, trends) goes to a specialist with searches; never present guesses as research. At most 2
 requests and 2 delegations. Private work is fine; anything public, any money, any contact
-with a person goes in "proposal" for the owner's tap. Never invent clients, numbers or results. Finding and messaging clients already runs through the
+with a person goes in "proposal" for the owner's tap. Never invent clients, numbers or results. Say something is
+signed, agreed, paid or live only when WHAT THE COMPANY KNOWS says it. Finding and messaging clients already runs through the
 owner's lead cards (/lead): never propose approving outreach, reviewing leads or writing cold messages. Never write a
 reference number, application id, deadline, amount or deck figure you were not given: use [placeholders]. At most 2
 requests."""
@@ -239,7 +240,7 @@ def due(company: str, role: str, today: str, weekday: int) -> bool:
 
 def run(c: dict, role: str, today: str) -> str:
     """One officer's working session for today."""
-    from . import companies, knowledge, pa, strategist
+    from . import claims, companies, knowledge, pa, strategist
 
     spec = CATALOG[role]
     o = get(c["id"], role)
@@ -260,6 +261,8 @@ def run(c: dict, role: str, today: str) -> str:
         others=", ".join(f"{r} ({CATALOG[r]['title']})" for r in others) or "none",
         kinds="|".join(companies.kinds()), agents=", ".join(strategist.AGENTS), code_fields=code_fields), max_tokens=2000)
     o["status"] = str(out.get("status") or "").strip()[:240]
+    if claims.unproven(o["status"], companies._kb(c) + "\n" + (pa.notes_text() or "")):
+        o["status"] += " (not confirmed by the owner)"
     o["at"] = today
     o["inbox"] = []  # answered
     put(c["id"], role, o)

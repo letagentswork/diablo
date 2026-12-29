@@ -7,11 +7,10 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 from . import fmt, llm, telegram
 from . import coldmail as cm
-from .coldmail import XMAS
 
 log = logging.getLogger(__name__)
 HOT = {  # people asking to hire/buy; PER_RUN of these per company each run, in turn
@@ -54,7 +53,6 @@ easy next step (a 15-minute call). Never add clients, results, numbers, prices o
 points; never mention reviews or ratings; we are {company} (never write as if from their company); the person is
 "they"; no signature and no P.S. Also follow1 (under 60 words: a polite nudge about their post, nothing new invented)
 and follow2 (under 40 words: a polite last note).
-{xmas_note}
 Return JSON: {{"subject": "under 8 words, lower case", "body": "...", "follow1": "...", "follow2": "..."}}"""
 
 
@@ -94,7 +92,12 @@ def current() -> dict | None:
 def queue(now: datetime | None = None) -> list[dict]:
     """Asks still to show him: freshest post first (they are decided within days), 'later' ones at the back."""
     now = now or datetime.now(cm.IST)
-    fresh = [x for x in items() if x.get("status") == "new" and (now - (posted(x["post"]) or now)).days <= HOT_DAYS + 7]
+    def age(x: dict) -> int:
+        d = posted(x["post"])
+        return (now - d).days if d else (now.date() - date.fromisoformat(x.get("found") or now.date().isoformat())).days
+
+    # older than two weeks = already decided; one he sent points for stays
+    fresh = [x for x in items() if x.get("status") == "new" and (age(x) <= HOT_DAYS or x.get("points"))]
     return sorted(fresh, key=lambda x: (x.get("later", 0), -(posted(x["post"]) or now).timestamp()))
 
 
@@ -132,6 +135,32 @@ def serve(head: str = "") -> str:
         save(x)
     _card(x, head)
     return ""
+
+
+WAIT_H = 24  # the open card waits this long for his points, then the next one comes
+
+
+def unstick(now: datetime | None = None) -> bool:
+    """29 Dec: one card waited 6 days for its address and 55 posts behind it never came. It goes to the back, points kept."""
+    now = now or datetime.now(cm.IST)
+    x = current()
+    if not x or not x.get("asked_at") or now - datetime.fromisoformat(x["asked_at"]) < timedelta(hours=WAIT_H):
+        return False
+    if not queue(now):
+        return False
+    x["status"], x["later"], x["points"] = "new", x.get("later", 0) + 1, drop_chat(x.get("points", ""))
+    save(x)
+    why = "their email address" if x["points"] else "your points"
+    serve(f"⏭ <b>{fmt.esc(x['name'])}</b> waited a day for {why}, so it moved to the back. Name them in your message to "
+          "come back to it. Next:\n")
+    return True
+
+
+def _named(words: str) -> dict | None:
+    """He names a parked one ("Bharat: his address is ..."): that one, not the open card."""
+    low = " ".join(words.lower().split())
+    return next((x for x in items() if x.get("status") == "new" and x.get("later") and len(x["name"].split()) > 1
+                 and " ".join(x["name"].lower().split()[:2]) in low), None)
 
 
 def find(now: datetime | None = None) -> int:
@@ -212,9 +241,12 @@ def tap(kind: str, aid: str) -> str:
 
 def drop_chat(pts: str) -> str:
     """Cut a pasted LinkedIn chat out of saved points (23 Dec: Amit's chat was added to Bharat's points)."""
-    m = re.search(r"^[^\n]*\n[^\n]*\b\d(?:st|nd|rd|th) degree connection|^[^\n]*sent the following messages?",
+    from . import outreach
+
+    m = re.search(r"^[^\n]*\n[^\n]*\b\d(?:st|nd|rd|th) degree connection|^[^\n]*sent the following messages?|"
+                  r"^\s*\[\d[\d/.:, apm-]{6,24}\][^\n:]{1,60}:|(?:^\(no words, just the picture\)\s*)?^\[What his picture shows:",
                   pts, re.I | re.M)
-    return pts[:m.start()].rstrip() if m else pts
+    return pts[:m.start()].rstrip() if m and outreach.chat_paste(pts[m.start():]) else pts
 
 
 def points(words: str) -> str | fmt.Html:
@@ -223,9 +255,9 @@ def points(words: str) -> str | fmt.Html:
 
     from . import outreach
 
-    if outreach.li_paste(words):  # 23 Dec: a pasted LinkedIn chat landed in an ask's points; it's a lead's reply
+    if outreach.chat_paste(words):  # 23 Dec: a pasted LinkedIn chat landed in an ask's points; it's a lead's reply
         return outreach.reply(words)
-    x = current()
+    x = _named(words) or current()
     if not x:
         return "No post is waiting for your points. Send /mail asks to see the next one."
     x["points"] = drop_chat(x.get("points", ""))
@@ -246,11 +278,10 @@ def points(words: str) -> str | fmt.Html:
         x["status"] = "done"
         save(x)
         return serve(f"We've already emailed {x['name']} ({addr}) or they said no, so nothing new is written. Next:\n")
-    xmas = f" For follow-ups, include the Christmas Special Offer: {XMAS}" if x["co"] == "offdefault" else ""
     ls = links(x["co"])
     try:
         y = llm.ask_json(WRITE.format(company=cm.LABEL[x["co"]], sells=cm.SELLS[x["co"]], text=x["text"], need=x["need"],
-                                      points=pts, links="\n".join(ls) or "(none: no links)", xmas_note=xmas), max_tokens=2000) or {}
+                                      points=pts, links="\n".join(ls) or "(none: no links)"), max_tokens=2000) or {}
     except Exception as e:  # noqa: BLE001
         log.warning("Hot ask email failed: %s", type(e).__name__)
         save(x)
