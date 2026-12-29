@@ -46,6 +46,22 @@ WITH_GAIN = {
 }
 
 
+BACK = {  # 60+ days later, once ever: a fresh start, not another reminder
+    "offdefault": [
+        "Hi {name} team, Sanjay from Offdefault here. I wrote to you a while ago. A new idea for {name}: a *WhatsApp helper* "
+        "that answers customers when you are busy and *notes every enquiry*. Shall I show you how it would look? Free, and "
+        "just reply *no* if it's not for you.",
+        "Hi {name} team, Sanjay from Offdefault again after a while. What would help {name} most now: *more enquiries*, "
+        "*easier bookings*, or *less paperwork*? Tell me one and I'll send a free idea. If none, no problem at all.",
+        "Hi {name} team, it's Sanjay from Offdefault. I have time to make *one free sample page* for {name}, so you can see "
+        "it on your own phone before deciding anything. Shall I? If not, all the best to you."],
+    "": ["Hi {name} team, Sanjay from *{who}* here. I wrote to you a while ago. Is now a better time to share the short "
+         "details? Just reply *no* if it's not for you, no problem at all.",
+         "Hi {name} team, it's Sanjay from *{who}* again after a while. What would help {name} most right now? Tell me in "
+         "one line and I'll reply with a free idea. If nothing, all the best to you."],
+}
+
+
 def texts(n: int, co: str) -> list[str]:
     """The follow-ups to choose from: n = 1 (day 3) or 2 (day 7)."""
     if co == "offdefault":

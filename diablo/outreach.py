@@ -26,6 +26,7 @@ CLOSE_DAYS = 14  # still no answer: closed as no_reply
 MAX_REMINDERS = 5  # a day, so a busy week doesn't flood his Telegram
 ALERT_HOURS = 3  # a lead who answered: told again this often until he answered them (or closed the lead)
 ALERT_DAY = (9, 21)  # IST hours
+BACK_DAYS, BACK_A_DAY = 60, 3  # an old lead who never answered: one fresh message after this long, this many a day
 
 
 def add_room_lead(c: dict, t: dict) -> None:
@@ -304,7 +305,7 @@ def _due(now: datetime) -> list[tuple[dict, dict, int]]:
     out = []
     for x in rows:
         d = json.loads(x.get("detail") or "{}")
-        days = (now - datetime.fromisoformat(d.get("sent_at") or x["updated_at"])).total_seconds() / 86400
+        days = (now - _utc(d.get("sent_at") or x["updated_at"])).total_seconds() / 86400
         done = int(d.get("reminded") or 0)
         if days >= CLOSE_DAYS or (done < len(FOLLOW_UPS) and days >= FOLLOW_UPS[done]):
             out.append((x, d, int(days)))
@@ -372,7 +373,7 @@ def morning_tasks(now: datetime | None = None) -> str:
     from . import abtest, bestleads, deals
 
     n = 0
-    for part in (_task_prices, deals.task, bestleads.task, abtest.task):
+    for part in (_task_prices, deals.task, bestleads.task, abtest.task, _task_back):
         try:
             n += part(now)
         except Exception as e:  # noqa: BLE001 - one bad part must not cost him the others
@@ -394,6 +395,75 @@ def _task_prices(now: datetime) -> int:
         digest.task(f"price:{co}", f"{asked[co]} asked what {_co_name(co)} costs and no price is set. Send /price {co} "
                                    "website: your price", 85)
     return len(todo)
+
+
+# ---------------------------------------------------------------- one more try after 60 days
+
+def _back_left(now: datetime) -> int:
+    with db.connect() as c:
+        day = json.loads(db.kv_get(c, "winback_day") or "{}")
+    return BACK_A_DAY - (day.get("n", 0) if day.get("day") == (now + timedelta(hours=5, minutes=30)).date().isoformat() else 0)
+
+
+def old_leads(now: datetime) -> list[dict]:
+    """Never answered, his message is BACK_DAYS+ old, never tried again before. Skipped leads aren't here: he said no to
+    those himself, and they never got a message. Nor anyone whose number is talking to us on another card."""
+    with db.connect() as c:
+        ledger.ensure_tables(c)
+        rows = [dict(r) for r in c.execute("SELECT * FROM leads WHERE agent=? AND stage='no_reply' ORDER BY updated_at, id",
+                                           (AGENT,))]
+        busy = {_digits(r[0]) for r in c.execute("SELECT contact FROM leads WHERE agent=? AND stage IN ('contacted',"
+                                                 "'replied','won','lost') AND contact != ''", (AGENT,))}
+    out = []
+    for x in rows:
+        d = json.loads(x.get("detail") or "{}")
+        if (not d.get("winback") and _digits(x.get("contact") or "") not in busy
+                and now - _utc(d.get("sent_at") or x["updated_at"]) >= timedelta(days=BACK_DAYS)
+                and (d.get("li") or telegram.wa_link(x.get("contact") or "", "x"))):
+            out.append(x)
+    return out
+
+
+def _utc(at: str) -> datetime:
+    t = datetime.fromisoformat(at)
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)  # LinkedIn leads keep only the day
+
+
+def win_back(now: datetime | None = None) -> str:
+    """The next old lead with a fresh message, at most BACK_A_DAY a day. Showing the card uses up its one time."""
+    from . import angles, offers
+
+    now = now or datetime.now(timezone.utc)
+    left, old = _back_left(now), old_leads(now)
+    if left <= 0 or not old:
+        return "👋 That's all the old leads for today." if left <= 0 else "👋 No old leads to write to again right now."
+    x = old[0]
+    d, name = json.loads(x.get("detail") or "{}"), x.get("name") or "there"
+    co = d.get("co") or "offdefault"
+    options = angles.BACK.get(co) or angles.BACK[""]
+    extra = offers.active(co)
+    msg = options[angles.turn(f"{co}:back") % len(options)].format(name=name, who=_co_name(co)) + (f"\n\n{extra}" if extra else "")
+    _note(x["id"], winback=now.date().isoformat())
+    with db.connect() as c:
+        db.kv_set(c, "winback_day", json.dumps({"day": (now + timedelta(hours=5, minutes=30)).date().isoformat(),
+                                                "n": BACK_A_DAY - left + 1}))
+    (shown, chat), e = _channel(x, d, msg), fmt.esc
+    days = (now - _utc(d.get("sent_at") or x["updated_at"])).days
+    telegram.send(fmt.Html(f"<b>👋 One more try · {e(name)}</b> ({e(_co_name(co))})\nYou wrote {days} days ago and they never "
+                           f"answered. This is the only time I bring them back.\n\n<b>Message</b>:\n{shown}"),
+                  buttons=chat + [[("✅ Sent", f"lead:back:{x['id']}"), ("⏭ Leave them", "lead:backs")],
+                                  [("💬 They replied", f"lead:replied:{x['id']}"), ("❌ Not interested", f"lead:lost:{x['id']}")]])
+    return ""
+
+
+def _task_back(now: datetime) -> int:
+    from . import digest
+
+    n = min(len(old_leads(now)), _back_left(now))
+    if n > 0:
+        digest.task("winback", f"Say hello again to {n} old lead{'s' if n != 1 else ''} from {BACK_DAYS}+ days ago, message "
+                               "ready", 40, [("👋 Show the first", "lead:backs")])
+    return int(n > 0)
 
 
 # ---------------------------------------------------------------- they answered
@@ -743,7 +813,7 @@ def command(arg: str) -> str:
     /lead stats -> the funnel and reply rates. /lead best -> today's 10 best. Buttons: sent|nowa|skip|replied|details|won|lost|fu:<id>, next:<city>, fudue, board."""
     verb, _, rest = (arg or "").strip().partition(":")
     if verb in ("sent", "nowa", "skip", "replied", "won", "lost", "fu", "details", "hello", "answered", "call", "propsent",
-                "proposal", "brief") and rest.isdigit():
+                "proposal", "brief", "back") and rest.isdigit():
         x = _get(int(rest))
         if not x:
             return "🎯 I can't find that lead any more."
@@ -784,6 +854,11 @@ def command(arg: str) -> str:
             from . import proposal
 
             return proposal.tap(x)
+        if verb == "back":  # stays no_reply, so no follow-ups start again; "They replied" still works on the card
+            if d.get("winback_sent"):
+                return f"👍 Already logged for {x.get('name')}."
+            _stage(x["id"], x["stage"], winback_sent=db.now())
+            return win_back() or ""
         if verb == "brief":
             from . import callbrief
 
@@ -825,6 +900,8 @@ def command(arg: str) -> str:
         if buttons:
             telegram.send(text, buttons=buttons)
         return "" if buttons else text
+    if verb == "backs":
+        return win_back()
     if verb == "deals":
         from . import deals
 
