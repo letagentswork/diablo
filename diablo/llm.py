@@ -303,8 +303,11 @@ def pool() -> list[str]:
 
 
 def _pool_ready(name: str) -> bool:
-    if time.time() < _pool_down.get(name, 0):
-        return False
+    return time.time() >= _pool_down.get(name, 0) and _available(name)
+
+
+def _available(name: str) -> bool:
+    """Set up on this machine (key present), resting or not."""
     if name == "fallback":
         return backup_ready()
     if name.startswith("github:"):
@@ -336,15 +339,128 @@ def _call_pool(name: str, prompt: str, system: str, max_tokens: int, want_json: 
 def _ask_pool(prompt: str, system: str, max_tokens: int, want_json: bool) -> str:
     """Try every free brain in the pool. Raises RuntimeError when none answers."""
     errors = []
-    for name in pool():
+    for name in _ranked():
         if not _pool_ready(name):
             continue
         try:
-            return _call_pool(name, prompt, system, max_tokens, want_json)
+            text = _call_pool(name, prompt, system, max_tokens, want_json)
+            _used(name, True)
+            return text
         except (RuntimeError, requests.RequestException, KeyError, TypeError) as e:
             _pool_down[name] = time.time() + 10 * 60
+            _used(name, False)
             errors.append(f"{name}: {str(e)[:80]}")
     raise RuntimeError("No free brain answered: " + "; ".join(errors or ["none configured"]))
+
+
+# ---------------------------------------------------------------- which brains earn their place (weekly test, owner's no. 48)
+
+CHECK = ('A shop sold 17 cups on Monday and 26 cups on Tuesday. Reply with JSON only: '
+         '{"total": <cups sold on both days together>, "busier_day": "<Monday or Tuesday>"}')
+KEEP_WORKING = 2  # a brain is only dropped while at least this many others passed their last check
+MIN_USES = 10     # calls + checks before a brain's place in the line may change
+
+
+def _brains() -> dict[str, dict]:
+    """{brain: its record}. One kv row each (brain:<name>): checks [[when, passed, seconds]...], use [ok, failed], out."""
+    from . import db
+
+    try:
+        with db.connect() as conn:
+            rows = conn.execute("SELECT key, value FROM kv WHERE key LIKE 'brain:%'").fetchall()
+        return {k[6:]: json.loads(v) for k, v in rows}
+    except Exception:  # noqa: BLE001 - no memory here: the configured order
+        return {}
+
+
+def _save_brain(name: str, rec: dict) -> None:
+    from . import db
+
+    try:
+        with db.connect() as conn:
+            db.kv_set(conn, f"brain:{name}", json.dumps(rec))
+    except Exception:  # noqa: BLE001 - bookkeeping never costs an answer
+        pass
+
+
+def _used(name: str, ok: bool) -> None:
+    rec = _brains().get(name, {})
+    good, bad = rec.get("use", [0, 0])
+    if good + bad >= 200:  # the last weeks count more than December
+        good, bad = good // 2, bad // 2
+    _save_brain(name, {**rec, "use": [good + ok, bad + (not ok)]})
+
+
+def dropped() -> set[str]:
+    """Brains in the pool that failed their checks and are skipped until a check passes again."""
+    recs = _brains()
+    return {n for n in pool() if recs.get(n, {}).get("out")}
+
+
+def _ranked() -> list[str]:
+    """The pool without dropped brains, the most reliable first, then the fastest. A brain with too little data keeps
+    its place from settings."""
+    recs, names = _brains(), pool()
+    line = [n for n in names if not recs.get(n, {}).get("out")]
+    if not any(_available(n) for n in line):
+        line = names  # only dropped ones are set up here: better than nobody
+
+    def score(n: str) -> tuple | None:
+        checks, (good, bad) = recs.get(n, {}).get("checks", []), recs.get(n, {}).get("use", [0, 0])
+        secs = sorted(c[2] for c in checks if c[1])
+        good, total = good + len(secs), good + bad + len(checks)
+        return (-round(good / total, 1), round(secs[len(secs) // 2] / 2)) if total >= MIN_USES and secs else None
+
+    known = {n: s for n in line if (s := score(n))}
+    best = iter(sorted(known, key=known.get))  # stable: a tie keeps the settings order
+    return [next(best) if n in known else n for n in line]
+
+
+def _record(name: str, ok: bool, secs: float, now) -> str:
+    """Note one check. Returns a line for the owner when the brain is dropped or comes back."""
+    from datetime import datetime, timedelta
+
+    recs = _brains()
+    rec = recs.get(name, {})
+    checks = (rec.get("checks", []) + [[now.isoformat(timespec="seconds"), bool(ok), round(secs, 1)]])[-8:]
+    was, last = bool(rec.get("out")), checks[-3:]
+    others = sum(1 for n in pool() if n != name and _available(n) and not recs.get(n, {}).get("out")
+                 and (recs.get(n, {}).get("checks") or [[0, False]])[-1][1])
+    dead = len(last) == 3 and not any(c[1] for c in last) and others >= KEEP_WORKING and (
+        datetime.fromisoformat(last[2][0]) - datetime.fromisoformat(last[0][0]) >= timedelta(days=2))
+    out = not ok and (was or dead)
+    _save_brain(name, {**rec, "checks": checks, "out": out})
+    nice = name.removeprefix("direct:").replace(":", " ")
+    if out and not was:
+        return (f"\U0001f9e0 The free AI brain {nice} failed 3 checks in a row, so I stopped asking it. {others} others work. "
+                "I test it every week and bring it back when it answers.")
+    return f"\U0001f9e0 The free AI brain {nice} works again and is back in the team." if was and not out else ""
+
+
+def brain_check(now=None) -> list[str]:
+    """Every run: test the ONE brain whose turn it is. Each brain once a week; a failing one again the next day, so a
+    dead one is out after 3 failures over 2 days."""
+    from datetime import datetime, timedelta, timezone
+
+    now, recs = now or datetime.now(timezone.utc), _brains()
+    for name in pool():
+        last = (recs.get(name, {}).get("checks") or [None])[-1]
+        wait = timedelta(days=1 if last and not last[1] and not recs[name].get("out") else 7)
+        if not _available(name) or (last and now - datetime.fromisoformat(last[0]) < wait):
+            continue
+        t0, ok = time.time(), False
+        try:
+            got = extract_json(_call_pool(name, CHECK, "You are careful with numbers. JSON only.", 200, True))
+            ok = int(got["total"]) == 43 and "tue" in str(got["busier_day"]).lower()
+        except Exception as e:  # noqa: BLE001 - a failed check is the answer
+            log.info("Brain check: %s failed (%s)", name, type(e).__name__)
+        news = _record(name, ok, time.time() - t0, now)
+        if news:
+            from . import digest
+
+            digest.note("evening", news, key=f"brain:{name}")
+        return [f"Brain check: {name} {'passed' if ok else 'failed'}"]
+    return []
 
 
 def probe() -> dict:

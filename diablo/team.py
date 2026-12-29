@@ -39,7 +39,9 @@ AGENTS: dict[str, str] = {
 def enabled() -> list[str]:
     """Built-in agents plus the ones Diablo hired (with the owner's approval). No cap on how many."""
     cfg = settings().get("team", {})
-    off = set(cfg.get("disabled") or [])
+    from . import results
+
+    off = set(cfg.get("disabled") or []) | results.paused()  # paused by the owner's tap (no results in 30 days)
     names = [a for a in AGENTS if a not in off]
     try:
         from .agents import factory
@@ -330,7 +332,7 @@ def _short(text: str, n: int) -> str:
 
 def send_digest(force: bool = False) -> int:
     """One message with every pending item: [Approve all] [Review each]. Sent once a day (or forced)."""
-    for name in enabled():
+    for name in {*AGENTS, *enabled()}:
         load(name)  # make sure actions are registered
     items = ledger.pending_approvals()
     if not items:
@@ -340,8 +342,12 @@ def send_digest(force: bool = False) -> int:
         if not force and db.kv_get(conn, "digest_sent_ids") == ids:
             return 0
         db.kv_set(conn, "digest_sent_ids", ids)
+    from . import claims
+
+    facts = claims.known()
+    sure = sum(not claims.flag(i, facts) for i in items)  # Approve all leaves the unconfirmed ones out
     telegram.send(digest_text(items),
-                  buttons=[[(f"✅ Approve all ({len(items)})", "dg:all"), ("🔎 Review each", "dg:review")]])
+                  buttons=[([(f"✅ Approve all ({sure})", "dg:all")] if sure else []) + [("🔎 Review each", "dg:review")]])
     return len(items)
 
 
@@ -373,9 +379,9 @@ def review_text(i: dict) -> str:
 
 def handle_tap(kind: str, arg: str) -> str | None:
     """Callback buttons from the digest. Returns the reply text."""
-    for name in enabled():
+    for name in {*AGENTS, *enabled()}:  # a paused agent's waiting items still work
         load(name)
-    from . import engineer, strategist  # noqa: F401 - registers Diablo's own actions (proposals, code fixes)
+    from . import engineer, results, strategist  # noqa: F401 - registers Diablo's own actions (proposals, code fixes)
     if kind == "dg" and arg == "all":
         from . import claims
 
@@ -386,6 +392,10 @@ def handle_tap(kind: str, arg: str) -> str | None:
         n = len(results)
         return f"✅ Approved {n} item{'s' if n != 1 else ''}." + (f"\n⚠️ {failed} failed. See the Sheet." if failed else "") + (
             f"\n⚠️ {len(held)} left out: they claim something you haven't confirmed. Send /approvals to see them." if held else "")
+    if kind == "dg" and arg.startswith("build:") and arg[6:].isdigit():
+        return engineer.build_anyway(int(arg[6:]))
+    if kind == "dg" and arg.startswith("wake:"):
+        return results.wake(arg[5:])
     if kind == "dg" and arg == "review":
         _review_each()
         return None
@@ -420,7 +430,13 @@ COMMANDS: dict[str, tuple[str, str]] = {
 
 def handle_command(cmd: str, arg: str) -> str:
     if cmd == "team":
-        return roster()
+        from . import results
+
+        asleep = [a for a in AGENTS if a in results.paused()]
+        if not asleep:
+            return roster()
+        telegram.send(roster(), buttons=[[(f"▶️ Wake {a.title()}", f"dg:wake:{a}")] for a in asleep])
+        return ""
     if cmd == "approvals":
         n = send_digest(force=True)
         return "" if n else "Nothing waiting for you. ✅"

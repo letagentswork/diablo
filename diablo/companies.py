@@ -326,7 +326,23 @@ ORDER = ("stay", "socialhouse", "snout", "offdefault", "sol")
 
 
 def tick(units: int = 3) -> list[str]:
-    """The 30-minute check: a few units of work per run. Officers work first (from 06:00 IST); a company's CEO
+    """The 30-minute check: the companies work, then the CEOs' one message goes out when it's ready."""
+    done = _work(units)
+    try:
+        sent = send_reports(_local_now())
+    except Exception as e:  # noqa: BLE001 - a report must never break the check
+        log.warning("The CEOs' message failed: %s", type(e).__name__)
+        sent = ""
+    return done + ([sent] if sent else [])
+
+
+def _todo() -> list[dict]:
+    return sorted((c for c in all() if c["id"] not in NOT_RUN and not c.get("paused")),
+                  key=lambda c: ORDER.index(c["id"]) if c["id"] in ORDER else len(ORDER))
+
+
+def _work(units: int) -> list[str]:
+    """A few units of work per run. Officers work first (from 06:00 IST); a company's CEO
     reports once all its active officers are done (or from 12:00 regardless), StayEdge first."""
     from . import officers
 
@@ -334,8 +350,7 @@ def tick(units: int = 3) -> list[str]:
     if now.hour < 6:
         return []
     today, weekday = now.date().isoformat(), now.weekday()
-    todo = sorted((c for c in all() if c["id"] not in NOT_RUN and not c.get("paused")),
-                  key=lambda c: ORDER.index(c["id"]) if c["id"] in ORDER else len(ORDER))
+    todo = _todo()
     done: list[str] = []
     for c in todo:  # every company's team exists before anyone works (a busy company used to starve the others)
         officers.seed(c["id"])
@@ -364,7 +379,7 @@ def tick(units: int = 3) -> list[str]:
             with db.connect() as conn:
                 db.kv_set(conn, f"company_day:{c['id']}", today)
             try:
-                done.append(run_ceo(c, today))
+                done.append(run_ceo(c, today, hold=True))
             except Exception as e:  # noqa: BLE001
                 log.warning("CEO of %s failed: %s", c["name"], e)
         from . import board, client_room
@@ -393,7 +408,8 @@ def kinds() -> list[str]:
     return ["draft", "agent", "owner"] + (["code"] if code_access() else [])
 
 
-def run_ceo(c: dict, today: str) -> str:
+def run_ceo(c: dict, today: str, hold: bool = False) -> str:
+    """One company's daily report. hold=True keeps it for the CEOs' one message (send_reports)."""
     from . import claims, pa, strategist
     from .money import ledger
 
@@ -473,10 +489,81 @@ def run_ceo(c: dict, today: str) -> str:
         moves.append((aid, kind, who + str(m["title"])[:90], detail))
     if not status and not moves:
         return f"{c['name']}: no report"
-    telegram.send(daily_message(c, status, prios, moves, team, week, review),
-                  buttons=[[(f"\u2705 {n}", f"ap:{aid}"), (f"\u274c {n}", f"rj:{aid}")]
-                           for n, (aid, *_rest) in enumerate(moves, 1)] or None)
+    if hold:
+        with db.connect() as conn:
+            db.kv_set(conn, f"{REPORT}{today}:{c['id']}", json.dumps(
+                {"name": c["name"], "ceo": c.get("ceo", "CEO"), "status": status, "prios": prios, "moves": moves,
+                 "week": week if isinstance(week, dict) else {}, "review": review}, ensure_ascii=False))
+    else:
+        telegram.send(daily_message(c, status, prios, moves, team, week, review),
+                      buttons=[[(f"\u2705 {n}", f"ap:{aid}"), (f"\u274c {n}", f"rj:{aid}")]
+                               for n, (aid, *_rest) in enumerate(moves, 1)] or None)
     return f"{c['name']}: {status[:80]} ({len(moves)} moves)"
+
+
+REPORT = "ceo_report:"  # one kv row per company and day until the message is out
+LATEST_H = 13  # IST: the message goes out by now even when a company is still working
+
+
+def send_reports(now: datetime) -> str:
+    """All CEOs in one message: once a day, when the last one reported or at 13:00 IST. A report that comes in later
+    (a new project makes a CEO look again) is a line in the evening message; its moves wait in /approvals."""
+    from . import digest
+    from .money import ledger
+
+    today = now.date().isoformat()
+    with db.connect() as conn:
+        rows = [(k, json.loads(v)) for k, v in conn.execute(
+            "SELECT key, value FROM kv WHERE substr(key, 1, ?)=? ORDER BY key", (len(REPORT), REPORT))]
+        for k, _ in rows:
+            if not k.startswith(f"{REPORT}{today}:"):  # yesterday's: old news
+                conn.execute("DELETE FROM kv WHERE key=?", (k,))
+        sent = db.kv_get(conn, "ceo_reports_sent") == today
+    rank = [c["id"] for c in _todo()]
+    rows = sorted(((k, r) for k, r in rows if k.startswith(f"{REPORT}{today}:")),
+                  key=lambda x: rank.index(i) if (i := x[0].rsplit(":", 1)[1]) in rank else len(rank))
+    if not rows or (not sent and now.hour < LATEST_H and any(due(c, today) for c in _todo())):
+        return ""
+    if sent:
+        for k, r in rows:
+            n = len(r["moves"])
+            digest.note("evening", f"\U0001f3e2 {r['name']}: {r['status'][:160] or 'new moves'}"
+                        + (f" ({n} move{'s' if n != 1 else ''} in /approvals)" if n else ""), key=f"ceo:{k.rsplit(':', 1)[1]}")
+    else:
+        with db.connect() as conn:  # first: if the send breaks half-way it must not go out twice (evening line instead)
+            db.kv_set(conn, "ceo_reports_sent", today)
+        waiting = {i["id"] for i in ledger.pending_approvals()}
+        text, buttons = reports_message([r for _, r in rows], waiting)
+        telegram.send(text, buttons=buttons or None)
+    with db.connect() as conn:
+        conn.executemany("DELETE FROM kv WHERE key=?", [(k,) for k, _ in rows])
+    return f"CEO reports: {len(rows)} in " + ("the evening message" if sent else "one message")
+
+
+def reports_message(reports: list[dict], waiting: set[int]) -> tuple[fmt.Html, list]:
+    """Per company one line + its plan folded, then every move still waiting for him, numbered with its buttons."""
+    e = fmt.esc
+    out, moves = [f"<b>\U0001f3e2 Your {len(reports)} companies today</b>" if len(reports) > 1 else "<b>\U0001f3e2 Your company today</b>"], []
+    for r in reports:
+        out += ["", f"<b>{e(r['name'])}</b>: {e(r['status'] or 'no news')}"]
+        plan = [f"\u2022 {x}" for x in r["prios"]]
+        if r["week"]:
+            plan += ["\U0001f5d3 This week"] + [f"\u2022 {str(k).upper()}: {str(t)[:120]}" for k, t in r["week"].items()]
+        if r["review"]:
+            plan.append(f"\U0001f4ca Week in review: {r['review']}")
+        if plan:
+            out.append(str(fmt.fold("", plan)))
+        moves += [(m, r["name"]) for m in r["moves"] if m[0] in waiting]
+    if moves:
+        out += ["", "<b>Needs your tap</b>"]
+    rows = []
+    for n, ((aid, kind, title, why), name) in enumerate(moves, 1):
+        doubt = " \u26a0\ufe0f <b>not confirmed by you</b>" if why.startswith("\u26a0") else ""
+        out.append(f"{n}. {ICON.get(kind, '')} {e(name)}: {e(title)}{doubt}")
+        if why:
+            out.append(str(fmt.fold("", [why])))
+        rows.append([(f"\u2705 {n}", f"ap:{aid}"), (f"\u274c {n}", f"rj:{aid}")])
+    return fmt.Html("\n".join(out)), rows
 
 
 ICON = {"draft": "\u270d\ufe0f", "agent": "\U0001f916", "owner": "\U0001f464", "code": "\U0001f4bb"}

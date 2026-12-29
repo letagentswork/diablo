@@ -73,15 +73,19 @@ def test_officers_work_then_ceo_sends_one_message_with_their_best_moves(monkeypa
     done = []
     for _ in range(3):  # 3 units per run: StayEdge's 5 officers, then its CEO
         done += companies.tick()
+    assert not [d for m, d in setup if m == "sendMessage"]  # held until the last CEO has reported
+    for _ in range(4):
+        done += companies.tick()
     assert done[0].startswith("StayEdge CRO") and any(d.startswith("StayEdge:") for d in done)
     assert any("audit cover design" in m["what"] for m in officers.get("stay", "cco")["inbox"]) or         officers.get("stay", "cco")["at"]  # cco may already have answered it today
     assert officers.work_log("stay")[0]["title"] == "Lead list"
     msgs = [d for m, d in setup if m == "sendMessage"]
     assert len(msgs) == 1 and "Follow up the 3 proposals" in msgs[0]["text"] and "CRO: WhatsApp follow-up" in msgs[0]["text"]
     kb = json.loads(msgs[0]["reply_markup"])["inline_keyboard"]
-    assert len(kb) == 1 and kb[0][0]["callback_data"].startswith("ap:")  # bad pick and no-access code move dropped
+    assert len(kb) == msgs[0]["text"].count("CRO: WhatsApp follow-up") and "Repo change" not in msgs[0]["text"]
+    assert kb[0][0]["callback_data"].startswith("ap:")  # bad pick and no-access code move dropped
     assert any("3 posts on listing mistakes" in m["what"] for m in officers.get("stay", "cmo")["inbox"])
-    assert "The team (5)" in msgs[0]["text"]
+    assert "Your 5 companies today" in msgs[0]["text"] and msgs[0]["text"].count("Follow up the 3 proposals") == 5
 
 
 def test_officer_command(monkeypatch):
@@ -235,3 +239,88 @@ def test_company_repo_fix_opens_a_pull_request_that_always_waits_for_ship(monkey
     assert calls[0][2] == "me/site" and calls[0][3]["json"]["base"] == "master"
     assert engineer.get(job["id"])["risk"] == ["company repo: you review every change"]
     assert any(m == "sendMessage" and "Ship it" in d.get("reply_markup", "") for m, d in setup)
+
+
+# ---------------------------------------------------------------- the CEOs' one message (owner's list no. 40)
+
+def _held(cid, n_moves=1, doubt=False, day="2026-12-02"):
+    moves = []
+    for n in range(n_moves):
+        why = "\u26a0\ufe0f Not confirmed by you: LOI signed. because" if doubt else "because"
+        aid = ledger.queue_approval("diablo", strategist.ACTION, f"[{cid}] move {n}", why, {"kind": "draft"})
+        moves.append([aid, "draft", f"move {n} of {cid}", why])
+    with dbmod.connect() as conn:
+        dbmod.kv_set(conn, f"company_day:{cid}", day)
+        dbmod.kv_set(conn, f"ceo_report:{day}:{cid}", json.dumps(
+            {"name": cid.title(), "ceo": "X", "status": f"{cid} status", "prios": ["p1"], "moves": moves, "week": {}, "review": ""}))
+    return [m[0] for m in moves]
+
+
+def _at(hour, minute=0):
+    return datetime(2026, 12, 2, hour, minute, tzinfo=ZoneInfo("Asia/Kolkata"))
+
+
+def _texts(setup):
+    return [d for m, d in setup if m == "sendMessage"]
+
+
+def test_waits_for_the_last_ceo_then_sends_once(setup):
+    ids = [c["id"] for c in companies._todo()]
+    for cid in ids[:-1]:
+        _held(cid)
+    assert companies.send_reports(_at(11)) == "" and not _texts(setup)
+    last = _held(ids[-1], 2, doubt=True)
+    assert "5 in one message" in companies.send_reports(_at(11, 30))
+    msg = _texts(setup)[0]
+    kb = json.loads(msg["reply_markup"])["inline_keyboard"]
+    assert [r[0]["text"] for r in kb] == [f"\u2705 {n}" for n in range(1, 7)] and kb[-1][1]["callback_data"] == f"rj:{last[1]}"
+    assert msg["text"].count("not confirmed by you") == 2 and msg["text"].index("Stay") < msg["text"].index("Sol")
+    assert companies.send_reports(_at(12)) == "" and companies.send_reports(_at(14)) == "" and len(_texts(setup)) == 1
+
+
+def test_one_oclock_is_the_latest_and_a_late_report_is_an_evening_line(setup):
+    from diablo import digest
+
+    _held("stay")
+    assert companies.send_reports(_at(12, 59)) == ""
+    assert "1 in one message" in companies.send_reports(_at(13))
+    _held("snout")
+    assert "evening" in companies.send_reports(_at(15)) and len(_texts(setup)) == 1
+    assert "Snout: snout status (1 move in /approvals)" in digest.take("evening")[0]["text"]
+
+
+def test_a_broken_send_never_repeats_and_nothing_is_lost(monkeypatch, setup):
+    from diablo import digest
+
+    _held("stay")
+    monkeypatch.setattr(companies, "_work", lambda units: [])
+    monkeypatch.setattr(companies, "_local_now", lambda: _at(13))
+    real = telegram.send
+    monkeypatch.setattr(telegram, "send", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    assert companies.tick() == []
+    monkeypatch.setattr(telegram, "send", real)
+    assert "evening" in companies.tick()[0] and not _texts(setup) and len(digest.take("evening")) == 1
+
+
+def test_moves_he_already_tapped_and_old_reports_are_left_out(setup):
+    aid = _held("stay", 2)[0]
+    _held("snout", day="2026-12-01")
+    ledger.decide(aid, False)
+    companies.send_reports(_at(13))
+    text = _texts(setup)[0]["text"]
+    assert "move 1 of stay" in text and "move 0 of stay" not in text and "snout" not in text
+
+
+def test_a_paused_company_never_holds_the_message_up(setup):
+    ids = [c["id"] for c in companies._todo()]
+    c = companies.find(ids[-1])
+    companies.save({**c, "paused": True})
+    for cid in ids[:-1]:
+        _held(cid)
+    assert "4 in one message" in companies.send_reports(_at(10))
+
+
+def test_a_manual_ceo_run_answers_at_once(monkeypatch, setup):
+    monkeypatch.setattr(llm, "ask_json", lambda p, **k: {"status": "all quiet", "priorities": ["Call 2 hosts"]})
+    companies.run_ceo(companies.find("stay"), "2026-12-02")
+    assert "all quiet" in _texts(setup)[0]["text"]

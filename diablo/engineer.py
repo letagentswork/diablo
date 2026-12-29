@@ -12,6 +12,8 @@ change, runs the whole test suite, pushes a fix/<id> branch and calls finish():
 - safe change (plain agent/code/test files, small) -> merged at once, owner told afterwards;
 - risky change (posting, money, approvals, Telegram/relay security, workflows, new packages, big diffs)
   -> Approve/Reject buttons on Telegram; merged only on Approve.
+Something new is first looked up (diablo/exists.py): when Diablo already has it, the job is not started (status
+"exists"); the owner hears what already does it, with a "Build it anyway" button.
 Workflow files can't be changed by the Actions token, so those (and secrets, accounts, payments) are the only
 things that still need the owner at Claude Code.
 """
@@ -43,7 +45,7 @@ Read CLAUDE.md first: it explains the system and the house rules. Then do this j
 
 JOB #{id}: {what}
 {detail}
-
+{related}
 Rules:
 - Make the smallest change that really fixes it (the ponytail skill: reuse what exists before writing new code);
   keep the code style. Add or update a test in tests/.
@@ -55,7 +57,11 @@ Rules:
 - Don't add new pip packages unless there is no other way (say so in your summary).
 - When done, write fix_summary.txt (in the repo root; it is not committed) in plain English:
   line 1 "Before: <what happened before, as the owner saw it>", line 2 "After: <what happens now>",
-  then 1-2 lines on what you changed and why."""
+  then 1-2 lines on what you changed and why.{already}"""
+
+ALREADY = """
+- If Diablo ALREADY does everything this job asks, change no code: write only this line in fix_summary.txt:
+  "ALREADY EXISTS: <what does it and how the owner uses it, one plain sentence>"."""
 
 
 COMPANY_PROMPT = """You are the engineer for {company}, one of the owner's companies run by his AI team (budget $0).
@@ -133,21 +139,48 @@ def _update(job_id: int, **kw) -> dict | None:
 
 def queue(what: str, source: str = "diablo", detail: str = "", start: bool = True, repo: str = "") -> dict:
     """Add a job (deduplicated against open and recently finished ones). Starts it at once when nothing runs."""
+    from . import exists
+
     items = jobs()
     key = _norm(what)
     recent = _now() - timedelta(days=3)
+    new = not repo and exists.feature(what, source)
     for j in items:
+        if j["status"] == "exists" and not new:  # "we have that" never swallows a report that it's broken
+            continue
         if (j.get("repo") or "") == repo and (_norm(j["what"]) == key or same_work(j["what"], what)) and (
                 j["status"] in ("queued", "working", "review") or datetime.fromisoformat(j["at"]) > recent):
+            if j["status"] == "exists" and source in exists.OWNER_SOURCES:
+                _tell_exists(j)
             return j
     # seconds since 1 Dec 2026: runs saving at the same time can't hand out the same number
     job = {"id": max(int(_now().timestamp()) - 1796083200, max([j["id"] for j in items] or [0]) + 1), "what": what[:500], "detail": detail[:2000],
            "source": source, "status": "queued", "tries": 0, "at": _now().isoformat(timespec="seconds"),
            **({"repo": repo} if repo else {})}
+    have = exists.check(what, detail) if new else ""
+    if have:
+        job.update(status="exists", reason=have)
     _save([job])
-    if start:
+    if have and source in exists.OWNER_SOURCES:
+        _tell_exists(job)
+    if start and not have:
         dispatch()
     return job
+
+
+def _tell_exists(j: dict) -> None:
+    telegram.send(fmt.Html(f"🛠 <b>You already have this:</b> {fmt.esc(j.get('reason', ''))}\n<i>{fmt.esc(j['what'][:140])}</i>"),
+                  buttons=[[("🔨 Build it anyway", f"dg:build:{j['id']}")]])
+
+
+def build_anyway(job_id: int) -> str:
+    """His tap on "Build it anyway": the same job, no more questions."""
+    j = get(job_id)
+    if not j or j["status"] != "exists":
+        return f"🛠 Job #{job_id} is already {j['status'] if j else 'gone'}."
+    _update(job_id, status="queued", forced=True, at=_now().isoformat(timespec="seconds"))
+    dispatch()
+    return f"🛠 OK, job #{job_id} is with my engineer."
 
 
 def cancel(job_id: int) -> bool:
@@ -242,7 +275,11 @@ def prompt(job_id: int) -> str:
 
         co = next((c["name"] for c in companies.all() if j["repo"] in (c.get("repos") or [])), j["repo"])
         return COMPANY_PROMPT.format(company=co, id=j["id"], what=j["what"], detail=detail)
-    return CODER_PROMPT.format(id=j["id"], what=j["what"], detail=detail)
+    from . import exists
+
+    may_exist = exists.feature(j["what"], j.get("source", "")) and not j.get("forced")
+    return CODER_PROMPT.format(id=j["id"], what=j["what"], detail=detail, already=ALREADY if may_exist else "",
+                               related=exists.hint(j["what"], j.get("detail", "")))
 
 
 def risk(files: list[str], lines_changed: int) -> list[str]:
@@ -262,6 +299,14 @@ def finish(job_id: int, branch: str, files: list[str], lines_changed: int, tests
     if not j:
         return "missing"
     summary = (summary or "").strip()[:900]
+    if not files and not j.get("repo") and not j.get("forced") and summary.upper().startswith("ALREADY EXISTS:"):
+        from . import exists
+
+        if exists.feature(j["what"], j.get("source", "")):  # the coder found it in the code; a bug stays a bug
+            j = _update(job_id, status="exists", reason=" ".join(summary[15:].split())[:220])
+            if j["source"] in exists.OWNER_SOURCES:
+                _tell_exists(j)
+            return "exists"
     if not summary or BROKEN_SUMMARY.search(summary):  # 15 Dec: a Gemini quota error became the text he approved
         summary = ("The coding tool left no summary, so read the change itself before you ship it.\n"
                    f"Changed: {', '.join(files)[:400]}")
@@ -343,7 +388,7 @@ def audit(lines: list[str] | None = None) -> list[str]:
         fresh = _now() - datetime.strptime(brains.get("at", ""), "%Y-%m-%d %H:%M UTC").replace(tzinfo=timezone.utc) < timedelta(days=2)
     except ValueError:
         fresh = False
-    dead = [k for k, v in brains.items() if fresh and k in llm.pool() and str(v).startswith("FAILED")
+    dead = [k for k, v in brains.items() if fresh and k in llm.pool() and k not in llm.dropped() and str(v).startswith("FAILED")
             and "overloaded" not in str(v)]
     if dead:
         found.append(("These free AI brains fail in pa-test: " + ", ".join(dead) +
