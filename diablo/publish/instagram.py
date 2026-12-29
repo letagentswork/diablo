@@ -222,11 +222,12 @@ def upload_video(upload_uri: str, video_path: str) -> None:
 def wait_until_ready(container_id: str, timeout_s: int = 900, every_s: int = 10) -> None:
     deadline = time.time() + timeout_s
     while time.time() < deadline:
-        status = meta.get(container_id, {"fields": "status_code,status"}, token=_token()).get("status_code")
+        got = meta.get(container_id, {"fields": "status_code,status"}, token=_token())
+        status = got.get("status_code")
         if status == "FINISHED":
             return
         if status in ("ERROR", "EXPIRED"):
-            raise RuntimeError(f"Instagram could not process the video (status {status}).")
+            raise RuntimeError(f"Instagram could not process the video (status {status}). {got.get('status') or ''}".strip())
         time.sleep(every_s)
     raise TimeoutError("Instagram took too long to process the video.")
 
@@ -259,8 +260,26 @@ def conform(video_path: str) -> str:
 
 def publish_reel(video_path: str, caption: str, trial: str | None = None, cover_offset_ms: int | None = None) -> str:
     """Upload and publish a reel. Returns the published media id."""
+    from . import uploads
+
     check_not_blocked()
     video = conform(video_path)
+    facts = {**uploads.probe(video), **uploads.caption_facts(caption), "conformed": str(video) != str(video_path),
+             "trial": bool(trial), "collaborators": 0 if trial else len(collaborators()), "route": "hosted" if trial else "direct"}
+    try:
+        media_id = _send_reel(video, caption, trial, cover_offset_ms, facts, video_path)
+    except Exception as e:
+        uploads.record(video_path, facts, e)
+        raise
+    uploads.record(video_path, facts)
+    log.info("Published %s reel %s", "trial" if trial else "regular", media_id)
+    return media_id
+
+
+def _send_reel(video: str, caption: str, trial: str | None, cover_offset_ms: int | None, facts: dict, video_path: str) -> str:
+    """Container, upload, publish. facts["route"] ends as the route that was used last."""
+    from . import uploads
+
     copy = None
     if trial:  # Meta's trial example uses video_url; resumable uploads were seen posting a NORMAL reel to followers
         from .. import media
@@ -289,6 +308,8 @@ def publish_reel(video_path: str, caption: str, trial: str | None = None, cover_
                 if not copy:
                     raise
                 log.warning("Direct reel upload refused (ProcessingFailedError); Instagram fetches a hosted copy instead")
+                uploads.record(video_path, facts, e)
+                facts["route"] = "hosted"
                 container = create_reel_container(caption, cover_offset_ms=cover_offset_ms, video_url=copy[0])
                 wait_until_ready(container["id"])
         media_id = publish_container(container["id"], caption)
@@ -297,7 +318,6 @@ def publish_reel(video_path: str, caption: str, trial: str | None = None, cover_
             from .. import media
 
             media.public_delete(copy[1])
-    log.info("Published %s reel %s", "trial" if trial else "regular", media_id)
     return media_id
 
 

@@ -18,7 +18,7 @@ def mem(tmp_path, monkeypatch):
 
 def test_series_days_and_brief():
     assert series.for_day(0, "reel") == "pipelines" and series.for_day(3, "carousel") == "tools"
-    assert series.for_day(5, "reel") is None  # weekends stay normal
+    assert series.for_day(6, "reel") is None  # Sundays stay normal
     assert "Agent Pipelines" in series.angle("pipelines", "use Make.com") and series.angle(None, "x") == "x"
 
 
@@ -189,12 +189,12 @@ def test_old_calendar_days_get_their_series_without_a_replan():
     with dbmod.connect() as db:
         planner.ensure_tables(db)
         for d, t, f in [("2026-12-03", "10:00", "carousel"), ("2026-12-04", "09:00", "reel"), ("2026-12-04", "18:00", "reel"),
-                        ("2026-12-05", "09:00", "reel")]:
+                        ("2026-12-06", "09:00", "reel")]:
             db.execute("INSERT INTO calendar (date, slot_time, format, status, source_id) VALUES (?,?,?,'planned',7)", (d, t, f))
         assert planner.tag_series(db, date(2026, 12, 3)) == 2
         got = {(r[0], r[1]): r[2] for r in db.execute("SELECT date, slot_time, series FROM calendar")}
         assert got[("2026-12-03", "10:00")] == "tools" and got[("2026-12-04", "09:00")] == "repo"
-        assert got[("2026-12-04", "18:00")] is None and got[("2026-12-05", "09:00")] is None  # Saturday: none
+        assert got[("2026-12-04", "18:00")] is None and got[("2026-12-06", "09:00")] is None  # Sunday: none
         assert planner.tag_series(db, date(2026, 12, 3)) == 0  # done once
 
 

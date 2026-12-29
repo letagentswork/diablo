@@ -59,7 +59,8 @@ def _mark_spent() -> None:
         kv_set(db, _spent_key(), "1")
 
 
-def speak(text: str, style: str = "", voice: str = "Puck", models: list[str] | None = None) -> tuple[np.ndarray, int]:
+def speak(text: str, style: str = "", voice: str = "Puck", models: list[str] | None = None,
+          mark_spent: bool = True) -> tuple[np.ndarray, int]:
     if spent_today():
         raise RuntimeError("Gemini speech daily quota used up today")
     prompt = f"{style.strip().rstrip('.')}: {text}" if style else text
@@ -97,6 +98,6 @@ def speak(text: str, style: str = "", voice: str = "Puck", models: list[str] | N
         except (requests.RequestException, KeyError, IndexError, ValueError) as e:
             transient = True
             last = f"{model}: {e}"
-    if daily_out and not transient:  # the daily quota is spent and no other model is merely busy
+    if daily_out and not transient and mark_spent:  # the daily quota is spent and no other model is merely busy
         _mark_spent()
     raise RuntimeError(f"Gemini speech unavailable ({last})")

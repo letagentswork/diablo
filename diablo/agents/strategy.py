@@ -7,6 +7,7 @@ import logging
 from .. import llm
 from ..config import settings
 from ..db import connect, now, to_json
+from . import weak_topics
 
 log = logging.getLogger("diablo.strategy")
 
@@ -84,6 +85,8 @@ def run(manual_topic: str | None = None) -> int:
             ideas = db.execute(
                 "SELECT * FROM content_map WHERE status='idea' ORDER BY score DESC, id DESC LIMIT 25"
             ).fetchall()
+            weak = weak_topics.dropped(db)  # kinds nobody watched; a topic he types himself is always made
+            ideas = [i for i in ideas if not weak_topics.blocked(i["topic"], weak)]
         if not ideas:
             raise RuntimeError("No ideas in the content map yet. Run research and hooks first, or give a topic.")
 

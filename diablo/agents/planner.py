@@ -22,7 +22,7 @@ from .. import llm
 from ..config import ROOT, settings
 from ..db import connect, kv_get, kv_set, now
 from .. import series as _series
-from . import analytics, goal
+from . import analytics, goal, weak_topics
 
 log = logging.getLogger("diablo.planner")
 
@@ -39,6 +39,7 @@ DEFAULTS = {
     "test_times": ["09:00", "13:00", "21:00"],
     "time_test_every": 4,              # with time tests on, every Nth reel posts at a test time
     "carousel_alt_time": "10:00",      # carousel time when extras.carousel_time collides with a reel
+    "max_posts_day": 1,                # one strong reel a day goes out (owner, 29 Dec); Trial Reels don't count
     "max_items_per_day": 5,            # never ask the owner to approve more than this per day
     "make_ahead_before": "12:00",      # slots before this IST time are made the evening/morning before
     "platforms": {"reel": "instagram,youtube", "carousel": "instagram", "story": "instagram"},
@@ -151,7 +152,7 @@ def tag_series(conn, today: date | None = None) -> int:
     days: dict[str, list] = {}
     for r in rows:
         days.setdefault(r["date"], []).append(r)
-    n = 0
+    n, dropped = 0, weak_topics.dropped(conn)
     for d, slots in days.items():
         if any(r["series"] for r in slots):
             continue
@@ -159,7 +160,7 @@ def tag_series(conn, today: date | None = None) -> int:
         for fmt in ("reel", "carousel"):
             sid = _series.for_day(wd, fmt)
             slot = next((r for r in slots if r["format"] == fmt and r["status"] == "planned"), None)
-            if sid and slot:
+            if sid and slot and f"series:{sid}" not in dropped:
                 conn.execute("UPDATE calendar SET series=?, source_id=CASE WHEN ?='carousel' THEN NULL ELSE source_id END "
                              "WHERE id=?", (sid, fmt, slot["id"]))
                 n += 1
@@ -262,6 +263,8 @@ def _skeleton(days: list[date], level: int, kept: list[dict], p: dict) -> list[d
     cycle = _theme_cycle(_last_theme(days[0]) if days else None, p.get("theme_pattern") or ["light", "dark"])
     kept_keys = {(k["date"], k["format"], k["slot_time"]) for k in kept}
     out: list[dict] = []
+    with connect() as db:
+        dropped = weak_topics.dropped(db)
     n_reel = 0
     for d in days:
         times = reel_times(level, p)
@@ -275,7 +278,7 @@ def _skeleton(days: list[date], level: int, kept: list[dict], p: dict) -> list[d
             day.append({"date": d.isoformat(), "slot_time": t, "format": "reel", "theme": next(cycle),
                         "platforms": o["platforms"]["reel"], "notes": "posting-time test" if t not in times else None})
         reels = sorted(day, key=lambda s: s["slot_time"])
-        if reels and (sid := _series.for_day(d.weekday(), "reel")):
+        if reels and (sid := _series.for_day(d.weekday(), "reel")) and f"series:{sid}" not in dropped:
             reels[0]["series"] = sid
         tools = _series.for_day(d.weekday(), "carousel")
         if tools:  # the weekly tools carousel stands on its own (not made from yesterday's reel)
@@ -313,6 +316,8 @@ def _context(level: int) -> dict:
         ctx["ideas"] = [dict(r) for r in db.execute(
             "SELECT id, topic, summary, score FROM content_map WHERE status='idea' ORDER BY score DESC, id DESC LIMIT ?",
             (int(opts()["ideas_for_llm"]),))]
+        ctx["dropped"] = weak_topics.dropped(db)
+        ctx["ideas"] = [i for i in ctx["ideas"] if not weak_topics.blocked(i["topic"], ctx["dropped"])]
         ctx["outliers"] = [r[0] for r in db.execute(
             "SELECT caption FROM competitor_posts WHERE is_outlier=1 AND caption IS NOT NULL ORDER BY multiplier DESC LIMIT 12")]
         ctx["made"] = [r[0] for r in db.execute(
@@ -346,7 +351,8 @@ def _fill_topics(reels: list[dict], level: int) -> None:
         boosts=json.dumps(ctx["boosts"], ensure_ascii=False) if ctx["boosts"].get("topics") else "(not enough data yet)",
         made="\n".join(f"- {m}" for m in dict.fromkeys(ctx["made"])) or "- (none yet)",
         lessons="\n".join(f"- {l}" for l in ctx["lessons"]) or "- (none yet)",
-        prefs=prompt_notes(p) or "(none yet)",
+        prefs=(prompt_notes(p) + (" Never plan topics about: " + ", ".join(sorted(g[6:] for g in ctx["dropped"] if g.startswith("topic:")))
+                                  + "." if any(g.startswith("topic:") for g in ctx["dropped"]) else "")).strip() or "(none yet)",
     )
     try:
         out = llm.ask_json(prompt, tier="smart", max_tokens=min(8000, 400 + 120 * len(reels)))
@@ -361,7 +367,7 @@ def _fill_topics(reels: list[dict], level: int) -> None:
         if not isinstance(it, dict) or not isinstance(it.get("n"), int) or not 1 <= it["n"] <= len(reels):
             continue
         topic = str(it.get("topic") or "").strip()
-        if not topic or topic.lower() in seen:
+        if not topic or topic.lower() in seen or weak_topics.blocked(topic, ctx["dropped"]):
             continue
         r = reels[it["n"] - 1]
         if r.get("topic"):
@@ -555,9 +561,9 @@ def link_slot(slot_id: int, reel_id: int | None = None, extra_id: int | None = N
 
 
 REEL_MAP = {"planned": "making", "scripted": "making", "needs_review": "awaiting_approval", "rendered": "making",
-            "awaiting_approval": "awaiting_approval", "approved": "approved", "posted": "posted", "rejected": "skipped", "post_failed": "failed"}
+            "awaiting_approval": "awaiting_approval", "approved": "approved", "posted": "posted", "rejected": "skipped", "retired": "skipped", "post_failed": "failed"}
 EXTRA_MAP = {"planned": "making", "rendered": "making", "awaiting_approval": "awaiting_approval",
-             "approved": "approved", "posted": "posted", "rejected": "skipped", "failed": "failed"}
+             "approved": "approved", "posted": "posted", "rejected": "skipped", "retired": "skipped", "failed": "failed"}
 
 
 def sync_statuses(at: datetime | None = None, grace_hours: float = 6) -> list[dict]:

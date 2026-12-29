@@ -318,8 +318,15 @@ def check_posting(now: datetime | None = None) -> list[dict]:
                     stuck.append(f"{x['kind']} #{x['id']}")
         except Exception:  # noqa: BLE001 - extras table not created yet
             pass
+    turn = 0
+    if late:
+        from . import pick
+
+        if pick.on_pace(now):  # one reel a day goes out; the rest of a pile is waiting its turn, not stuck
+            turn, late = len(late), []
     out = [_chk("Reel posting", "red" if late else "green",
-                f"approved but not posted {late_h}h after slot: {', '.join(late)}" if late else "on time",
+                f"approved but not posted {late_h}h after slot: {', '.join(late)}" if late else
+                f"on time, {turn} more waiting their turn" if turn else "on time",
                 "Check the last hourly run log in GitHub Actions; re-run it or post with python -m diablo post." if late else "")]
     if failed or stuck:
         out.append(_chk("Extras posting", "red" if stuck else "amber",

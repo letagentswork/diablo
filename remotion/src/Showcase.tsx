@@ -2,6 +2,7 @@
 // camera slowly pushes in; spoken words blur in above as kinetic captions; each beat scrolls the site to its section
 // (beat i -> section i) and a callout pill points at what was built. Site = props.site (self-contained HTML in
 // public/, see diablo/production/showcase.py), else a built-in mock site drawn in JSX. Never crashes on missing data.
+// extra.build = true: the site is put together on screen, each section a grey outline until its beat fills it in.
 import { useCallback, useRef, useState } from "react";
 import { AbsoluteFill, Audio, IFrame, Sequence, continueRender, delayRender, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { fontCss } from "./components/Fonts";
@@ -42,7 +43,7 @@ const bizOf = (extra: Record<string, any> | undefined): Biz & { domain: string; 
 };
 
 // The site inside the browser viewport. Waits for the iframe's web fonts so no frame shows the fallback face.
-const SiteLayer: React.FC<{ site?: string; biz: Biz; scroll: number }> = ({ site, biz, scroll }) => {
+const SiteLayer: React.FC<{ site?: string; biz: Biz; scroll: number; filled?: number[] }> = ({ site, biz, scroll, filled }) => {
   const ref = useRef<HTMLIFrameElement>(null);
   const [handle] = useState(() => (site ? delayRender("Showcase site fonts") : null));
   const done = useRef(false);
@@ -65,6 +66,30 @@ const SiteLayer: React.FC<{ site?: string; biz: Biz; scroll: number }> = ({ site
         ? <IFrame ref={ref} src={staticFile(site)} onLoad={onLoad} onError={finish} scrolling="no"
             style={{ width: SITE_W, height: SITE_H, border: 0, display: "block", background: biz.colors.bg }} />
         : <MockSite b={biz} />}
+      {filled?.map((done, i) => <Outline key={i} i={i} done={done} accent={biz.colors.accent} />)}
+    </div>
+  );
+};
+
+// Build mode: the outline that covers section `i` until it is filled in from the top (done 0 -> 1). Site px.
+const Outline: React.FC<{ i: number; done: number; accent: string }> = ({ i, done, accent }) => {
+  if (done >= 1) return null;
+  const block = (left: number, top: number, width: number, height: number, round = 14) => (
+    <div style={{ position: "absolute", left, top, width, height, borderRadius: round, background: "#DADAE0", border: "3px dashed #B4B4BF",
+      boxSizing: "border-box" }} />
+  );
+  return (
+    <div style={{ position: "absolute", left: 0, top: i * SECTION_H, width: SITE_W, height: SECTION_H }}>
+      <div style={{ position: "absolute", inset: 0, background: "#F1F1F4", borderBottom: "3px dashed #C6C6CF", boxSizing: "border-box",
+        clipPath: `inset(${done * 100}% 0 0 0)` }}>
+        {i === 0 ? <>{block(110, 80, 220, 34)}{block(900, 80, 270, 34)}{block(110, 300, 620, 90)}{block(110, 420, 480, 90)}
+          {block(110, 560, 420, 34)}{block(110, 650, 240, 74, 37)}{block(780, 240, 390, 560, 40)}</>
+          : <>{block(110, 110, 460, 70)}{i % 2
+            ? <>{block(110, 260, 330, 520, 28)}{block(475, 260, 330, 520, 28)}{block(840, 260, 330, 520, 28)}</>
+            : <>{block(110, 260, 600, 90)}{block(110, 380, 600, 90)}{block(110, 500, 600, 90)}{block(110, 640, 260, 74, 37)}{block(780, 260, 390, 454, 28)}</>}</>}
+      </div>
+      {done > 0 && <div style={{ position: "absolute", left: 0, top: done * SECTION_H - 4, width: SITE_W, height: 8, background: accent,
+        boxShadow: `0 0 40px ${accent}` }} />}
     </div>
   );
 };
@@ -168,6 +193,13 @@ export const Showcase: React.FC<ReelProps> = (props) => {
   scroll += Math.min(maxScroll - scroll, 60) * ease(f, [bStart + 22, bEnd - 8], [0, 1], theme.ease.inOut) * (1 - ease(f, [bEnd - 8, bEnd + 22], [0, 1]));
   scroll = Math.max(0, Math.min(maxScroll, scroll));
 
+  // Build mode: a section fills in when the story first reaches it (one that is never reached: with the last beat).
+  const filled = props.extra?.build ? biz.sections.map((_, s) => {
+    const hit = secOf.findIndex((x) => x >= s);
+    const from = at(hit < 0 ? beats.length - 1 : hit) + 10;
+    return ease(f, [from, from + 34], [0, 1], theme.ease.inOut);
+  }) : undefined;
+
   // Camera: slow push-in + gentle pan, a small punch on every beat.
   const prog = f / Math.max(1, durationInFrames);
   const punch = beats.reduce((s, _, i) => s + (i > 0 ? 0.012 * Math.max(0, 1 - Math.abs(f - at(i)) / 14) : 0), 0);
@@ -220,7 +252,7 @@ export const Showcase: React.FC<ReelProps> = (props) => {
           {/* viewport */}
           <div style={{ position: "absolute", left: BEZEL, top: BEZEL + BAR, width: VIEW_W, height: VIEW_H, overflow: "hidden",
             background: biz.colors.bg, borderRadius: "0 0 18px 18px" }}>
-            <SiteLayer site={props.site} biz={biz} scroll={scroll} />
+            <SiteLayer site={props.site} biz={biz} scroll={scroll} filled={filled} />
             {/* scrollbar */}
             <div style={{ position: "absolute", right: 6, top: 8 + (VIEW_H - 136) * (maxScroll ? scroll / maxScroll : 0), width: 8, height: 120,
               borderRadius: 4, background: "rgba(0,0,0,0.28)" }} />

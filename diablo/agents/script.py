@@ -138,9 +138,15 @@ def _planner_notes() -> str:
         from .planner import prompt_notes
 
         notes = prompt_notes()
-        return f"\n{notes}" if notes else ""
     except Exception:
-        return ""
+        notes = ""
+    try:  # what our best reel on each platform did, concretely
+        from . import analytics, patterns
+
+        notes = "\n".join(x for x in (notes, patterns.guidance(analytics.performance(min_hours=48))) if x)
+    except Exception:  # noqa: BLE001 - no numbers yet: the script is written without them
+        pass
+    return f"\n{notes}" if notes else ""
 
 
 def scene_rules() -> str:
