@@ -72,7 +72,7 @@ def test_send_html_and_fallback(monkeypatch):
     telegram.send(fmt.Html("<i>bad & broken"), buttons=telegram.MENU)
     assert "parse_mode" not in calls[-1] and calls[-1]["text"] == "bad & broken"
     kb = json.loads(calls[-1]["reply_markup"])
-    assert kb["resize_keyboard"] and kb["keyboard"][0][0]["text"] == "📍 Where I left off"
+    assert kb["resize_keyboard"] and [k["text"] for k in kb["keyboard"][0]] == ["🔥 Hot leads", "📍 Where I left off"]
     telegram.send("plain <not html>")
     assert "parse_mode" not in calls[-1]
     n = len(calls)
@@ -162,7 +162,7 @@ def test_keyboard_taps_map_to_commands(monkeypatch):
     ("What's the status?", {"type": "status", "arg": ""}),
     ("Show me the health check", {"type": "team", "cmd": "health", "arg": ""}),
     ("Pause.", {"type": "pause", "arg": ""}),
-    ("blah blah", {"type": "chat", "arg": "blah blah"}),  # plain words go to Diablo the PA
+    ("blah blah", {"type": "chat", "arg": "blah blah", "spoken": True}),  # plain words go to Diablo the PA
 ])
 def test_voice_note_to_command(monkeypatch, tmp_path, heard, want):
     monkeypatch.setattr(telegram, "DATA_DIR", tmp_path)

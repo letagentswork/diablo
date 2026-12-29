@@ -379,6 +379,8 @@ reach:                    # Agent Reach (diablo/reach.py): no-login channels onl
 
 telegram:
   relay_url: "https://diablo-tg.letagentswork.workers.dev"   # instant taps (Cloudflare Worker); relay-off turns it off
+  quiet_hours: [22, 8]       # IST: automatic messages at night arrive without a sound (taps still answer aloud)
+  voice_replies: true        # he sends a voice note -> the answer also comes as one
 
 # ---- Diablo as the owner's Telegram PA (chat runs in the Cloudflare Worker; see diablo/pa.py) ----
 pa:

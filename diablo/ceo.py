@@ -356,8 +356,15 @@ def run_calendar_day() -> dict:
         checks = vk.last_checks() if vk and hasattr(vk, "last_checks") else None
     except Exception as e:
         log.warning("Team morning lines failed: %s", e)
-    text = morning_text(p, slots, failed, lines, team_lines, checks, made)
-    telegram.send(text, buttons=telegram.MENU)
+    top, rows = [], []
+    try:
+        from . import today
+
+        top, rows = today.morning_block(today.top())
+    except Exception as e:  # noqa: BLE001
+        log.warning("Top 3 failed: %s", type(e).__name__)
+    text = morning_text(p, slots, failed, lines, team_lines, checks, made, top)
+    telegram.send(text, buttons=rows or telegram.MENU)
     if settings().get("telegram", {}).get("voice_morning", False):
         try:
             telegram.send_voice(morning_voice(p, slots, team_lines, checks))
@@ -514,9 +521,9 @@ def _agent_line(raw: str) -> Html:
 
 
 def morning_text(p: dict, slots: list[dict], failed: list[str], notes: list[str], team_lines: list[str],
-                 checks: list[dict] | None = None, made: list[str] | None = None) -> str:
-    """The 06:00 message, phone-first: short lines, bold heads, agent details folded."""
-    out = [f"<b>☀️ Good morning · {_day_label(_local_now().date())}</b>", "",
+                 checks: list[dict] | None = None, made: list[str] | None = None, top: list[str] | None = None) -> str:
+    """The 06:00 message, phone-first: his top 3 first, short lines, bold heads, agent details folded."""
+    out = [f"<b>☀️ Good morning · {_day_label(_local_now().date())}</b>", "", *([*top, ""] if top else []),
            f"🎯 Followers {b(fmt.num(p['current']))} / {fmt.num(p['target'])}", _pace_line(p), "", "<b>📅 Today</b>"]
     for sl in slots:
         what = sl["format"].title() + (f" #{sl['reel_id']}" if sl["format"] == "reel" and sl.get("reel_id") else "")
@@ -744,8 +751,16 @@ def handle_action(a: dict, done: list) -> None:
     """One Telegram tap or command from the owner. A failure is contained: the taps after it in the same batch
     still run (poll() has already marked them read, so an exception here used to lose them)."""
     with telegram.channel(chat_for(a)):
+        from . import undo
+
+        try:
+            snap = undo.before(a)
+        except Exception as e:  # noqa: BLE001 - undo is a comfort, never a reason to lose the tap
+            log.warning("Undo snapshot failed: %s", type(e).__name__)
+            snap = None
         try:
             _handle_action(a, done)
+            undo.after(snap)
         except Exception as e:  # noqa: BLE001
             log.exception("Tap %s failed", a.get("type"))
             try:
@@ -755,7 +770,7 @@ def handle_action(a: dict, done: list) -> None:
 
 
 # Three chats (owner, 21 Dec): a tap or command answers in the chat its kind belongs to, else where it came from.
-SALES_TAPS = {"offer", "mail", "cm", "lead", "leads", "now", "agency", "clients"}
+SALES_TAPS = {"offer", "find", "mail", "cm", "lead", "leads", "now", "agency", "clients"}
 STUDIO_TAPS = {"approve", "reject", "xapprove", "xreject", "make", "post", "repost", "repost_no", "reel_lab",
                "voices", "style", "vo", "reelbuild"}
 LI_STUDIO = {"ok", "okall", "skip", "done", "edit", "rewrite", "plan", "pages", "profile", "personal"}
@@ -912,6 +927,16 @@ def _handle_action(a: dict, done: list) -> None:
                       "newest format fix included." if ids else "No failed reels to retry.")
     elif t == "repost_no":
         telegram.send("OK, the failed reels stay aside.")
+    elif t == "undo":
+        from . import undo
+
+        telegram.send(undo.last(), buttons=[[("📍 Where I left off", "now")]])
+    elif t == "find":  # "what did I send DLR Grand?"
+        from . import finder
+
+        out = finder.search(str(a.get("arg") or ""))
+        if out:
+            telegram.send(out)
     elif t == "offer":  # /offer <company> until <date> <words>: his special offer, with an end date
         from . import offers
 
@@ -991,7 +1016,12 @@ def _handle_action(a: dict, done: list) -> None:
         out = relay.chat(str(a.get("arg") or "")) if relay.url() else None
         if out is None:
             telegram.send(telegram.HELP, buttons=telegram.MENU)
-        elif out.get("action"):  # the brain chose a command: run it here, in this run
+        elif a.get("spoken") and out.get("reply") and settings().get("telegram", {}).get("voice_replies", True):
+            try:  # he spoke, so he hears the answer too (the words are already in the chat)
+                telegram.send_voice(str(out["reply"])[:500])
+            except Exception as e:  # noqa: BLE001
+                log.warning("Voice reply failed: %s", type(e).__name__)
+        if out and out.get("action"):  # the brain chose a command: run it here, in this run
             act = telegram.text_action(f"{out['action']['cmd']} {out['action'].get('arg', '')}".strip())
             if act["type"] not in ("chat", "help"):
                 handle_action(act, done)
@@ -1176,6 +1206,14 @@ def hourly() -> dict:
             done.append("proposals")
     except Exception as e:  # noqa: BLE001
         log.warning("Proposals failed: %s", e)
+    try:  # one evening message with the day's results
+        from . import today
+
+        line = today.evening_tick(_local_now())
+        if line:
+            done.append(line)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Evening message failed: %s", type(e).__name__)
     sync_sheet()
 
     try:  # weekly: sends-per-reach note + a hook test offered for his tap (13 Dec)

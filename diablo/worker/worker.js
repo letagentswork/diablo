@@ -15,7 +15,7 @@ const TG = (env, method, body) => fetch(`https://api.telegram.org/bot${env.BOT_T
   method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
 
 const REEL_LINK = /(instagram\.com\/(reel|reels|p|tv)\/|tiktok\.com\/|youtube\.com\/shorts\/|youtu\.be\/)/i;
-const MENU_WORDS = /^[^\p{L}\p{N}]*\s*(calendar|approvals|health|money|team|help|where i left off)\s*$/iu;
+const MENU_WORDS = /^[^\p{L}\p{N}]*\s*(calendar|approvals|health|money|team|help|where i left off|hot leads|undo last tap|undo|search)\s*$/iu;
 const enc = new TextEncoder();
 
 async function hmac(key, msg) {

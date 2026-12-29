@@ -74,13 +74,14 @@ Tap a button below, send a voice note, or type:
 
 TEAM_COMMANDS = ("/team", "/approvals", "/health", "/dms", "/money", "/lead", "/aff", "/earn", "/deal", "/paid", "/exp", "/budget", "/sub", "/ask", "/hire", "/agents", "/fire")
 DIABLO_COMMANDS = ("/status", "/make", "/post", "/pause", "/resume", "/help", "/start", "/calendar", "/goal",
-                   "/propose", "/reelbuild", "/approveall", "/setnum", "/hq", "/fix", "/voices", "/company", "/project", "/ceo", "/officer", "/brief", "/ideas", "/agency", "/skills", "/clients", "/leads", "/lead", "/paper", "/li", "/mail", "/offer", "/now")
+                   "/propose", "/reelbuild", "/approveall", "/setnum", "/hq", "/fix", "/voices", "/company", "/project", "/ceo", "/officer", "/brief", "/ideas", "/agency", "/skills", "/clients", "/leads", "/lead", "/paper", "/li", "/mail", "/offer", "/now", "/find", "/undo")
 
 # Persistent phone keyboard under the chat box. Pass buttons=MENU to send() to show it.
 MENU = "menu"
-MENU_ROWS = [["📍 Where I left off"], ["📅 Calendar", "✅ Approvals"], ["🩺 Health", "💰 Money"], ["👥 Team", "❓ Help"]]
+MENU_ROWS = [["🔥 Hot leads", "📍 Where I left off"], ["↩️ Undo last tap", "🔎 Search"], ["📅 Calendar", "✅ Approvals"], ["🩺 Health", "💰 Money"], ["👥 Team", "❓ Help"]]
 MENU_MAP = {"calendar": "/calendar", "approvals": "/approvals", "health": "/health", "money": "/money",
-            "team": "/team", "help": "/help", "where i left off": "/now"}
+            "team": "/team", "help": "/help", "where i left off": "/now",
+            "hot leads": "/lead list", "undo last tap": "/undo", "undo": "/undo", "search": "/find"}
 # Words a voice note may start with -> command
 SPOKEN = {**MENU_MAP, "status": "/status", "goal": "/goal", "post": "/post", "pause": "/pause",
           "resume": "/resume", "followers": "/goal", "plan": "/calendar", "approval": "/approvals"}
@@ -173,11 +174,26 @@ def _call(method: str, data: dict | None = None, files: dict | None = None, bot:
         return out
 
 
+def quiet_now(hour: int | None = None) -> bool:
+    """Quiet hours at night (settings telegram.quiet_hours, IST): automatic messages arrive without a sound. An answer
+    to his own tap still rings."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    hours = _cfg().get("quiet_hours")
+    if not hours or os.environ.get("GITHUB_WORKFLOW") == "Diablo tap":
+        return False
+    h, (start, end) = datetime.now(ZoneInfo("Asia/Kolkata")).hour if hour is None else hour, hours
+    return h >= start or h < end if start > end else start <= h < end
+
+
 def _call_bot(method: str, data: dict | None, files: dict | None, bot: str) -> dict:
     """Retries a dropped connection, Telegram's flood limit (429) and its 5xx hiccups: one network blip used to
     crash a whole tap run."""
     import time
 
+    if method.startswith("send") and data and "chat_id" in data and quiet_now():
+        data = {**data, "disable_notification": "true"}  # it's there in the morning, his phone stays silent
     for attempt in range(4):
         try:
             if files:
@@ -494,7 +510,8 @@ def _poll_bot(bot: str, wait: int) -> list[dict]:
                 heard = hear(voice)
                 if heard:
                     send(Html(f"🎙 Heard: <i>{esc(heard)}</i>"))
-                    actions.append(text_action(heard, spoken=True))
+                    act = text_action(heard, spoken=True)
+                    actions.append({**act, "spoken": True} if act["type"] == "chat" else act)
                 else:
                     send("🎙 Sorry, I couldn't make that out. Try again or type it.")
                 continue
