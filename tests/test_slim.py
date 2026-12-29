@@ -50,7 +50,7 @@ def _put(**_):
         conn.executemany("INSERT INTO reels (id, status, posted_at) VALUES (?,'posted',?)", [(1, _iso(90)), (2, _iso(5)), (3, _iso(90))])
         conn.execute("INSERT INTO crossposts (reel_id, platform, status) VALUES (3,'threads','waiting')")
         conn.executemany("INSERT INTO messages (id, sender, recipient, subject, status, created_at, parent_id) VALUES (?,?,?,?,?,?,?)", [
-            (1, "senna", "diablo", "old", "done", _iso(40), None), (2, "owner", "senna", "his", "done", _iso(400), None),
+            (1, "senna", "diablo", "old", "done", _iso(40), None), (6, "senna", "diablo", "old too", "done", _iso(39), None), (2, "owner", "senna", "his", "done", _iso(400), None),
             (3, "senna", "miura", "parent of an open one", "done", _iso(40), None), (4, "miura", "senna", "x", "open", _iso(40), 3),
             (5, "senna", "diablo", "new", "done", _iso(4), None)])
         conn.executemany("INSERT INTO competitor_posts (media_id, username, media_url, is_outlier, hook_done, fetched_at) VALUES (?,'u',?,?,?,?)", [
@@ -76,11 +76,11 @@ def _ids(table, col="id"):
 def test_only_stale_working_papers_go():
     old, new = _put()
     dry = slim.slim(dry=True, now=NOW)
-    assert set(old) | set(new) <= _keys() and len(_ids("messages")) == 5  # a dry run only counts
+    assert set(old) | set(new) <= _keys() and len(_ids("messages")) == 6  # a dry run only counts
     got = slim.slim(now=NOW)
     assert got == dry and got["spec_job"] == 1 and got["co_work"] == 3 and got["total"] == sum(got.values()) - got["total"]
     assert not set(old) & _keys() and set(new) <= _keys()
-    assert _ids("messages") == [2, 3, 4, 5] and _ids("competitor_posts", "media_id") == ["fresh", "hit", "todo"]
+    assert _ids("messages") == [1, 2, 3, 4, 5] and _ids("competitor_posts", "media_id") == ["fresh", "hit", "todo"]
     with db.connect() as conn:
         assert dict(conn.execute("SELECT media_id, media_url FROM competitor_posts").fetchall()) == {"fresh": "u", "hit": None, "todo": "u"}
     assert _ids("metrics_history") == [2] and _ids("reels") == [1, 2, 3]
@@ -110,7 +110,7 @@ def test_two_runs_saving_at_once(tmp_path):
             subjects = [r[0] for r in conn.execute("SELECT subject FROM messages ORDER BY id")]
         assert not set(old) & set(kv) and set(new) <= set(kv)
         assert kv["agency_lead:1"] == '{"status": "won"}' and "room_lead:stay:2" in kv
-        assert subjects == ["his", "parent of an open one", "x", "new", "from b"]
+        assert subjects == ["old", "his", "parent of an open one", "x", "new", "from b"]
 
 
 def test_shrink_gives_the_space_back_and_keeps_every_id():
@@ -118,10 +118,21 @@ def test_shrink_gives_the_space_back_and_keeps_every_id():
         bus.ensure_tables(conn)
         conn.executemany("INSERT INTO messages (id, sender, recipient, subject, body, status, created_at) VALUES (?,'a','b','x',?,'done',?)",
                          [(i, "word " * 400, _iso(60 if i % 7 else 1)) for i in range(1, 400)])
-    keep = [i for i in range(1, 400) if not i % 7]
+    keep = [1] + [i for i in range(1, 400) if not i % 7]
     slim.slim(now=NOW)
     before, after = slim.shrink()
     assert after < before / 2 and _ids("messages") == keep
+
+
+def test_how_long_an_agent_is_here_survives():
+    from diablo import results
+
+    with db.connect() as conn:
+        bus.ensure_tables(conn)
+        conn.executemany("INSERT INTO messages (sender, recipient, subject, status, created_at) VALUES ('diablo','enzo','x','done',?)",
+                         [(_iso(d),) for d in (90, 80, 70)])
+    assert results.known_days("enzo", NOW) == 90 and slim.slim(now=NOW)["messages"] == 2
+    assert results.known_days("enzo", NOW) == 90
 
 
 def test_every_real_table_has_a_key_and_one_without_stops_the_vacuum():

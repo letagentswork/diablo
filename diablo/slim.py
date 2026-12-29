@@ -78,10 +78,12 @@ def _cell(conn, sql: str, *args):
     return row[0] if row else None
 
 
-# table rows: name -> (table, which rows, days). His own messages stay; so does a question that is still open.
+# table rows: name -> (table, which rows, days). His own messages stay; so does a question that is still open, and every
+# agent's very first message (results.known_days reads from it how long the agent is here).
 ROWS = {
     "messages": ("messages", "status IN ('done','failed','expired') AND sender!='owner' AND created_at<:day AND id NOT IN "
-                 "(SELECT parent_id FROM messages WHERE parent_id IS NOT NULL AND (status='open' OR sender='owner'))", MESSAGE_D),
+                 "(SELECT parent_id FROM messages WHERE parent_id IS NOT NULL AND (status='open' OR sender='owner')) AND id NOT IN "
+                 "(SELECT MIN(id) FROM messages GROUP BY sender UNION SELECT MIN(id) FROM messages GROUP BY recipient)", MESSAGE_D),
     "agent research": ("custom_notes", "kind IN ('query','research') AND at<:day", MESSAGE_D),
     "competitor reels": ("competitor_posts", "is_outlier=0 AND fetched_at<:day", RESEARCH_D),
     "reel numbers": ("metrics_history", "fetched_at<:day AND id NOT IN (SELECT MAX(id) FROM metrics_history GROUP BY reel_id, platform)", 60),
