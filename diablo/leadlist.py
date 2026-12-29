@@ -187,6 +187,32 @@ def score(x: dict) -> dict:
     return {"score": pts, "why": "; ".join(why) or "steady local business", "sell": ", ".join(sell)}
 
 
+# Google's categories are very fine ("Dental clinic", "Cosmetic dentist"): grouped, or no type ever has enough messages
+GROUPS = [("Pet clinics and shops", (r"pets?\b", "veterin", "animal", "dog")), ("Dentists", ("dent", "orthodon")),
+          ("Labs and scans", ("diagnos", "laborator", "scan", "imaging")),
+          ("Clinics and hospitals", ("clinic", "hospital", "doctor", "physio", "medical", "health", "dermat", "ayurved")),
+          ("Salons and spas", ("salon", r"spa\b", "beauty", "parlour", "hair", "makeup")),
+          ("Gyms", ("gym", "fitness", "yoga", "crossfit")),
+          ("Coaching and schools", ("coach", "tutor", "school", "academy", "institute", "training", "college", "education")),
+          ("Restaurants and cafes", ("restaurant", "cafe", "coffee", "bakery", "sweet", "food", "catering", "biryani")),
+          ("Hotels and stays", ("hotel", "lodge", "resort", "stay", "homestay", "guest", "hostel", "villa",
+                               "apartment", "airbnb", r"inn\b")),
+          ("Travel and car rental", ("travel", "tour", "taxi", r"cabs?\b", "car rental", "vehicle")),
+          ("Real estate", ("real estate", "property", "builder", "construction")),
+          ("Event halls", ("function", "hall", "convention", "banquet", "wedding", "event")),
+          ("Photo studios", ("photo", "video", "studio")), ("Interiors", ("interior", "furniture", "architect")),
+          ("Shops", ("boutique", "shop", "store", "cloth", "jewel", "fashion", "saree"))]
+
+
+def btype(x: dict) -> str:
+    """The business type in one of a few plain groups, from Google's category, else from what we searched for."""
+    for text in (str(x.get("category") or ""), str(x.get("query") or "").split(" in ")[0]):
+        hit = next((g for g, words in GROUPS if any(re.search(rf"\b{w}", text.lower()) for w in words)), "")
+        if hit:
+            return hit
+    return "Other" if x.get("category") else ""
+
+
 def _ok(x: dict) -> bool:
     name = (x.get("name") or "").lower()
     return bool(name) and int(x.get("reviews") or 0) >= 5 and not any(c in name for c in CHAINS)

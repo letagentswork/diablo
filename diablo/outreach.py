@@ -175,6 +175,8 @@ def message(x: dict, demo: str = "") -> str:
 
 def serve(city: str = "", note: str = "") -> str:
     """Send the next lead with its ready WhatsApp message and Sent / No WhatsApp / Skip buttons. Returns a status."""
+    from .leadlist import btype, site_line
+
     leads = sorted(pool(city), key=lambda x: not _shown(x["ref"]))  # the untapped one first
     if not leads:
         where = f" for {_co_name(city)}" if any(city == x["id"] for x in _companies()) else f" in {city}" if city else ""
@@ -187,10 +189,9 @@ def serve(city: str = "", note: str = "") -> str:
     msg = message(x, demo)
     lid = ledger.upsert_lead(AGENT, co, x["ref"], name=x.get("name"), contact=x.get("phone"),
                              company=_town(x), detail=json.dumps({**old, "why": x.get("why"), "msg": msg,
-                                                                  "demo": demo, "co": co, "scope": city}),
+                                                                  "demo": demo, "co": co, "scope": city,
+                                                                  "type": btype(x)}),
                              score=int(x.get("score") or 0), stage="new")
-    from .leadlist import site_line
-
     wa = telegram.wa_link(x.get("phone") or "", msg)
     e = fmt.esc
     stars = f" · {x['rating']}★ · {x.get('reviews') or 0} reviews" if x.get("rating") else ""
@@ -459,7 +460,7 @@ def answer(x: dict, said: str) -> str:
         if demo and demo not in msg:
             msg += f"\n\nHere is a free sample I made for {name}: {demo}"
     _stage(x["id"], "lost" if declined else "replied", said=said[:500], answer=msg, demo=demo,
-           asked_price=asked or bool(d.get("asked_price")))
+           asked_price=asked or bool(d.get("asked_price")), **({"talked": True} if declined and _answered(x) else {}))
     (shown, chat), e = _channel(x, d, msg), fmt.esc
     text = (f"<b>💬 {e(name)} {'said no' if declined else 'answered'}</b> ({e(_co_name(co))})"
             + ("\nLogged as not interested. A polite last line, if you want it:" if declined else
@@ -669,7 +670,7 @@ def _scope(x: dict) -> str:
 
 def command(arg: str) -> str:
     """/lead [city] -> next lead. /lead list -> everything on one screen. /lead reply:<words> -> a ready answer.
-    /lead stats -> the funnel. Buttons: sent|nowa|skip|replied|details|won|lost|fu:<id>, next:<city>, fudue, board."""
+    /lead stats -> the funnel and reply rates. Buttons: sent|nowa|skip|replied|details|won|lost|fu:<id>, next:<city>, fudue, board."""
     verb, _, rest = (arg or "").strip().partition(":")
     if verb in ("sent", "nowa", "skip", "replied", "won", "lost", "fu", "details", "hello") and rest.isdigit():
         x = _get(int(rest))
@@ -708,7 +709,8 @@ def command(arg: str) -> str:
         if verb in ("nowa", "skip"):
             _stage(x["id"], "no_wa" if verb == "nowa" else "skipped")
             return f"Skipped {x.get('name')}." if _li(x) else serve(_scope(x))
-        _stage(x["id"], verb)
+        # "lost" after a real talk still counts as a reply in /lead stats; a plain no doesn't
+        _stage(x["id"], verb, **({"talked": True} if verb == "lost" and x["stage"] == "replied" and _answered(x) else {}))
         if verb == "replied":
             with db.connect() as c:
                 db.kv_set(c, "lead_reply", json.dumps({"id": x["id"], "name": x.get("name"), "at": db.now()}))
@@ -719,7 +721,9 @@ def command(arg: str) -> str:
             return ""
         return {"won": f"🤝 Client won: {x.get('name')}! Logged.", "lost": f"Logged: {x.get('name')} isn't interested. Send /lead list for who is next."}[verb]
     if verb in ("stats", "funnel"):
-        return funnel()
+        from . import leadstats
+
+        return leadstats.report()
     if verb == "reply":
         return reply(rest.strip())
     if verb in ("list", "board", "status"):
