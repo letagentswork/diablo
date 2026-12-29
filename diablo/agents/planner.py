@@ -556,9 +556,9 @@ def link_slot(slot_id: int, reel_id: int | None = None, extra_id: int | None = N
 
 
 REEL_MAP = {"planned": "making", "scripted": "making", "needs_review": "awaiting_approval", "rendered": "making",
-            "awaiting_approval": "awaiting_approval", "approved": "approved", "posted": "posted", "rejected": "skipped", "post_failed": "failed"}
+            "awaiting_approval": "awaiting_approval", "approved": "approved", "posted": "posted", "rejected": "skipped", "retired": "skipped", "post_failed": "failed"}
 EXTRA_MAP = {"planned": "making", "rendered": "making", "awaiting_approval": "awaiting_approval",
-             "approved": "approved", "posted": "posted", "rejected": "skipped", "failed": "failed"}
+             "approved": "approved", "posted": "posted", "rejected": "skipped", "retired": "skipped", "failed": "failed"}
 
 
 def sync_statuses(at: datetime | None = None, grace_hours: float = 6) -> list[dict]:

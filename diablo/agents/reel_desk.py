@@ -1,0 +1,38 @@
+"""One door for the reel desk's buttons and its periodic work.
+
+Buttons are "rl:<what>:<value>" (ceo._handle_action passes the part after "rl:" to tap()); tick() runs with the regular
+check. Each part guards itself to once per day or week, and one failing part never stops the others."""
+from __future__ import annotations
+
+import importlib
+import logging
+
+log = logging.getLogger("diablo.reel_desk")
+
+# button -> (module, function taking the value and returning the reply text, or None when it answered itself)
+TAPS = {"retire": ("retire", "retire"), "restore": ("retire", "restore"), "oldlist": ("retire", "show"),
+        "keep": ("retire", "keep")}
+TICKS = [("retire", "propose")]
+
+
+def _call(name: str, func: str, *args):
+    return getattr(importlib.import_module(name if name.startswith("diablo") else f"diablo.agents.{name}"), func)(*args)
+
+
+def tap(arg: str) -> str | None:
+    what, _, value = str(arg or "").partition(":")
+    if what not in TAPS:
+        return "That button is from an older version. Send /status to see where things stand."
+    return _call(*TAPS[what], value)
+
+
+def tick() -> list[str]:
+    done = []
+    for name, func in TICKS:
+        try:
+            line = _call(name, func)
+            if line:
+                done.append(line)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Reel desk: %s failed: %s", func, type(e).__name__)
+    return done

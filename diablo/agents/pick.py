@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 from ..config import settings
 from ..db import connect, kv_get
-from . import analytics, patterns
+from . import analytics, patterns, retire
 
 log = logging.getLogger("diablo.pick")
 
@@ -64,6 +64,8 @@ def score(f: dict, ratios: dict[str, float], recent: list[dict], at: datetime) -
         weeks = max(0, (at - made).days) // 7
         if weeks:
             pts, why = pts - min(3, 0.5 * weeks), why + [f"{weeks} week{'s' * (weeks > 1)} old"]
+    if f.get("dated"):
+        pts, why = pts - 4, why + [f"out of date: {f['dated']}"]
     for r in recent:
         same = (1.0 if f["series"] and f["series"] == r["series"] else 0) \
             + (0.5 if f["hook_type"] and f["hook_type"] == r["hook_type"] else 0) \
@@ -77,7 +79,8 @@ def ranked(rows: list, perf: list[dict] | None = None, recent: list | None = Non
     """The same rows, best first; equal points = oldest (lowest id) first."""
     at, ratios = at or datetime.now(timezone.utc), group_ratios(perf or [])
     last = [patterns.facts(r) for r in (recent or [])[:3]]
-    return sorted(rows, key=lambda r: (-score(patterns.facts(r), ratios, last, at)[0], r["id"]))
+    facts = lambda r: {**patterns.facts(r), "dated": retire.dated(r, at.date())}  # noqa: E731
+    return sorted(rows, key=lambda r: (-score(facts(r), ratios, last, at)[0], r["id"]))
 
 
 def best_waiting(rows: list, perf: list[dict] | None = None, recent: list | None = None, at: datetime | None = None):
