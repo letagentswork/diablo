@@ -331,6 +331,23 @@ async function hqButton(env, origin) {
     reply_markup: {inline_keyboard: [[{text: "🏰 Open Tempest HQ", web_app: {url: `${origin}/hq`}}]]}});
 }
 
+// Demo sites (29 Dec): a lead opened their sample page. Only the page's own random id arrives (POST /seen?d=<8 hex>);
+// nothing about the visitor is read or kept. Ids Diablo didn't send with the brief are ignored, and one id writes at
+// most 4 times a day with 2 min between, so nobody can use up the free KV writes the instant taps need.
+async function demoSeen(request, env, url) {
+  const done = () => new Response(null, {status: 204, headers: {"access-control-allow-origin": "*",
+    "access-control-allow-methods": "POST, OPTIONS", "cache-control": "no-store"}});
+  const id = url.searchParams.get("d") || "";
+  if (request.method !== "POST" || !/^[0-9a-f]{8}$/.test(id)) return done();
+  if (!(await getJSON(env, "demos", [])).includes(id)) return done();
+  const was = (await env.TG.getWithMetadata("seen:" + id)).metadata || {n: 0, first: Date.now(), last: 0, day: "", today: 0};
+  const now = Date.now(), day = new Date(now).toISOString().slice(0, 10), today = was.day === day ? was.today : 0;
+  if (now - was.last < 120000 || today >= 4) return done();
+  await env.TG.put("seen:" + id, "1", {expirationTtl: 120 * 86400,
+    metadata: {n: was.n + 1, first: was.first, last: now, day, today: today + 1}});
+  return done();
+}
+
 // ------------------------------------------------------------------ HTTP
 
 export default {
@@ -367,6 +384,7 @@ export default {
       }
       return new Response("ok");
     }
+    if (url.pathname === "/seen") return demoSeen(request, env, url);
     if (url.pathname === "/updates") {
       if (!bearer) return new Response("no", {status: 403});
       const after = Number(url.searchParams.get("after") || "0");
@@ -392,9 +410,13 @@ export default {
       if (b.brief) await env.TG.put("brief", JSON.stringify(b.brief));
       if (b.office) await env.TG.put("office", JSON.stringify(b.office));
       await env.TG.put("last_run", String(Date.now()));
+      if (Array.isArray(b.demos) && JSON.stringify(b.demos) !== (await env.TG.get("demos"))) {
+        await env.TG.put("demos", JSON.stringify(b.demos));
+      }
+      const seen = Object.fromEntries((await env.TG.list({prefix: "seen:"})).keys.map((k) => [k.name.slice(5), k.metadata]));
       // the owner's standing instructions go back to GitHub, so the reel lab, strategist and agents follow them too
       return Response.json({ok: true, link: `${url.origin}/hq?k=${await linkKey(env)}`, title: await env.TG.get("owner_title"),
-                            key: await keyHealth(env),
+                            key: await keyHealth(env), seen,
                             notes: await getJSON(env, "notes", []),
                             chat: (await getJSON(env, "chat", [])).slice(-40)});  // into the encrypted memory only
     }

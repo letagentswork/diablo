@@ -226,7 +226,7 @@ def test_website_lead_gets_its_own_demo_site_in_the_message(sent, monkeypatch):
     text, buttons = sent[-1]
     msg = unquote(buttons[0][0][1].split("text=")[1])
     assert made == ["Test Biz 2"] and "https://example.github.io/demo/x.html" in msg and "free sample website" in msg
-    assert ("👀 See the demo", "https://example.github.io/demo/x.html") in [b for row in buttons for b in row]
+    assert ("👀 See the demo", "https://example.github.io/demo/x.html#me") in [b for row in buttons for b in row]
     outreach.serve("Testcity")  # shown again (untapped): the same demo, not a new one
     assert made == ["Test Biz 2"]
 

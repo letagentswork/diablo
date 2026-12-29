@@ -770,10 +770,11 @@ def handle_action(a: dict, done: list) -> None:
 
 
 # Three chats (owner, 21 Dec): a tap or command answers in the chat its kind belongs to, else where it came from.
-SALES_TAPS = {"offer", "find", "mail", "cm", "lead", "leads", "now", "agency", "clients"}
+SALES_TAPS = {"offer", "find", "mail", "cm", "lead", "leads", "now", "agency", "clients",
+              "mynumber", "testimonial", "ref", "connections", "conn"}
 STUDIO_TAPS = {"approve", "reject", "xapprove", "xreject", "make", "post", "repost", "repost_no", "reel_lab",
                "voices", "style", "vo", "reelbuild"}
-LI_STUDIO = {"ok", "okall", "skip", "done", "edit", "rewrite", "plan", "pages", "profile", "personal"}
+LI_STUDIO = {"ok", "okall", "skip", "done", "edit", "rewrite", "plan", "pages", "profile", "personal", "reel"}
 
 
 def chat_for(a: dict) -> str:
@@ -942,6 +943,22 @@ def _handle_action(a: dict, done: list) -> None:
         from . import offers
 
         telegram.send(offers.command(str(a.get("arg") or "")))
+    elif t == "mynumber":  # his public WhatsApp number on demo sites
+        from . import website_agency
+
+        telegram.send(website_agency.set_number(str(a.get("arg") or "")))
+    elif t in ("testimonial", "ref"):  # /testimonial <client>: <words>, and the buttons ref:sent|no|yes|private:<id>
+        from . import referrals
+
+        out = referrals.command(str(a.get("arg") or ""))
+        if out:
+            telegram.send(out)
+    elif t in ("connections", "conn"):  # his LinkedIn connections: status, delete (conn:wipe)
+        from . import connections
+
+        out = connections.command(str(a.get("arg") or ""))
+        if out:
+            telegram.send(out)
     elif t == "now":  # 📍 where he left off: the open card in every queue, with buttons to bring it back
         from . import leftoff
 
@@ -1191,6 +1208,14 @@ def hourly() -> dict:
             done.append(line)
     except Exception as e:  # noqa: BLE001
         log.warning("Lead follow-ups failed: %s", e)
+    try:  # two weeks after a client is won: a ready testimonial + introduction ask
+        from . import referrals
+
+        line = referrals.tick()
+        if line:
+            done.append(line)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Referrals failed: %s", type(e).__name__)
     try:  # LinkedIn AI Agent: weekly drafts, the owner's taps, posting, prospects, follow-up reminders
         from . import linkedin
 

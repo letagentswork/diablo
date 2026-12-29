@@ -6,10 +6,11 @@ const mod = await import(new URL("../diablo/worker/worker.js", import.meta.url))
 const W = mod.default;
 
 class KV {
-  constructor() { this.m = new Map(); }
+  constructor() { this.m = new Map(); this.meta = new Map(); }
+  async getWithMetadata(k) { return { value: await this.get(k), metadata: this.meta.get(k) || null }; }
   async get(k) { return this.m.has(k) ? this.m.get(k) : null; }
-  async put(k, v) { this.m.set(k, String(v)); }
-  async list({ prefix }) { return { keys: [...this.m.keys()].filter((k) => k.startsWith(prefix)).sort().map((name) => ({ name })), list_complete: true }; }
+  async put(k, v, o = {}) { this.m.set(k, String(v)); if (o.metadata) this.meta.set(k, o.metadata); }
+  async list({ prefix }) { return { keys: [...this.m.keys()].filter((k) => k.startsWith(prefix)).sort().map((name) => ({ name, metadata: this.meta.get(name) })), list_complete: true }; }
 }
 const env = () => ({ TG: new KV(), BOT_TOKEN: "123:abc", RELAY_SECRET: "s3cret", CHAT_ID: "42", REPO: "o/r", GH_TOKEN: "gh", GEMINI_KEY: "gk" });
 const ctx = () => { const p = []; return { waitUntil: (x) => p.push(x), done: () => Promise.all(p) }; };
@@ -283,4 +284,25 @@ console.log("paste vs points ok");
   assert(mod.liPaste(wa) && mod.liPaste(pic) && mod.liChat(wa).cmd === "/lead", "whatsapp chat is a chat");
   assert(!mod.liPaste("1. site is slow\n2. no booking\n3. call at 5:30 pm"), "his notes are not a chat");
   console.log("whatsapp chats ok");
+}
+
+// demo sites: only known ids count, no spam writes, the counts come back with /brief
+{
+  const e = env();
+  const hit = (d, method = "POST") => W.fetch(new Request(`https://w.dev/seen?d=${d}`, { method }), e, ctx());
+  const brief = (demos) => W.fetch(new Request("https://w.dev/brief", { method: "POST", headers: { authorization: "Bearer s3cret" }, body: JSON.stringify({ demos }) }), e, ctx()).then((r) => r.json());
+  assert.deepEqual((await brief(["ab12cd34"])).seen, {});
+  for (const bad of ["ffffffff", "../../x", "AB12CD34", ""]) assert.equal((await hit(bad)).status, 204);
+  assert.equal((await hit("ab12cd34", "OPTIONS")).headers.get("access-control-allow-origin"), "*");
+  await hit("ab12cd34", "GET");
+  assert.deepEqual((await brief(["ab12cd34"])).seen, {});
+  await hit("ab12cd34");
+  await hit("ab12cd34");
+  const { seen } = await brief(["ab12cd34"]);
+  assert.equal(seen.ab12cd34.n, 1);
+  assert.ok(Date.now() - seen.ab12cd34.last < 5000 && Object.keys(seen).length === 1);
+  const real = Date.now;
+  for (let i = 1; i < 9; i++) { Date.now = () => real() + i * 200000; await hit("ab12cd34"); }
+  Date.now = real;
+  assert.ok((await brief(["ab12cd34"])).seen.ab12cd34.n <= 8);
 }

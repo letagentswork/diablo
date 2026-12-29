@@ -74,7 +74,7 @@ Tap a button below, send a voice note, or type:
 
 TEAM_COMMANDS = ("/team", "/approvals", "/health", "/dms", "/money", "/lead", "/aff", "/earn", "/deal", "/paid", "/exp", "/budget", "/sub", "/ask", "/hire", "/agents", "/fire")
 DIABLO_COMMANDS = ("/status", "/make", "/post", "/pause", "/resume", "/help", "/start", "/calendar", "/goal",
-                   "/propose", "/reelbuild", "/approveall", "/setnum", "/hq", "/fix", "/voices", "/company", "/project", "/ceo", "/officer", "/brief", "/ideas", "/agency", "/skills", "/clients", "/leads", "/lead", "/paper", "/li", "/mail", "/offer", "/now", "/find", "/undo")
+                   "/propose", "/reelbuild", "/approveall", "/setnum", "/hq", "/fix", "/voices", "/company", "/project", "/ceo", "/officer", "/brief", "/ideas", "/agency", "/skills", "/clients", "/leads", "/lead", "/paper", "/li", "/mail", "/offer", "/now", "/find", "/undo", "/mynumber", "/testimonial", "/connections")
 
 # Persistent phone keyboard under the chat box. Pass buttons=MENU to send() to show it.
 MENU = "menu"
@@ -504,6 +504,11 @@ def _poll_bot(bot: str, wait: int) -> list[dict]:
                 except Exception as e:  # noqa: BLE001 - a bad file must never break the run
                     log.warning("Music intake failed: %s", type(e).__name__)
                     send("🎵 I couldn't read that music file. Send it again as an mp3.")
+                continue
+            from . import connections
+
+            if connections.is_file(m):  # his LinkedIn Connections.csv
+                send(connections.intake(m))
                 continue
             voice = m.get("voice") or m.get("audio")
             if voice and voice.get("file_id"):

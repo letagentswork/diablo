@@ -113,9 +113,9 @@ def push_brief() -> bool:
     if not url():
         return False
     try:
-        from . import pa
+        from . import pa, website_agency
 
-        data = _post("/brief", {"brief": pa.brief(), "office": pa.office()})
+        data = _post("/brief", {"brief": pa.brief(), "office": pa.office(), "demos": website_agency.demo_ids()})
         with db.connect() as conn:
             db.kv_set(conn, "hq_link", data.get("link", ""))
             if data.get("title"):  # he renamed himself in chat; keep GitHub-side messages in step
@@ -126,6 +126,8 @@ def push_brief() -> bool:
                 db.kv_set(conn, "relay_key", json.dumps(data["key"]))
             if isinstance(data.get("chat"), list):  # the chat so far: agents and the variety check can see it
                 db.kv_set(conn, "owner_chat", json.dumps(data["chat"][-40:], ensure_ascii=False))
+        if isinstance(data.get("seen"), dict):  # leads who opened their demo site (outside the block above: own connection)
+            website_agency.opened(data["seen"])
         return True
     except Exception as e:  # noqa: BLE001 - never break a run over this
         log.warning("Brief push failed: %s", e)

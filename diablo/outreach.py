@@ -201,12 +201,12 @@ def serve(city: str = "", note: str = "") -> str:
         f"<b>{e(x.get('name') or '')}</b> · {e(x.get('category') or '')}{stars}",
         f"🌐 {e(site_line(x))}",
         f"<i>For you only:</i> {e(x.get('why') or '')}",
-    ] + ([f"🎨 Demo site made for them: {e(demo)}"] if demo else []) + [
+    ] + (["🎨 A demo site is made for them (button below)"] if demo else []) + [
         "", "<b>Message</b> (ready in WhatsApp when you tap):", e(msg)]
     buttons = [[("💬 Open WhatsApp", wa)]] + [
         [("✅ Sent", f"lead:sent:{lid}"), ("🚫 No WhatsApp", f"lead:nowa:{lid}"), ("⏭ Skip", f"lead:skip:{lid}")]]
     if demo:
-        buttons.insert(1, [("👀 See the demo", demo)])
+        buttons.insert(1, [("👀 See the demo", demo + "#me")])  # #me: his own opens never count
     if x.get("link"):
         buttons.insert(1, [("📍 Map", x["link"])])
     telegram.send(fmt.Html("\n".join(lines)), buttons=buttons)
@@ -237,7 +237,7 @@ def _make_demo(x: dict) -> str:
         html = html.replace("<head>", '<head><meta name="robots" content="noindex,nofollow">', 1)
         slug = "".join(ch for ch in str(x.get("name") or "demo").lower() if ch.isalnum())[:24] or "demo"
         path = f"demo/{slug}-{secrets.token_hex(4)}.html"
-        guides._gh_put(path, html, "demo site")
+        guides._gh_put(path, website_agency.finish(html), "demo site")  # his footer + "they opened it"
         return guides._site_root() + path
     except Exception as e:  # noqa: BLE001 - the lead still goes out with the plain message
         log.warning("Demo site failed: %s", type(e).__name__)
@@ -424,7 +424,7 @@ def answer(x: dict, said: str) -> str:
             + ("\nLogged as not interested. A polite last line, if you want it:" if declined else
                "\n<b>Your answer</b> (ready to send, change anything you like):") + f"\n\n{shown}")
     buttons = chat + (
-        [[("👀 See the sample", demo)]] if demo and not declined else []) + (
+        [[("👀 See the sample", demo + "#me")]] if demo and not declined else []) + (
         [] if declined else [[("🤝 Won", f"lead:won:{x['id']}"), ("❌ Not interested", f"lead:lost:{x['id']}")]]) + [
         [("📋 My leads", "lead:board")]]
     telegram.send(fmt.Html(text), buttons=buttons)

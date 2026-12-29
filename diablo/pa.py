@@ -64,13 +64,13 @@ ACTIONS = [
      "does": "cold email desk (Veneno) for OFFDEFAULT and Social House: status (contacted, replies, opt-outs); setup = how "
      "to connect the sending mailbox; review = the emails waiting for his approval one by one; find = write new ones "
      "now. Nothing is emailed without his approval; about 25 a day per company"},
-    {"cmd": "/li", "arg": "<'' | plan | prospects | pause | resume | show <id> | rewrite <id>: <change> | edit <id>: "
+    {"cmd": "/li", "arg": "<'' | plan | reel | prospects | pause | resume | show <id> | rewrite <id>: <change> | edit <id>: "
      "<text> | for <companies> | pages on|off | connect | accepted <name>>", "does": "LinkedIn AI Agent (CEO Shion): office status; connect = "
      "the next person to send a request to (named profile, why them, why they'd buy, note, InMail; he presses Connect "
      "himself: LinkedIn bans bots, so Diablo can't send requests or read his feed); accepted <name> = they accepted: "
      "starts their lead with the first message; write the week's drafts now (with a PDF carousel) "
      "(pages on = company posts on HIS profile, intros first then client posts; the default); "
-     "prospects = find people now for every company: ideal clients + public posts asking for our services; pause/resume all LinkedIn work; rewrite or replace a draft (needs a new "
+     "reel = one post draft from a reel that did clearly better than usual; prospects = find people now for every company: ideal clients + public posts asking for our services; pause/resume all LinkedIn work; rewrite or replace a draft (needs a new "
      "approval). Posts only after the owner's tap; company pages are posted by the owner (ready-to-paste message)"},
     {"cmd": "/lead", "arg": "<'' | city | company id: offdefault/stay/socialhouse/snout | list | reply:<words> | stats>",
      "does": "the next sales lead, one at a time, with its WhatsApp message ready and Sent/No WhatsApp/Skip buttons "
@@ -85,6 +85,12 @@ ACTIONS = [
      "that is added to a company's follow-ups until its end date (an end date is required), or list/stop offers"},
     {"cmd": "/leads", "arg": "<city> [100]", "does": "leads in a CITY: the next one at once if we have some there, "
      "else search Google Maps (10-20 min; 100 = the CSV). Never a company name"},
+    {"cmd": "/mynumber", "arg": "<'' | his public WhatsApp number | off>", "does": "the WhatsApp number shown on every new "
+     "demo site (public); empty = show it. Only a number he typed himself"},
+    {"cmd": "/connections", "arg": "", "does": "status of the LinkedIn connections he sent as Connections.csv (up to 5 warm "
+     "messages a weekday); to delete them all he types /connections delete himself"},
+    {"cmd": "/testimonial", "arg": "", "does": "the list of client testimonials. To SAVE one he types /testimonial <client>: "
+     "<their exact words> himself; never write or reword a testimonial for him"},
     {"cmd": "/clients", "arg": "<company>", "does": "run the client room for a company now: find its top 3 paying "
      "clients with proof and a first message (client-room-skill; runs weekly anyway)"},
     {"cmd": "/officer", "arg": "<company> [on|off <role>] or <company> <role>: <task>", "does": "show a company's "
