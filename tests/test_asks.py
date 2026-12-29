@@ -9,7 +9,8 @@ from diablo import coldmail as cm
 from diablo import db as dbmod
 from diablo import linkedin
 
-NOW = datetime(2026, 12, 21, 11, 0, tzinfo=cm.IST)  # a Monday
+_T = datetime.now(cm.IST)  # asks.queue() reads the real clock and drops posts after two weeks
+NOW = (_T - timedelta(days=_T.weekday())).replace(hour=11, minute=0, second=0, microsecond=0)  # this week's Monday
 
 
 def post_url(slug, days_ago):
@@ -209,3 +210,53 @@ def test_where_i_left_off_screen(monkeypatch, mem):
     assert "Where you left off" in text and "Ravi Kumar" in text and "waiting for your points" in text
     assert "WhatsApp leads" in text and "Cold emails" in text and "0/20 today" in text
     assert ("🔥 Show the open post", "cm:asknow:x") in [b for row in buttons for b in row]
+
+
+def _parked(monkeypatch):
+    monkeypatch.setattr(linkedin, "_look", lambda q, n=8: [FRESH, {**TWO, "text": "Meena Rao, Rao Clinics. Need a website"}])
+    monkeypatch.setattr(asks.llm, "ask_json", two_asks)
+    asks.find(NOW)
+    meena = asks.current()["id"]  # freshest first; no address in her post
+    cm.command(f"asklater:{meena}")
+    return meena, asks.current()["id"]
+
+
+def test_naming_a_parked_ask_keeps_it_open_for_the_address(monkeypatch, mem):
+    """The address he sends next must not land on the other open card."""
+    meena, ravi = _parked(monkeypatch)
+    assert "Meena Rao's email" in cm.command("points Meena Rao: we build clinic sites in 3 weeks")
+    assert asks.current()["id"] == meena
+    cm.command("meena@raoclinics.in")
+    assert cm.get("a" + meena)["email"] == "meena@raoclinics.in" and cm.get("a" + ravi) is None
+    assert asks.current()["id"] == ravi  # the card that was open is open again
+
+
+def test_his_words_with_a_name_and_a_colon_are_points_not_a_button(monkeypatch, mem):
+    meena, _ = _parked(monkeypatch)
+    cm.command("Meena: Meena Rao wants it fast, meena@raoclinics.in")
+    assert cm.get("a" + meena)
+
+
+def test_later_goes_behind_every_other_post(monkeypatch, mem):
+    meena, ravi = _parked(monkeypatch)
+    asks.save({**asks.get(meena), "later": 3})
+    cm.command(f"asklater:{ravi}")
+    assert asks.current()["id"] == meena  # not Ravi's own card again
+    asks.save({**asks.get(meena), "asked_at": (datetime.now(cm.IST) - timedelta(hours=30)).isoformat()})
+    assert asks.unstick() and asks.current()["id"] == ravi
+
+
+def test_a_busy_writer_keeps_the_address_and_points_once(monkeypatch, mem):
+    monkeypatch.setattr(linkedin, "_look", lambda q, n=8: [{**FRESH, "text": "Ravi Kumar: looking for a CRM partner"}])
+    monkeypatch.setattr(asks.llm, "ask_json", pick)
+    asks.find(NOW)
+
+    def busy(*a, **k):
+        raise RuntimeError("busy")
+
+    monkeypatch.setattr(asks.llm, "ask_json", busy)
+    assert "busy" in cm.command("points we build CRMs, ravi@kumarfoods.in")
+    x = asks.current()
+    assert x["email"] == "ravi@kumarfoods.in"
+    cm.command("points we build CRMs, ravi@kumarfoods.in")
+    assert asks.current()["points"].count("we build CRMs") == 1

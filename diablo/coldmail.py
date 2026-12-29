@@ -209,7 +209,7 @@ def _message(co: str, box: dict, to: str, subject: str, body: str, reply_to_id: 
     m = EmailMessage()
     m["From"] = formataddr(("Sanjay Stephen", box["addr"]))
     m["To"] = to
-    m["Subject"] = subject
+    m["Subject"] = " ".join(subject.split())  # a line break in a subject is an error, and would stop every send
     m["Message-ID"] = make_msgid(domain=box["addr"].split("@", 1)[1])
     if reply_to_id:
         m["In-Reply-To"] = m["References"] = reply_to_id
@@ -404,9 +404,9 @@ def flags(p: dict) -> list[str]:
 
 def _real_note(note: str, p: dict) -> bool:
     """QC sometimes sees words that aren't there ("YourCompany") or argues with our own name: not a fault."""
-    if re.search(r"off\s?default", note, re.I):
+    if p.get("co") == "offdefault" and re.search(r"off\s?default", note, re.I):  # in another company's email it is one
         return False
-    quoted = re.search(r"['\"‘“]([^'\"’”]{4,60})['\"’”]", note)
+    quoted = re.search(r"(?<!\w)['\"‘“]([^'\"’”]{4,60})['\"’”](?!\w)", note)  # not the apostrophes of "doesn't ... it's"
     return not quoted or quoted.group(1).lower() in f"{p.get('subject', '')}\n{p.get('body', '')}".lower()
 
 
@@ -424,7 +424,8 @@ def refix(p: dict) -> bool:
     from . import qc
 
     bad = flags(p)
-    if not bad or p.get("refix", 0) >= 2 or p.get("ask"):  # an ask's email holds his own words: never rewritten
+    # an ask's email holds his own words, and one whose card he has must stay what he approves: never rewritten
+    if not bad or p.get("refix", 0) >= 2 or p.get("ask") or p.get("shown"):
         return not bad
     p["refix"] = p.get("refix", 0) + 1
     now = {"subject": p["subject"], "body": p["body"], "follow1": follow(p, 1), "follow2": follow(p, 2)}
@@ -483,6 +484,7 @@ def _serve(co: str, head: str = "") -> str:
     if not w:
         return f"{LABEL[co]}: nothing waiting. Approved emails go out Mon-Fri, 10:00-17:30."
     p = w[0]
+    save({**p, "shown": True})
     telegram.send(fmt.Html(head) + _card(p) + fmt.Html(f"\n\n<i>{len(w) - 1} more after this one.</i>"),
                   buttons=[[("✅ Approve", f"cm:ok:{p['id']}"), ("⏭ Skip", f"cm:skip:{p['id']}")],
                            [("⏹ Stop for today", f"cm:later:{co}")]])
@@ -502,6 +504,9 @@ def morning_card(co: str) -> bool:
                            f" ({len(w) - len(clean)} flagged, never in Approve all). Nothing goes out until you approve.{note}"),
                   buttons=rows + [[("👀 One by one", f"cm:next:{co}"), ("⏭ Not today", f"cm:later:{co}")]])
     return True
+
+
+TAPS = ("ok", "skip", "all", "next", "later", "pts", "askno", "asklater", "asknow", "send", "self", "undo")
 
 
 def tap(arg: str) -> str | fmt.Html:
@@ -632,7 +637,7 @@ def send_due(now: datetime | None = None, sleep=time.sleep) -> int:
                 todo.append((0 if p.get("ask") else 2, p, 0))
         for _, p, step in sorted(todo, key=lambda x: x[0])[:max(room, 0)]:
             text = full_body(co, p["body"] if not step else follow(p, step, True), first=True)  # every cold email can say no
-            why = _gate(p, text)
+            why = _gate(p, p["body"] if not step else follow(p, step))  # his own running offer may hold a link
             if why:
                 p["status"], p["why_not"] = "skipped", why
                 save(p)
@@ -880,7 +885,8 @@ def tick(now: datetime | None = None) -> str | None:
         if asks.unstick(now):
             did.append("next ask")
     if weekday and now.hour >= 7:  # flagged emails get rewritten before he sees them
-        todo = [p for co in COMPANIES for p in waiting(co) if flags(p) and p.get("refix", 0) < 2 and not p.get("ask")]
+        todo = [p for co in COMPANIES for p in waiting(co) if p.get("refix", 0) < 2 and not p.get("ask")
+                and not p.get("shown") and flags(p)]
         fixed = sum(refix(p) for p in todo[:4])
         for p in todo[:4]:
             save(p)
@@ -908,7 +914,7 @@ def command(arg: str) -> str | fmt.Html:
     a = arg.strip()
     word, _, rest = a.partition(" ")
     rest = rest.strip().lower()
-    if word in ("ok", "skip", "all", "next", "later", "send", "self") or ":" in word:
+    if word in ("ok", "skip", "all", "next", "later", "send", "self") or ":" in word and word.split(":")[0] in TAPS:
         return tap(a)
     if word == "setup":
         return fmt.Html(SETUP)
