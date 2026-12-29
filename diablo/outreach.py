@@ -369,10 +369,10 @@ def morning_tasks(now: datetime | None = None) -> str:
         if local.hour < 5 or db.kv_get(c, "sales_tasks_day") == local.date().isoformat():
             return ""
         db.kv_set(c, "sales_tasks_day", local.date().isoformat())
-    from . import abtest, bestleads
+    from . import abtest, bestleads, deals
 
     n = 0
-    for part in (_task_prices, bestleads.task, abtest.task):
+    for part in (_task_prices, deals.task, bestleads.task, abtest.task):
         try:
             n += part(now)
         except Exception as e:  # noqa: BLE001 - one bad part must not cost him the others
@@ -521,8 +521,9 @@ def answer(x: dict, said: str) -> str:
         if demo and demo not in msg:
             msg += f"\n\nHere is a free sample I made for {name}: {demo}"
     old = d.get("chat") or ""
-    _stage(x["id"], "lost" if declined else "replied", said=said[:500], answer=msg, demo=demo,
+    _stage(x["id"], x["stage"] if x["stage"] == "won" else "lost" if declined else "replied", said=said[:500], answer=msg, demo=demo,
            chat=(old if said in old else f"{old}\n{said}".strip())[-3000:], drafted=True,
+           replied_at=d.get("replied_at") or db.now(),
            asked_price=asked or bool(d.get("asked_price")), **({"talked": True} if declined and _answered(x) else {}))
     (shown, chat), e = _channel(x, d, msg), fmt.esc
     text = (f"<b>💬 {e(name)} {'said no' if declined else 'answered'}</b> ({e(_co_name(co))})"
@@ -721,7 +722,7 @@ def board(now: datetime | None = None) -> str:
     buttons += [[(f"🤝 Message {x['name'][:30]}", f"lead:hello:{x['id']}")] for x in fresh[:3]]
     buttons += [[("🔁 Next follow-up", "lead:fudue")]] if due else []
     buttons += [[(f"🎯 Next for {_co_name(co)}", f"lead:next:{co}")] for co in sorted(ready, key=lambda k: -ready[k])[:4]]
-    buttons.append([("⭐ Today's best 10", "lead:best")])
+    buttons.append([("⭐ Today's best 10", "lead:best"), ("💼 Deals", "lead:deals")])
     telegram.send(fmt.Html("\n".join(lines)), buttons=buttons)
     return ""
 
@@ -740,7 +741,7 @@ def command(arg: str) -> str:
     """/lead [city] -> next lead. /lead list -> everything on one screen. /lead reply:<words> -> a ready answer.
     /lead stats -> the funnel and reply rates. /lead best -> today's 10 best. Buttons: sent|nowa|skip|replied|details|won|lost|fu:<id>, next:<city>, fudue, board."""
     verb, _, rest = (arg or "").strip().partition(":")
-    if verb in ("sent", "nowa", "skip", "replied", "won", "lost", "fu", "details", "hello", "answered") and rest.isdigit():
+    if verb in ("sent", "nowa", "skip", "replied", "won", "lost", "fu", "details", "hello", "answered", "call", "propsent") and rest.isdigit():
         x = _get(int(rest))
         if not x:
             return "🎯 I can't find that lead any more."
@@ -770,7 +771,13 @@ def command(arg: str) -> str:
             if not unanswered(x):
                 return f"👍 Already logged for {x.get('name')}."
             _stage(x["id"], "replied", answered_at=db.now())
-            return f"✅ Logged: you answered {x.get('name')}. No more reminders until they write again."
+            telegram.send(f"✅ Logged: you answered {x.get('name')}. No more reminders until they write again.",
+                          buttons=[[("📞 Call booked", f"lead:call:{x['id']}"), ("💼 All deals", "lead:deals")]])
+            return ""
+        if verb in ("call", "propsent"):
+            from . import deals
+
+            return deals.tap(verb, x)
         if verb == "details":
             return answer(x, json.loads(x.get("detail") or "{}").get("said") or "Please share the details")
         if verb == "sent":
@@ -784,8 +791,13 @@ def command(arg: str) -> str:
             return f"Skipped {x.get('name')}." if _li(x) else serve(_scope(x))
         # "lost" after a real talk still counts as a reply in /lead stats; a plain no doesn't
         if verb == "replied":  # a new message from them: the old words and answer are done
-            _note(x["id"], answered_at="", said="", answer="")
-        _stage(x["id"], verb, **({"talked": True} if verb == "lost" and x["stage"] == "replied" and _answered(x) else {}))
+            _note(x["id"], answered_at="", said="", answer="", replied_at=d.get("replied_at") or db.now())
+        # an old "They replied" button on a paid client must not undo the win
+        _stage(x["id"], "won" if verb == "replied" and x["stage"] == "won" else verb, **({"talked": True} if verb == "lost" and x["stage"] == "replied" and _answered(x) else {}))
+        if verb == "won":
+            from . import deals
+
+            deals.move(x, "paid")
         if verb == "replied":
             with db.connect() as c:
                 db.kv_set(c, "lead_reply", json.dumps({"id": x["id"], "name": x.get("name"), "at": db.now()}))
@@ -803,6 +815,10 @@ def command(arg: str) -> str:
         if buttons:
             telegram.send(text, buttons=buttons)
         return "" if buttons else text
+    if verb == "deals":
+        from . import deals
+
+        return deals.screen()
     if verb in ("best", "open"):
         from . import bestleads
 

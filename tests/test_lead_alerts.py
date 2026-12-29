@@ -53,7 +53,7 @@ def test_his_tap_stops_it_a_written_draft_does_not(sent):
     assert f"lead:answered:{lid}" in str(sent[-1][1])
     later = datetime.now(timezone.utc).replace(hour=6) + timedelta(days=1)
     assert outreach.alert_tick(later)  # drafted, not sent
-    assert "Logged: you answered" in outreach.command(f"answered:{lid}")
+    assert outreach.command(f"answered:{lid}") == "" and "Logged: you answered" in sent[-1][0]
     assert "Already logged" in outreach.command(f"answered:{lid}")
     assert outreach.alert_tick(later + timedelta(days=1)) == "" and outreach._get(lid)["stage"] == "replied"
     assert "Waiting for your answer" not in outreach.funnel()
