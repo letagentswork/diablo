@@ -659,7 +659,7 @@ Built by five agents in parallel worktrees. What each new module is for; the doc
   `production/telugu.py` (asleep until the font file exists). `patterns.py` feeds the best reels' openings to the script writer.
   `media.public_put` uses the run's own GITHUB_TOKEN on THIS repo: the guides key expired on 29 Dec and took the backup upload with it.
 - **Stronger**: `claims.py` (unproven numbers marked), `exists.py` (engineer checks before building twice), `results.py`
-  (monthly: agents with no result), `llm.brain_check` (weekly order of the free brains), `slim.py` (monthly pruning of dead rows; never
+  (monthly: agents with no result), `llm.brain_check` (weekly order of the free brains), `slim.py` (weekly pruning of dead rows; never
   leads, posts, notes or approvals), `vault.encrypt_bytes` packs the memory (12.6 -> ~3 MB), `selftest.py` (weekly, sealed
   subprocess with no network or keys: lead, email and reel chains; a failure goes to the engineer).
 - Hourly guards: every tick keeps its own period in kv. A test that runs `ceo.hourly` must stub results/slim/selftest ticks.
