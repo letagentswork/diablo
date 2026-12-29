@@ -7,7 +7,7 @@ import shutil
 
 from ..config import ROOT, settings
 from ..db import connect, kv_get, kv_set, now, to_json
-from . import captions, images, render, voice
+from . import captions, images, render, telugu, voice
 
 log = logging.getLogger("diablo.produce")
 RENDERS = ROOT / "renders"
@@ -101,11 +101,11 @@ def produce_motion(reel_id: int, voice_fn=None) -> dict:
     """Motion-graphics path: voice -> word timings -> Remotion render. No AI images needed."""
     from . import motion
 
-    voice_fn = voice_fn or voice.voice_scenes
     with connect() as db:
         reel = db.execute("SELECT * FROM reels WHERE id=?", (reel_id,)).fetchone()
         if not reel or not reel["script_json"]:
             raise ValueError(f"Reel {reel_id} has no script")
+        voice_fn = voice_fn or (telugu.voice_scenes if telugu.is_telugu(reel) else voice.voice_scenes)
         script = json.loads(reel["script_json"])
         theme = pick_theme(db, reel)
         reel_voice = pick_voice(db, reel)

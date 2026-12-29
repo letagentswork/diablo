@@ -9,14 +9,15 @@ import logging
 
 log = logging.getLogger("diablo.reel_desk")
 
-DRAFTS, CAMERA = "diablo.engage.drafts", "diablo.production.camera"
+DRAFTS, CAMERA, TELUGU = "diablo.engage.drafts", "diablo.production.camera", "diablo.production.telugu"
 # button -> (module, function taking the value and returning the reply text, or None when it answered itself)
 TAPS = {"retire": ("retire", "retire"), "restore": ("retire", "restore"), "oldlist": ("retire", "show"),
         "keep": ("retire", "keep"), "hook": ("hookpick", "choose"),
         "replies": (DRAFTS, "show"), "reply": (DRAFTS, "send_one"), "replyall": (DRAFTS, "send_all"), "noreply": (DRAFTS, "skip"),
-        "say": (CAMERA, "say"), "topicback": ("weak_topics", "bring_back")}
+        "say": (CAMERA, "say"), "topicback": ("weak_topics", "bring_back"),
+        "telugu": (TELUGU, "want")}
 TICKS = [("retire", "propose"), ("diablo.publish.uploads", "weekly"), (DRAFTS, "tick"), (CAMERA, "weekly"),
-         ("weak_topics", "review")]
+         ("weak_topics", "review"), (TELUGU, "offer")]
 
 
 def _call(name: str, func: str, *args):
@@ -28,6 +29,14 @@ def tap(arg: str) -> str | None:
     if what not in TAPS:
         return "That button is from an older version. Send /status to see where things stand."
     return _call(*TAPS[what], value)
+
+
+def make_next() -> bool:
+    """For the make run (it can render): a reel he asked to have remade, else a Telugu one. True when there was one."""
+    from ..production import telugu
+    from . import hookpick
+
+    return hookpick.remake_next() or telugu.make_next()
 
 
 def tick() -> list[str]:

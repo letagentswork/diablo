@@ -68,7 +68,8 @@ def speak(text: str, style: str = "", voice: str = "Puck", models: list[str] | N
                                  "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}}
     global _listed
     last = None
-    if models is None:
+    all_models = models is None
+    if all_models:
         if _listed is None:
             _listed = [m for m in available_models() if m not in MODELS]
         models = MODELS + _listed  # retired names hand over to whatever speech models the key really has
@@ -97,6 +98,6 @@ def speak(text: str, style: str = "", voice: str = "Puck", models: list[str] | N
         except (requests.RequestException, KeyError, IndexError, ValueError) as e:
             transient = True
             last = f"{model}: {e}"
-    if daily_out and not transient:  # the daily quota is spent and no other model is merely busy
+    if daily_out and not transient and all_models:  # the daily quota is spent and no other model is merely busy
         _mark_spent()
     raise RuntimeError(f"Gemini speech unavailable ({last})")

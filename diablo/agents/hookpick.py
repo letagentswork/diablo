@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from .. import craft, llm, telegram
 from ..config import settings
 from ..db import connect, kv_get, kv_set, now, to_json
+from ..production import telugu
 
 log = logging.getLogger("diablo.hookpick")
 
@@ -67,11 +68,11 @@ def offer(reel_id: int) -> list[dict]:
     try:
         with connect() as db:
             row = _row(db, reel_id)
-            r = db.execute("SELECT parent_id, script_json, production_json FROM reels WHERE id=?", (reel_id,)).fetchone()
+            r = db.execute("SELECT parent_id, plan_json, script_json, production_json FROM reels WHERE id=?", (reel_id,)).fetchone()
         if row:
             return row["alts"] if row["state"] == "offered" else []  # already remade once: the card stays simple
         script = json.loads((r and r["script_json"]) or "{}")
-        if r["parent_id"] or not script.get("scenes") or json.loads(r["production_json"] or "{}").get("engine") == "camera":
+        if r["parent_id"] or telugu.is_telugu(r) or not script.get("scenes") or json.loads(r["production_json"] or "{}").get("engine") == "camera":
             return []
         got = llm.ask_json(PROMPT.format(
             brand=settings()["brand"]["name"], hook=script.get("hook"), narration=script["scenes"][0].get("narration", ""),
