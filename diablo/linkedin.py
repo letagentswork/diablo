@@ -790,6 +790,7 @@ def _is_them(name: str, x: dict) -> bool:
 
 def find_prospects(now: datetime | None = None) -> str:
     from .client_room import NEGATIVE, PRICE
+    from .connections import slug, slugs
 
     now = now or datetime.now(IST)
     s = sections(brief())
@@ -799,7 +800,7 @@ def find_prospects(now: datetime | None = None) -> str:
         dm = knowledge.excerpt("li-dm", 700)
     except Exception:  # noqa: BLE001
         dm = ""
-    known = {pr.get("profile", "").lower() for pr in prospects()}
+    known, have = {pr.get("profile", "").lower() for pr in prospects()}, slugs()  # no invite to someone he already knows
     turn, sent = now.toordinal(), {}
     for co in prospect_for():
         try:
@@ -812,7 +813,7 @@ def find_prospects(now: datetime | None = None) -> str:
             for q in qs:
                 for h in _look(q):
                     x = _person(h, now)
-                    if x and x["url"].lower() not in known | seen:
+                    if x and x["url"].lower() not in known | seen and slug(x["url"]) not in have:
                         seen.add(x["url"].lower())
                         found.append(x)
             found = found[:20]
@@ -880,9 +881,12 @@ def _ready(pr: dict) -> dict:
 def _queue(now: datetime) -> list[dict]:
     """New people: emailed LinkedIn asks first, then other asks, then people we just emailed, then the company he has
     contacted least this week, then best fit."""
-    mon, ps = _monday(now.date()).isoformat(), prospects()
+    from .connections import slug, slugs
+
+    mon, ps, have = _monday(now.date()).isoformat(), prospects(), slugs()  # already connected: no invite needed
     done = {c: sum(p.get("for") == c and (p.get("sent_at") or "") >= mon for p in ps) for c in IDENTITIES}
-    return sorted((p for p in ps if p.get("status") == "new" and p.get("profile")),  # older cards named no person
+    return sorted((p for p in ps if p.get("status") == "new" and p.get("profile")  # older cards named no person
+                   and slug(p["profile"]) not in have),
                   key=lambda p: (not (p.get("post") and p.get("emailed")), not p.get("post"), not p.get("emailed"),
                                  done[p["for"]], -int(p.get("score") or 0)))
 
@@ -1103,6 +1107,13 @@ def tick(now: datetime | None = None) -> str | None:
         did.append("prospects")
     if now.weekday() < 6 and now.hour >= 18 and _flag(f"li:acc:{now.date()}") and accepted_check(now):
         did.append("who accepted")
+    try:  # people he already knows (his Connections.csv): up to 5 warm messages a weekday
+        from . import connections
+
+        if connections.tick(now):
+            did.append("connections")
+    except Exception as e:  # noqa: BLE001
+        log.warning("Connections failed: %s", type(e).__name__)
     token_reminder(now)
     if now.weekday() == 5 and now.hour >= 18 and _flag(f"li:week:{now.date()}"):
         telegram.send(fmt.Html(status(now)))
