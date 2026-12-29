@@ -175,7 +175,7 @@ def _features(r) -> dict:
     words = sum(len((s.get("narration") or "").split()) for s in script.get("scenes") or [])
     return {
         "id": r["id"], "topic": plan.get("topic"), "angle": plan.get("angle"),
-        "hook_type": plan.get("preferred_hook_type"), "hook": script.get("hook"),
+        "series": plan.get("series"), "hook_type": plan.get("preferred_hook_type"), "hook": script.get("hook"),
         "theme": prod.get("theme"), "visuals": prod.get("visuals") or [],
         "seconds": round(prod["duration"], 1) if prod.get("duration") else None, "words": words or None,
         "hour_ist": hour, "posted_at": r["posted_at"], "ig_media_id": r["ig_media_id"],

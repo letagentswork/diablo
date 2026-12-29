@@ -39,6 +39,7 @@ DEFAULTS = {
     "test_times": ["09:00", "13:00", "21:00"],
     "time_test_every": 4,              # with time tests on, every Nth reel posts at a test time
     "carousel_alt_time": "10:00",      # carousel time when extras.carousel_time collides with a reel
+    "max_posts_day": 1,                # one strong reel a day goes out (owner, 29 Dec); Trial Reels don't count
     "max_items_per_day": 5,            # never ask the owner to approve more than this per day
     "make_ahead_before": "12:00",      # slots before this IST time are made the evening/morning before
     "platforms": {"reel": "instagram,youtube", "carousel": "instagram", "story": "instagram"},
