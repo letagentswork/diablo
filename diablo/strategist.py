@@ -158,6 +158,8 @@ def execute(payload: dict) -> None:
         from . import engineer
 
         job = engineer.queue(str(payload.get("what") or payload.get("title")), "proposal")
+        if job["status"] == "exists":  # the engineer just told him what already does it
+            return
         telegram.send("🛠 Job #" + str(job["id"]) + ": " + telegram.vary("eng_ack", ENG_ACK))
     elif kind == "draft":  # a company CEO writes it now and hands it to him (nothing is sent anywhere)
         from . import companies

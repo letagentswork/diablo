@@ -390,6 +390,8 @@ def handle_tap(kind: str, arg: str) -> str | None:
         n = len(results)
         return f"✅ Approved {n} item{'s' if n != 1 else ''}." + (f"\n⚠️ {failed} failed. See the Sheet." if failed else "") + (
             f"\n⚠️ {len(held)} left out: they claim something you haven't confirmed. Send /approvals to see them." if held else "")
+    if kind == "dg" and arg.startswith("build:") and arg[6:].isdigit():
+        return engineer.build_anyway(int(arg[6:]))
     if kind == "dg" and arg == "review":
         _review_each()
         return None
