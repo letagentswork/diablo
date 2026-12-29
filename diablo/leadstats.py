@@ -12,6 +12,8 @@ from . import db, fmt
 from .money import ledger
 
 SHOW_MIN = 10  # fewer messaged than this: counts only, no percentage
+FOCUS_MIN, FOCUS_REPLIES = 20, 2  # a business type needs this many messaged and replies before it moves up
+OTHER_EVERY = 5  # ~20% of cards stay for the other types
 
 
 def sent_rows() -> list[dict]:
@@ -56,6 +58,48 @@ def _by(rows: list[dict], key, top: int) -> list[tuple[str, list[dict]]]:
                                                  -len(t[1])))[:top]
 
 
+def focus(co: str, rows: list[dict]) -> list[str]:
+    """The 2 business types that reply most for this company, [] until FOCUS_MIN messages and FOCUS_REPLIES each."""
+    mine = [r for r in rows if r["co"] == co and r["type"] not in ("", "Other")]
+    good = [(t, g) for t, g in _by(mine, lambda r: r["type"], 99)
+            if len(g) >= FOCUS_MIN and sum(r["replied"] for r in g) >= FOCUS_REPLIES]
+    return [t for t, _ in good[:2]] if len(good) >= 2 else []
+
+
+def focus_first(leads: list[dict]) -> list[dict]:
+    """The queue with each company's 2 best types first, but every 5th card from another type so we keep learning.
+    The queue is rebuilt after every tap, so the turn comes from how many cards of that company are already done."""
+    from . import leadlist, outreach
+
+    rows, out = sent_rows(), list(leads)
+    for co in {x.get("co") or "offdefault" for x in leads}:
+        best = focus(co, rows)
+        if not best:
+            continue
+        at = [i for i, x in enumerate(leads) if (x.get("co") or "offdefault") == co]
+        top = [leads[i] for i in at if leadlist.btype(leads[i]) in best]
+        rest = [leads[i] for i in at if leadlist.btype(leads[i]) not in best]
+        with db.connect() as c:
+            turn = c.execute(f"SELECT COUNT(*) FROM leads WHERE agent=? AND kind=? AND stage IN "
+                             f"({','.join('?' * len(outreach.DONE))})", (outreach.AGENT, co, *outreach.DONE)).fetchone()[0]
+        for n, i in enumerate(at):
+            other = (turn + n) % OTHER_EVERY == OTHER_EVERY - 1
+            out[i] = (rest if (other or not top) and rest else top).pop(0)
+    return out
+
+
+def _focus_lines(rows: list[dict]) -> list[str]:
+    from . import outreach
+
+    out = []
+    for co in dict.fromkeys(r["co"] for r in rows):
+        best = focus(co, rows)
+        if best:
+            out.append(f"• {outreach._co_name(co)}: {' and '.join(best)} come first, every {OTHER_EVERY}th card is another type")
+    return out or [f"• Not enough data yet, so the order is unchanged. I need 2 business types of one company with "
+                   f"{FOCUS_MIN}+ messaged and {FOCUS_REPLIES}+ replies each."]
+
+
 def report() -> tuple[str, list]:
     """/lead stats: the funnel, then reply rates with the counts next to every one. (text, buttons)"""
     from . import abtest, outreach
@@ -72,5 +116,6 @@ def report() -> tuple[str, list]:
     test, buttons = abtest.lines(rows)
     if test:
         lines += ["", f"<b>First message test</b> (A = {abtest.NAMES['A']}, B = {abtest.NAMES['B']})"] + [e(t) for t in test]
+    lines += ["", "<b>Focus</b>"] + [e(t) for t in _focus_lines(rows)]
     lines += ["", f"<i>No % until {SHOW_MIN} were messaged. Email and LinkedIn replies are not in here.</i>"]
     return fmt.Html("\n".join(lines)), buttons

@@ -110,7 +110,7 @@ def _gather() -> dict[str, dict]:
 def pool(city: str = "") -> list[dict]:
     """Every lead not handled yet, best first. city = a town, a company id or '' (all). WhatsApp mobiles only (owner,
     13 Dec: "give me the whatsapp button to this"), and one business once, even if Maps lists it twice."""
-    from . import leadlist
+    from . import leadlist, leadstats
 
     with db.connect() as c:
         ledger.ensure_tables(c)
@@ -138,7 +138,7 @@ def pool(city: str = "") -> list[dict]:
         if _digits(x["phone"]) not in phones:
             phones.add(_digits(x["phone"]))
             best.append(x)
-    return best
+    return leadstats.focus_first(best)
 
 
 def _companies() -> list[dict]:

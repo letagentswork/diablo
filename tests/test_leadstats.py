@@ -1,5 +1,6 @@
 """Reply rates with counts, the A/B test, the 80/20 focus and today's best 10. Made-up businesses (public repo)."""
 import json
+import zlib
 
 import pytest
 
@@ -28,7 +29,7 @@ def add(n, stage="contacted", co="offdefault", type="Dentists", city="Testcity",
 
 
 def pool_lead(i, category="Dentist", web="", reviews=20, city="testcity", **kw):
-    x = {"name": f"Pool {category} {i}", "category": category, "phone": f"+91 90{abs(hash((category, i))) % 10**8:08d}",
+    x = {"name": f"Pool {category} {i}", "category": category, "phone": f"+91 9000{zlib.crc32(f"{category}{i}".encode()) % 10**6:06d}",
          "website": web, "rating": 4.5, "reviews": reviews, "link": f"https://maps.example/{category}/{i}",
          "score": 5, "why": "no website", "sell": "website", **kw}
     with dbmod.connect() as c:
@@ -97,3 +98,42 @@ def test_stats_screen_shows_counts_and_reads_old_leads_from_the_pool(sent):
 
 def test_stats_with_nothing_messaged(sent):
     assert "Nothing messaged yet" in outreach.command("stats")
+
+
+def _types(leads):
+    return [leadlist.btype(x) for x in leads]
+
+
+def test_no_focus_until_two_types_have_enough(sent):
+    for i in range(3):
+        pool_lead(i, "Dentist", reviews=10), pool_lead(i, "Gym", reviews=90, score=9)
+    add(30, type="Dentists"), add(1, "replied", type="Dentists"), add(2, "replied", type="Gyms"), add(10, type="Gyms")
+    assert _types(outreach.pool("testcity")) == ["Gyms"] * 3 + ["Dentists"] * 3  # still by score
+    assert "order is unchanged" in outreach.command("stats")
+
+
+def test_best_two_types_first_but_every_fifth_card_is_another_type(sent):
+    for i in range(12):
+        pool_lead(i, "Dentist", score=3)
+        pool_lead(i, "Restaurant", score=2)
+        pool_lead(i, "Boutique", score=30)
+    add(20), add(3, "replied")  # Dentists
+    add(20, type="Restaurants and cafes"), add(2, "replied", type="Restaurants and cafes")
+    add(40, type="Shops"), add(30, type="Gyms"), add(1, "replied", type="Gyms")
+    assert leadstats.focus("offdefault", leadstats.sent_rows()) == ["Dentists", "Restaurants and cafes"]
+    served = []
+    for _ in range(10):  # tap by tap, as he does it: the queue is rebuilt each time
+        outreach.serve("testcity")
+        x = max(_rows(), key=lambda r: r["id"])
+        served.append(json.loads(x["detail"])["type"])
+        with dbmod.connect() as c:
+            c.execute("UPDATE leads SET stage='contacted' WHERE id=?", (x["id"],))
+    assert served.count("Shops") == 2 and served.count("Dentists") + served.count("Restaurants and cafes") == 8
+    assert "Dentists and Restaurants and cafes come first" in outreach.command("stats")
+
+
+def test_another_companys_replies_never_reorder_this_one(sent):
+    for i in range(2):
+        pool_lead(i, "Dentist", score=3), pool_lead(i, "Gym", score=9)
+    add(20, co="stay"), add(3, "replied", co="stay"), add(20, co="stay", type="Shops"), add(3, "replied", co="stay", type="Shops")
+    assert _types(outreach.pool("testcity"))[:2] == ["Gyms", "Gyms"]
