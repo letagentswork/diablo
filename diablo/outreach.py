@@ -277,23 +277,14 @@ def _stage(lid: int, stage: str, **detail) -> None:
         c.execute("UPDATE leads SET stage=?, detail=?, updated_at=? WHERE id=?", (stage, json.dumps(d), db.now(), lid))
 
 
-def follow_up_message(name: str, n: int, co: str = "offdefault") -> str:
-    """n = 1 (day 3) or 2 (day 7, the last one). Short, gain-first, easy to say no to."""
-    from . import offers
+def follow_up_message(name: str, n: int, co: str = "offdefault", pick: int = 0) -> str:
+    """n = 1 (day 3) or 2 (day 7, the last one). Short, gain-first, easy to say no to; pick = which angle (angles.py)."""
+    from . import angles, offers
 
     extra = offers.active(co)  # his own offer while it runs (/offer), never an ended one
-    extra = f"\n\n{extra}" if extra else ""
-    if co != "offdefault":
-        who = _co_name(co)
-        return (f"Hi {name} team, just following up on my message from *{who}*. Shall I send you the short details of "
-                f"what you would get?{extra}" if n == 1 else
-                f"Hi {name} team, last note from me at *{who}*. If you'd like the details later, just reply here any "
-                f"time. All the best!{extra}")
-    if n == 1:
-        return (f"Hi {name} team, just following up on my message about getting *more direct enquiries* with a simple "
-                f"website and a *WhatsApp button*. Happy to make a *free sample* for {name}, no obligation.{extra}")
-    return (f"Hi {name} team, last note from me: if more enquiries on WhatsApp and Google would help, I can "
-            f"show you a *free demo*. If not, no worries at all.{extra}\n\nAll the best!")
+    options = angles.texts(n, co)
+    text = options[pick % len(options)].format(name=name, who=_co_name(co), gain=angles.GAIN.get(co, ""))
+    return text + (f"\n\n{extra}" if extra else "")
 
 
 def _due(now: datetime) -> list[tuple[dict, dict, int]]:
@@ -313,7 +304,10 @@ def _due(now: datetime) -> list[tuple[dict, dict, int]]:
 
 def _send_follow_up(x: dict, d: dict, days: int, left: int) -> None:
     name, n, co = x.get("name") or "there", int(d.get("reminded") or 0) + 1, d.get("co") or "offdefault"
-    msg = follow_up_message(name, n, co)
+    from . import angles
+
+    pick = angles.turn(f"{co}:{n}")
+    msg = follow_up_message(name, n, co, pick)
     shown, chat = _channel(x, d, msg)
     e = fmt.esc
     text = (f"<b>🔁 Follow-up {n}/{len(FOLLOW_UPS)} · {e(name)}</b> ({e(_co_name(co))})\n"

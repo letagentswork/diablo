@@ -206,6 +206,34 @@ def test_follow_up_of_another_company_never_offers_a_website(sent):
     assert "SnoutSync" in outreach.follow_up_message("Paws", 2, "snout")
 
 
+def test_every_follow_up_is_different_short_and_keeps_the_owners_rules():
+    from diablo import angles
+    from diablo.client_room import NEGATIVE, PRICE
+
+    for co in ("offdefault", "stay", "socialhouse", "snout", "sol"):
+        first, last = (
+            [outreach.follow_up_message("Test Biz", n, co, i) for i in range(len(angles.texts(n, co)))] for n in (1, 2))
+        assert len({*first, *last}) == len(first) + len(last) >= 4  # no angle in both steps: never twice to one lead
+        assert len(first) >= (4 if co == "offdefault" else 2)
+        for t in first + last:
+            assert not PRICE.search(t) and not NEGATIVE.search(t) and len(t.split()) <= 60 and "{" not in t and "Test Biz" in t
+            assert co == "offdefault" or outreach._co_name(co) in t and "website" not in t.lower()
+        assert all("last note" in t for t in last) and outreach.follow_up_message("Test Biz", 1, co) == first[0]
+
+
+def test_two_leads_in_a_row_never_get_the_same_follow_up(sent):
+    from datetime import datetime, timedelta, timezone
+
+    for i in range(4):
+        outreach.ledger.upsert_lead("outreach", "offdefault", f"n{i}", name="Same Name", contact=f"+91 90000 0000{i}",
+                                    stage="contacted", detail=json.dumps({"co": "offdefault", "sent_at": dbmod.now()}))
+    day = datetime.now(timezone.utc).replace(hour=6)
+    outreach.tick(day + timedelta(days=4))
+    outreach.tick(day + timedelta(days=8))
+    texts = [t.split("<b>Message</b>:")[1] for t, _ in sent if "Follow-up" in t]
+    assert len(texts) == 8 and len(set(texts)) == 8
+
+
 def test_follow_ups_carry_only_a_running_offer(sent):
     from diablo import offers
 
