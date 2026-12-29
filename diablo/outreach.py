@@ -133,8 +133,8 @@ def pool(city: str = "") -> list[dict]:
         if "score" not in x:
             x = {**x, **leadlist.score(x)}
         out.append({**x, "ref": ref})
-    best = []
-    for x in sorted(out, key=lambda x: (-(x.get("score") or 0), not _shown(x["ref"]))):
+    best, shown = [], _shown_refs()
+    for x in sorted(out, key=lambda x: (-(x.get("score") or 0), x["ref"] not in shown)):
         if _digits(x["phone"]) not in phones:
             phones.add(_digits(x["phone"]))
             best.append(x)
@@ -147,9 +147,14 @@ def _companies() -> list[dict]:
     return companies.all()
 
 
-def _shown(ref: str) -> bool:
+def _shown_refs() -> set[str]:
     with db.connect() as c:
-        return bool(c.execute("SELECT 1 FROM leads WHERE agent=? AND ref=? AND stage='new'", (AGENT, ref)).fetchone())
+        ledger.ensure_tables(c)
+        return {r[0] for r in c.execute("SELECT ref FROM leads WHERE agent=? AND stage='new'", (AGENT,))}
+
+
+def _shown(ref: str) -> bool:
+    return ref in _shown_refs()
 
 
 def message(x: dict, demo: str = "", ab: str = "") -> str:
@@ -177,13 +182,19 @@ def message(x: dict, demo: str = "", ab: str = "") -> str:
     return clean_message(msg, name, {})
 
 
-def serve(city: str = "", note: str = "") -> str:
-    """Send the next lead with its ready WhatsApp message and Sent / No WhatsApp / Skip buttons. Returns a status."""
-    from . import abtest
+def serve(city: str = "", note: str = "", ref: str = "") -> str:
+    """Send the next lead with its ready WhatsApp message and Sent / No WhatsApp / Skip buttons. Returns a status.
+    city = a town, a company id, '' (all) or "best" (today's best 10); ref = exactly that lead of the queue."""
+    from . import abtest, bestleads
     from .leadlist import btype, site_line
 
-    leads = sorted(pool(city), key=lambda x: not _shown(x["ref"]))  # the untapped one first
+    best = city == "best"
+    shown = _shown_refs()
+    leads = bestleads.left() if best else sorted(pool(city), key=lambda x: x["ref"] not in shown)  # the untapped one first
+    leads.sort(key=lambda x: x["ref"] != ref)
     if not leads:
+        if best:
+            return "⭐ That was the last of today's best 10. Send /lead for more."
         where = f" for {_co_name(city)}" if any(city == x["id"] for x in _companies()) else f" in {city}" if city else ""
         return (f"🎯 No unsent WhatsApp leads left{where}. Send /leads <city> (e.g. /leads Tirupati) and I'll search "
                 f"Google Maps for more (10-20 min).")
@@ -202,9 +213,10 @@ def serve(city: str = "", note: str = "") -> str:
     e = fmt.esc
     stars = f" · {x['rating']}★ · {x.get('reviews') or 0} reviews" if x.get("rating") else ""
     head = f"{x.get('co_name') or _co_name(co)} · {_town(x)}"
-    left = sum((y.get("co") or "offdefault") == co for y in leads) - 1  # always this card's own company
+    queue = "of today's best 10" if best else "waiting for this company"
+    left = sum(best or (y.get("co") or "offdefault") == co for y in leads) - 1  # always this card's own company
     lines = ([e(note)] if note else []) + [
-        f"<b>🎯 Lead for {e(head.strip(' ·'))}</b> ({left} more waiting for this company)",
+        f"<b>🎯 Lead for {e(head.strip(' ·'))}</b> ({left} more {queue})",
         f"<b>{e(x.get('name') or '')}</b> · {e(x.get('category') or '')}{stars}",
         f"🌐 {e(site_line(x))}",
         f"<i>For you only:</i> {e(x.get('why') or '')}",
@@ -354,10 +366,10 @@ def morning_tasks(now: datetime | None = None) -> str:
         if local.hour < 5 or db.kv_get(c, "sales_tasks_day") == local.date().isoformat():
             return ""
         db.kv_set(c, "sales_tasks_day", local.date().isoformat())
-    from . import abtest
+    from . import abtest, bestleads
 
     n = 0
-    for part in (_task_prices, abtest.task):
+    for part in (_task_prices, bestleads.task, abtest.task):
         try:
             n += part(now)
         except Exception as e:  # noqa: BLE001 - one bad part must not cost him the others
@@ -662,6 +674,7 @@ def board(now: datetime | None = None) -> str:
     buttons += [[(f"🤝 Message {x['name'][:30]}", f"lead:hello:{x['id']}")] for x in fresh[:3]]
     buttons += [[("🔁 Next follow-up", "lead:fudue")]] if due else []
     buttons += [[(f"🎯 Next for {_co_name(co)}", f"lead:next:{co}")] for co in sorted(ready, key=lambda k: -ready[k])[:4]]
+    buttons.append([("⭐ Today's best 10", "lead:best")])
     telegram.send(fmt.Html("\n".join(lines)), buttons=buttons)
     return ""
 
@@ -678,7 +691,7 @@ def _scope(x: dict) -> str:
 
 def command(arg: str) -> str:
     """/lead [city] -> next lead. /lead list -> everything on one screen. /lead reply:<words> -> a ready answer.
-    /lead stats -> the funnel and reply rates. Buttons: sent|nowa|skip|replied|details|won|lost|fu:<id>, next:<city>, fudue, board."""
+    /lead stats -> the funnel and reply rates. /lead best -> today's 10 best. Buttons: sent|nowa|skip|replied|details|won|lost|fu:<id>, next:<city>, fudue, board."""
     verb, _, rest = (arg or "").strip().partition(":")
     if verb in ("sent", "nowa", "skip", "replied", "won", "lost", "fu", "details", "hello") and rest.isdigit():
         x = _get(int(rest))
@@ -735,6 +748,10 @@ def command(arg: str) -> str:
         if buttons:
             telegram.send(text, buttons=buttons)
         return "" if buttons else text
+    if verb in ("best", "open"):
+        from . import bestleads
+
+        return bestleads.open_(rest) if verb == "open" else bestleads.screen()
     if verb == "ab":
         from . import abtest
 

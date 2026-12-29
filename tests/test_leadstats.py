@@ -29,7 +29,8 @@ def add(n, stage="contacted", co="offdefault", type="Dentists", city="Testcity",
 
 
 def pool_lead(i, category="Dentist", web="", reviews=20, city="testcity", **kw):
-    x = {"name": f"Pool {category} {i}", "category": category, "phone": f"+91 9000{zlib.crc32(f"{category}{i}".encode()) % 10**6:06d}",
+    last = zlib.crc32(f"{category}{i}".encode()) % 10**6
+    x = {"name": f"Pool {category} {i}", "category": category, "phone": f"+91 9000{last:06d}",
          "website": web, "rating": 4.5, "reviews": reviews, "link": f"https://maps.example/{category}/{i}",
          "score": 5, "why": "no website", "sell": "website", **kw}
     with dbmod.connect() as c:
