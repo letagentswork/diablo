@@ -161,3 +161,15 @@ def test_vault_reads_packed_and_plain_memory(monkeypatch):
     raw = b"SQLite format 3\x00" + b"row" * 500
     assert vault.decrypt_bytes(vault._key().encrypt(raw)) == raw
     assert vault.decrypt_bytes(vault._key().encrypt(vault.PACKED + zlib.compress(raw))) == raw
+
+
+def test_a_reels_public_copy_needs_no_key_that_can_expire(monkeypatch):
+    from diablo import media
+
+    monkeypatch.setenv("GH_GUIDES_TOKEN", "old")
+    monkeypatch.setenv("GITHUB_TOKEN", "run")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "me/bot")
+    api, h = media._public_cfg()
+    assert api == "https://api.github.com/repos/me/bot" and h["Authorization"] == "Bearer run"
+    monkeypatch.delenv("GITHUB_TOKEN")
+    assert "me/bot" not in media._public_cfg()[0]

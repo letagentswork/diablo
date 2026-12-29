@@ -166,14 +166,16 @@ def prune(older_than_days: int = 30) -> int:
 
 # ---------------------------------------------------------------- short-lived PUBLIC copies (cross-posting)
 # Threads only takes a video by URL, and Meta's servers refuse Instagram's own CDN urls ("Blocked by
-# fwdproxy destination filter"). So the reel goes on a release of the PUBLIC guides repo just long enough
-# for Threads to fetch it, then the asset is deleted.
+# fwdproxy destination filter"). So the reel goes on a release of this PUBLIC repo (outside Actions: the guides repo) just
+# long enough for Threads or Instagram to fetch it, then the asset is deleted.
 PUBLIC_TAG = "crosspost"
 
 
 def _public_cfg() -> tuple[str, dict] | None:
     from .config import env, settings
 
+    if enabled():  # this repo is public too, and its key is new in every run: it never expires (the guides key did, 29 Dec)
+        return _api("").rstrip("/"), _h()
     repo = (settings().get("guides", {}).get("pages_repo") or "").strip().strip("/")
     tok = env("GH_GUIDES_TOKEN", required=False)
     if not repo or not tok:
