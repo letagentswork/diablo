@@ -12,7 +12,7 @@ log = logging.getLogger("diablo.reel_desk")
 # button -> (module, function taking the value and returning the reply text, or None when it answered itself)
 TAPS = {"retire": ("retire", "retire"), "restore": ("retire", "restore"), "oldlist": ("retire", "show"),
         "keep": ("retire", "keep")}
-TICKS = [("retire", "propose")]
+TICKS = [("retire", "propose"), ("diablo.publish.uploads", "weekly")]
 
 
 def _call(name: str, func: str, *args):
