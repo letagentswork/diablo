@@ -75,7 +75,7 @@ def pick_owner_case(record: bool = True) -> dict:
 def owner_angle(c: dict) -> str:
     return (f"Talk to the owner of a {c['who']} in India. The problem they have today: {c['problem']}. Start with that moment, name the "
             f"business in the first line, then show step by step how an AI agent {c['agent']}. Say what it WOULD do. It is an example, "
-            f"not a client: never invent a business, a result, money saved or a number. End with one question to the owner.")
+            f"not a client: never invent a business, a result, money saved or a number. Ask the owner one question just before the closing comment scene.")
 
 
 def angle(series_id: str | None, angle_text: str | None) -> str | None:

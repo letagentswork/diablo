@@ -1,6 +1,7 @@
 """Him on camera: one script a week, and his own video back as a reel waiting for his approval."""
 import json
 import shutil
+import sqlite3
 import subprocess
 from datetime import datetime, timedelta, timezone
 
@@ -123,3 +124,26 @@ def test_the_real_ffmpeg_command(tmp_path, monkeypatch):
     assert camera.finish(src, out, 2.0) and out.stat().st_size > 10_000
     info = subprocess.run(["ffmpeg", "-i", str(out)], capture_output=True, text=True).stderr
     assert "1080x1920" in info and "30 fps" in info and "48000 Hz, stereo" in info
+
+
+def test_his_video_and_a_make_run_at_the_same_time_keep_their_own_numbers(monkeypatch, tmp_path, world):
+    """Both runs start from the same memory; a renumbered reel would leave an Approve button for the wrong one."""
+    from diablo import dbmerge
+
+    _posted(7, 5, 5, "Old")
+    base, made = tmp_path / "base.db", tmp_path / "made.db"
+    for copy in (base, made):
+        shutil.copy(dbmod.DB_PATH, copy)
+    db = sqlite3.connect(made)
+    db.execute("INSERT INTO reels (status, plan_json) VALUES ('awaiting_approval', '{\"topic\": \"made\"}')")
+    db.commit(), db.close()
+    monkeypatch.setattr(telegram, "download", lambda f, d: d)
+    monkeypatch.setattr(camera, "_seconds", lambda p: 20.0)
+    monkeypatch.setattr(camera, "finish", lambda *a: [{"word": "Hello", "start": 0, "end": 1}])
+    rid = camera.intake("F1", "my video")
+    assert world["cards"] == [rid]
+    assert dbmerge.merge(str(base), str(made), str(dbmod.DB_PATH))["renumbered"] == 0
+    db = sqlite3.connect(made)
+    got = dict(db.execute("SELECT id, plan_json FROM reels WHERE id > 7"))
+    db.close()
+    assert "made" in got[8] and "on camera" in got[rid] and len(got) == 2

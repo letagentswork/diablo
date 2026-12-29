@@ -22,6 +22,7 @@ log = logging.getLogger("diablo.camera")
 MINE = re.compile(r"\bmy video\b", re.I)
 MAX_S = 90          # longer than this is not a reel
 MAX_MB = 19         # Telegram bots can fetch files up to 20 MB: the finished reel must stay under it
+ID_GAP = 20         # reel numbers skipped, see intake()
 WORDS = (40, 85)    # 20-30 seconds of normal speech
 
 SCRIPT_PROMPT = """Write a 20 to 30 second script the owner of {brand} says to a phone camera.
@@ -182,8 +183,11 @@ def intake(file_id: str, caption: str = "") -> int | None:
         return None
     plan = _latest_script(at)
     with connect() as db:
-        rid = db.execute("INSERT INTO reels (status, plan_json, created_at, updated_at) VALUES ('planned',?,?,?)",
-                         (to_json({"topic": plan.get("topic") or "On camera", "angle": "on camera"}), now(), now())).lastrowid
+        # A make run going on right now may add the next number too. The merge would then renumber one of them, and the Approve
+        # button on its card would approve the other reel. So: a number no running job can reach.
+        rid = db.execute("SELECT COALESCE(MAX(id), 0) + ? FROM reels", (ID_GAP,)).fetchone()[0]
+        db.execute("INSERT INTO reels (id, status, plan_json, created_at, updated_at) VALUES (?,'planned',?,?,?)",
+                   (rid, to_json({"topic": plan.get("topic") or "On camera", "angle": "on camera"}), now(), now()))
     out = ROOT / "renders" / f"reel-{rid:04d}" / "camera.mp4"
     out.parent.mkdir(parents=True, exist_ok=True)
     try:
