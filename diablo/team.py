@@ -340,8 +340,12 @@ def send_digest(force: bool = False) -> int:
         if not force and db.kv_get(conn, "digest_sent_ids") == ids:
             return 0
         db.kv_set(conn, "digest_sent_ids", ids)
+    from . import claims
+
+    facts = claims.known()
+    sure = sum(not claims.flag(i, facts) for i in items)  # Approve all leaves the unconfirmed ones out
     telegram.send(digest_text(items),
-                  buttons=[[(f"✅ Approve all ({len(items)})", "dg:all"), ("🔎 Review each", "dg:review")]])
+                  buttons=[([(f"✅ Approve all ({sure})", "dg:all")] if sure else []) + [("🔎 Review each", "dg:review")]])
     return len(items)
 
 
