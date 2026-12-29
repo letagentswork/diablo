@@ -175,6 +175,7 @@ planner:
   enabled: true              # the calendar drives the 06:00 run
   second_reel_time: "13:00"
   max_reels_day: 1           # one strong reel a day (owner, 29 Dec), also when behind pace
+  max_posts_day: 1           # reels posted a day; the best waiting one goes first (hook trials don't count)
   max_waiting_reels: 10      # more finished reels than this waiting to post: make no new ones
   max_items_per_day: 5       # most you'll be asked to approve in a day
 

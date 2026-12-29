@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from . import fmt, telegram
 from .fmt import Html, b, esc, fold
-from .agents import hooks, hooktest, research, script, strategy
+from .agents import hooks, hooktest, pick, research, script, strategy
 from .config import ROOT, settings
 from .db import connect, kv_get, kv_set, now
 
@@ -149,9 +149,14 @@ def send_for_approval(reel_id: int) -> None:
         prod = json.loads(r["production_json"] or "{}")
     flagged = [f for f in prod.get("frames", []) if f.get("flagged")]
     check = {**check, "qc_look": prod.get("qc") or []}
-    caption = approval_caption(reel_id, s, r["keyword"], prod.get("theme", "light"), check, len(flagged), _guide_url(reel_id))
+    from .agents import hookpick
+
+    alts = hookpick.offer(reel_id)  # two other first lines he can tap ([] when there are none; never raises)
+    caption = approval_caption(reel_id, s, r["keyword"], prod.get("theme", "light"), check, len(flagged), _guide_url(reel_id),
+                               hook_lines=hookpick.lines(alts))
     file_id = telegram.send_video(r["video_path"], caption,
-                                  buttons=[[("✅ Approve", f"approve:{reel_id}"), ("❌ Reject", f"reject:{reel_id}")]])
+                                  buttons=[[("✅ Approve", f"approve:{reel_id}"), ("❌ Reject", f"reject:{reel_id}")]]
+                                  + hookpick.buttons(reel_id, alts))
     with connect() as db:
         db.execute("UPDATE reels SET telegram_file_id=?, status=CASE WHEN status='needs_review' THEN status ELSE 'awaiting_approval' END, updated_at=? WHERE id=?",
                    (file_id, now(), reel_id))
@@ -165,10 +170,10 @@ def _when_text(reel_id: int) -> str:
 
 
 def approval_caption(reel_id: int, s: dict, keyword: str, theme: str, check: dict, n_flagged: int,
-                     guide: str | None) -> str:
+                     guide: str | None, hook_lines: list[str] | None = None) -> str:
     """Video caption (Telegram allows 1024 chars): the essentials up top, the IG caption folded."""
     top = [f"<b>🎬 Reel #{reel_id}</b>", b(s.get("title") or "Untitled"), "",
-           f"🪝 {fmt.i(s.get('hook') or '')}", f"🔑 Keyword {fmt.code(keyword or '-')}",
+           f"🪝 {fmt.i(s.get('hook') or '')}", *(hook_lines or []), f"🔑 Keyword {fmt.code(keyword or '-')}",
            f"{'🌙' if theme == 'dark' else '☀️'} {esc(theme.title())} theme"]
     if not check.get("passed", True):
         n = len(check.get("issues", []))
@@ -589,20 +594,19 @@ def _reel_is_due(r, local, force: bool) -> bool:
 
 
 UNSLOTTED_GAP_H = 3
-MAX_REELS_DAY = 4  # any 24 hours; a backlog clears slowly instead of looking like spam
 POST_TRIES = 3  # Instagram rejecting the same reel this many times: give up on it so the reels behind it still go out
 
 
 @telegram.via("studio")
-def _post_due_reel(force: bool = False) -> str | None:
-    """Post the first due approved reel. A reel Instagram keeps rejecting is set aside ('post_failed') after
+def _post_due_reel(force: bool = False, only: int | None = None) -> str | None:
+    """Post the best due approved reel (agents/pick.py; `only` = that one). A reel Instagram keeps rejecting is set aside ('post_failed') after
     POST_TRIES failed attempts (kv post_tries:<id>), the owner is told once, and the next due reel goes instead."""
     local = _local_now()
-    if not force and (_too_soon() or _posted_24h() >= MAX_REELS_DAY):
+    if not force and (_too_soon() or not pick.may_post(local)):
         return None  # 14 Dec: 7 overdue reels went out hourly after a block lifted, and Instagram blocked us again
     with connect() as db:
         approved = db.execute("SELECT * FROM reels WHERE status='approved' AND parent_id IS NULL ORDER BY id").fetchall()
-    for r in approved:
+    for r in [x for x in approved if x["id"] == only] if only else pick.queue(approved):
         if not _reel_is_due(r, local, force):
             continue
         from .publish import instagram as _ig
@@ -657,12 +661,6 @@ def _publish_to_instagram(r) -> tuple[str, str]:
     label = series.part_label(r["id"])  # "Agent Pipelines · Part 3" for a series reel, counted now
     caption = f"{label}\n\n{caption}" if label else caption
     return instagram.publish_reel(str(video), f"{caption}\n\n{tags}".strip()), video
-
-
-def _posted_24h() -> int:
-    since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat(timespec="seconds")
-    with connect() as db:
-        return db.execute("SELECT COUNT(*) FROM reels WHERE posted_at>=?", (since,)).fetchone()[0]
 
 
 def _too_soon() -> bool:
@@ -724,7 +722,7 @@ def approve_and_post(reel_id: int) -> dict:
     """Owner approved outside Telegram (e.g. via the Actions tab): mark approved and post right away."""
     with connect() as db:
         db.execute("UPDATE reels SET status='approved', updated_at=? WHERE id=? AND status!='posted'", (now(), reel_id))
-    media = _post_due_reel(force=True)
+    media = _post_due_reel(force=True, only=reel_id)
     return {"reel_id": reel_id, "posted_media_id": media}
 
 
@@ -737,7 +735,7 @@ def status_text() -> str:
         queue = json.loads(kv_get(db, "queue", "[]"))
     names = {"posted": "✅ Posted", "approved": "👍 Approved", "awaiting_approval": "⏳ Waiting for you",
              "needs_review": "👀 Needs review", "rendered": "🎞 Rendered", "scripted": "✍️ Scripted",
-             "planned": "📝 Planned", "rejected": "❌ Rejected", "trial_posted": "🧪 Hook trials",
+             "planned": "📝 Planned", "rejected": "❌ Rejected", "retired": "🗂 Retired", "trial_posted": "🧪 Hook trials",
              "post_failed": "⚠️ Couldn’t post"}
     out = [f"<b>{'⏸ Diablo is paused' if paused() else '▶️ Diablo is running'}</b>", "", "<b>🎬 Reels</b>"]
     out += [f"{esc(names.get(st, st.replace('_', ' ').title()))} {b(n)}" for st, n in rows] or ["None yet"]
@@ -774,7 +772,7 @@ def handle_action(a: dict, done: list) -> None:
 SALES_TAPS = {"offer", "find", "mail", "cm", "lead", "leads", "now", "agency", "clients",
               "mynumber", "testimonial", "ref", "connections", "conn", "price", "proposal", "callbrief", "deals"}
 STUDIO_TAPS = {"approve", "reject", "xapprove", "xreject", "make", "post", "repost", "repost_no", "reel_lab",
-               "voices", "style", "vo", "reelbuild"}
+               "voices", "style", "vo", "reelbuild", "rl"}
 LI_STUDIO = {"ok", "okall", "skip", "done", "edit", "rewrite", "plan", "pages", "profile", "personal", "reel"}
 
 
@@ -789,6 +787,11 @@ def chat_for(a: dict) -> str:
     return a.get("bot") or "main"
 
 
+def _waiting_to_post() -> int:
+    with connect() as db:
+        return db.execute("SELECT COUNT(*) FROM reels WHERE status='approved' AND parent_id IS NULL").fetchone()[0]
+
+
 def _handle_action(a: dict, done: list) -> None:
     t = a["type"]
     if t in ("approve", "reject") and a.get("reel_id"):
@@ -796,7 +799,9 @@ def _handle_action(a: dict, done: list) -> None:
             db.execute("UPDATE reels SET status=?, updated_at=? WHERE id=?",
                        ("approved" if t == "approve" else "rejected", now(), a["reel_id"]))
         when = ""
-        if t == "approve":
+        if t == "approve" and _waiting_to_post() > 1:
+            when = "\n📅 One reel goes out a day, the strongest first."
+        elif t == "approve":
             slot = _slot_for_reel(a["reel_id"])
             when = (f"\n📅 Posts {esc(_nice_day(slot['date']))} · {esc(slot['slot_time'])} IST\nInstagram + YouTube" if slot
                     else f"\n📅 Posts at {esc(settings()['schedule']['post'])} IST")
@@ -865,8 +870,18 @@ def _handle_action(a: dict, done: list) -> None:
             telegram.send(reply)
     elif t == "reel_lab":  # the owner shared a reel (file or link)
         from . import reel_lab
+        from .production import camera
 
-        reel_lab.start(url=a.get("url"), file_id=a.get("file_id"), caption=str(a.get("arg") or ""))
+        if a.get("file_id") and camera.is_mine(a.get("arg")):  # "my video": the owner on camera, not a reference reel
+            camera.intake(a["file_id"], str(a["arg"]))
+        else:
+            reel_lab.start(url=a.get("url"), file_id=a.get("file_id"), caption=str(a.get("arg") or ""))
+    elif t == "rl":  # the reel desk's buttons
+        from .agents import reel_desk
+
+        reply = reel_desk.tap(str(a.get("arg") or ""))
+        if reply:
+            telegram.send(reply)
     elif t == "fix":
         from . import engineer
 
@@ -1072,6 +1087,10 @@ def listen(minutes: float = 8) -> dict:
 @telegram.via("studio")
 def make_next() -> bool:
     """Make the next reel on the /make queue and send it for approval. True when one was made."""
+    from .agents import reel_desk
+
+    if reel_desk.make_next():  # a reel he asked to have remade comes first
+        return True
     with connect() as db:
         queue = json.loads(kv_get(db, "queue", "[]"))
         if queue:
@@ -1150,6 +1169,13 @@ def hourly() -> dict:
             telegram.send(f"⚠️ Couldn't post the approved reel to Instagram: {e}\nI'll keep retrying every hour.")
 
     done += run_departments()
+    try:  # the reel desk: old reels, uploads, comment replies, camera script (each once per day or week)
+        from .agents import reel_desk
+
+        with telegram.channel("studio"):
+            done += reel_desk.tick()
+    except Exception as e:  # noqa: BLE001
+        log.warning("Reel desk failed: %s", type(e).__name__)
     try:  # GitHub keys that end soon (or ended)
         from . import keys
 
@@ -1171,9 +1197,9 @@ def hourly() -> dict:
             engineer.dispatch()
     except Exception as e:  # noqa: BLE001
         log.warning("Engineer failed: %s", e)
-    from . import llm, results, slim
+    from . import llm, results, selftest, slim
 
-    for job in (llm.brain_check, results.tick, slim.tick):  # each guards its own period (a week, a month)
+    for job in (llm.brain_check, results.tick, slim.tick, selftest.tick):  # each guards its own period (a week, a month)
         try:
             done += job()
         except Exception as e:  # noqa: BLE001
@@ -1391,7 +1417,7 @@ def overdue_alerts() -> None:
             extras = db.execute("SELECT id, kind, due_at FROM extras WHERE status='approved' AND due_at IS NOT NULL").fetchall()
         except Exception:
             extras = []
-    for r in reels:
+    for r in [] if pick.on_pace() else reels:  # one a day goes out: the others are waiting their turn, not late
         slot = _slot_for_reel(r["id"])
         if slot:
             from .agents import planner

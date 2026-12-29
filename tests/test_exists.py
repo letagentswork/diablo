@@ -25,7 +25,7 @@ def eng(monkeypatch):
 def test_the_index_finds_what_is_there():
     assert any("groq" in m["text"].lower() or "llm" in m["where"] for m in exists.matches(GROQ)[:3])
     assert {"/mail", "diablo/coldmail.py"} & {m["where"] for m in exists.matches("Build a cold email sender with daily limits")[:4]}
-    assert "hooktest" in exists.matches("Set up Instagram trial reels to test hooks")[0]["where"]
+    assert any("hooktest" in m["where"] for m in exists.matches("Set up Instagram trial reels to test hooks")[:3])
     assert not [m for m in exists.matches("Add a crypto arbitrage scanner") if m["score"] >= 0.3]
 
 

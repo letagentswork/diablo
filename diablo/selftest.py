@@ -228,6 +228,8 @@ def reel_chain(ph: Phone, folder: Path):
     from .agents import planner
 
     today = datetime.now(IST).date()
+    evening = datetime.now(IST).replace(hour=21, minute=0)  # reels go out between the post time and 23:00 (pick.may_post)
+    ceo._local_now = lambda: evening  # this process only: run() starts the steps in a sealed one of their own
 
     def slot(day) -> None:
         with db.connect() as c:
@@ -257,7 +259,7 @@ def reel_chain(ph: Phone, folder: Path):
     with db.connect() as c:
         c.execute("DELETE FROM kv WHERE key='last_post_at'")  # not the pause between reels: the reel itself must be done
         status = c.execute("SELECT status FROM reels WHERE id=1").fetchone()[0]
-    need(status == "posted" and ceo._post_due_reel() is None and ph.posts == [str(video)], "it was posted twice")
+    need(status == "posted" and ceo._post_due_reel(force=True) is None and ph.posts == [str(video)], "it was posted twice")
 
 
 CHAINS = (lead_chain, email_chain, reel_chain)

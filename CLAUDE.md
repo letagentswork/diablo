@@ -640,3 +640,26 @@ Owner setup guide (living doc): https://claude.ai/artifact/Vo1F4zVGsgH1dC7Fjrr62
 - Claims: `diablo/claims.py`: "signed / LOI / partnered / paying customers..." must be in the company's knowledge, else the
   status says "not confirmed by you", the approval shows ⚠️ and Approve all leaves it out.
 - Memory: `vault.decrypt_bytes` reads packed memory (`DZ1` + zlib); writing it packed is a later push (old runs must be able to read).
+
+## The 50 improvements (29 Dec 2026, owner: "build all 50, make diablo stronger and more intelligent")
+Built by five agents in parallel worktrees. What each new module is for; the docstrings hold the rules.
+- **Messages**: `digest.py` (`note(slot)`, `task()` = parts of ONE morning/evening message, kv `dig:*`), `today.py` (top 3 tasks +
+  "Also today"; 20:00 results), `undo.py` (`/undo`, one step), `finder.py` (`/find`), quiet hours 22-08 (`telegram.quiet_hours`,
+  silent, not held back), one CEO message a day for all companies (`companies.py`, 13:00 at the latest). New work that wants his
+  attention uses `digest.task`, not its own message. A reply is unanswered until he taps "I answered" (`outreach.unanswered`).
+- **Sales**: `prices.py` (`/price`: only prices he set are ever quoted), `proposal.py` (`/proposal`, PDF), `callbrief.py`, `deals.py`
+  (`/deals`, stuck deals), `abtest.py` (first message with/without a free sample; no winner before the sample is big enough),
+  `leadstats.py`, `bestleads.py` (10 a day), `angles.py` (follow-ups), `outreach.alert_tick` (a lead waiting 3 h),
+  `referrals.py`, `connections.py` (his LinkedIn Connections.csv export; no scraping), demo pages report "opened" to the
+  Worker's `/seen` (id only, no visitor data). Calendly bookings can't be read (no token).
+- **Reels**: one a day (`planner.max_posts_day`), best first (`agents/pick.py`), between the post time and 23:00.
+  `agents/reel_desk.py` = one door for its buttons (`rl:*`) and daily/weekly ticks: `retire.py` (status `retired`, undo),
+  `weak_topics.py`, `hookpick.py` (3 opening lines, remake), `engage/drafts.py` (comment replies, his tap),
+  `production/camera.py` (his own video, caption "my video"), `publish/uploads.py` (why Instagram refuses; no claim under 8+8),
+  `production/telugu.py` (asleep until the font file exists). `patterns.py` feeds the best reels' openings to the script writer.
+  `media.public_put` uses the run's own GITHUB_TOKEN on THIS repo: the guides key expired on 29 Dec and took the backup upload with it.
+- **Stronger**: `claims.py` (unproven numbers marked), `exists.py` (engineer checks before building twice), `results.py`
+  (monthly: agents with no result), `llm.brain_check` (weekly order of the free brains), `slim.py` (monthly pruning of dead rows; never
+  leads, posts, notes or approvals), `vault.encrypt_bytes` packs the memory (12.6 -> ~3 MB), `selftest.py` (weekly, sealed
+  subprocess with no network or keys: lead, email and reel chains; a failure goes to the engineer).
+- Hourly guards: every tick keeps its own period in kv. A test that runs `ceo.hourly` must stub results/slim/selftest ticks.

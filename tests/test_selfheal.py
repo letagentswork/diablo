@@ -318,7 +318,7 @@ def test_overdue_reels_go_out_slowly_after_a_block(monkeypatch, setup):
         with dbmod.connect() as db:
             dbmod.kv_set(db, "last_post_at", "2026-01-01T00:00:00+00:00")
         ceo._post_due_reel()
-    assert posted == [1, 2, 3, 4]  # and no more than 4 in 24 hours
+    assert posted == [1]  # and one a day (planner.max_posts_day)
 
 
 def test_a_quota_error_is_never_the_summary_he_approves():
