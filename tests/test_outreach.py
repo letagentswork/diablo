@@ -47,8 +47,8 @@ def test_untapped_lead_comes_back_then_sent_moves_on(sent):
     assert "Test Biz 2" in sent[-1][0]  # not lost because he didn't tap
     lid = next(d for d in _ids(sent[-1][1]) if d.startswith("lead:sent:")).split(":")[2]
     outreach.command(f"sent:{lid}")
-    assert "Logged" in sent[-2][0] and "lead:replied:" in str(sent[-2][1])
-    assert "Test Biz 0" in sent[-1][0]  # the next one at once
+    assert len(sent) == 3 and "Logged" in sent[-1][0] and f"lead:replied:{lid}" in str(sent[-1][1])
+    assert "Test Biz 0" in sent[-1][0]  # one message: what was logged, and the next lead
     assert "1 messaged by you" in outreach.funnel()
 
 
@@ -204,6 +204,34 @@ def test_board_shows_everything_on_one_screen(sent):
 def test_follow_up_of_another_company_never_offers_a_website(sent):
     assert "website" not in outreach.follow_up_message("Paws", 1, "snout").lower()
     assert "SnoutSync" in outreach.follow_up_message("Paws", 2, "snout")
+
+
+def test_every_follow_up_is_different_short_and_keeps_the_owners_rules():
+    from diablo import angles
+    from diablo.client_room import NEGATIVE, PRICE
+
+    for co in ("offdefault", "stay", "socialhouse", "snout", "sol"):
+        first, last = (
+            [outreach.follow_up_message("Test Biz", n, co, i) for i in range(len(angles.texts(n, co)))] for n in (1, 2))
+        assert len({*first, *last}) == len(first) + len(last) >= 4  # no angle in both steps: never twice to one lead
+        assert len(first) >= (4 if co == "offdefault" else 2)
+        for t in first + last:
+            assert not PRICE.search(t) and not NEGATIVE.search(t) and len(t.split()) <= 60 and "{" not in t and "Test Biz" in t
+            assert co == "offdefault" or outreach._co_name(co) in t and "website" not in t.lower()
+        assert all("last note" in t for t in last) and outreach.follow_up_message("Test Biz", 1, co) == first[0]
+
+
+def test_two_leads_in_a_row_never_get_the_same_follow_up(sent):
+    from datetime import datetime, timedelta, timezone
+
+    for i in range(4):
+        outreach.ledger.upsert_lead("outreach", "offdefault", f"n{i}", name="Same Name", contact=f"+91 90000 0000{i}",
+                                    stage="contacted", detail=json.dumps({"co": "offdefault", "sent_at": dbmod.now()}))
+    day = datetime.now(timezone.utc).replace(hour=6)
+    outreach.tick(day + timedelta(days=4))
+    outreach.tick(day + timedelta(days=8))
+    texts = [t.split("<b>Message</b>:")[1] for t, _ in sent if "Follow-up" in t]
+    assert len(texts) == 8 and len(set(texts)) == 8
 
 
 def test_follow_ups_carry_only_a_running_offer(sent):

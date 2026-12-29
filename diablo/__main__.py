@@ -181,7 +181,9 @@ def main(argv: list[str] | None = None) -> int:
         out = security.scan(getattr(args, "topic", None) or "repo")
     elif args.cmd == "selftest":
         from . import selftest
-        out = selftest.run()
+        got = selftest.run()
+        print(f"Self-test: {len(got['ok'])} steps work, {len(got['failed'])} fail", *(f["step"] for f in got["failed"]), sep="\n- ")
+        out = {"status": "failed" if got["failed"] else "ok"}
     elif args.cmd == "relay-setup":
         from . import relay, telegram
         out = relay.setup()

@@ -72,9 +72,9 @@ ACTIONS = [
      "(pages on = company posts on HIS profile, intros first then client posts; the default); "
      "reel = one post draft from a reel that did clearly better than usual; prospects = find people now for every company: ideal clients + public posts asking for our services; pause/resume all LinkedIn work; rewrite or replace a draft (needs a new "
      "approval). Posts only after the owner's tap; company pages are posted by the owner (ready-to-paste message)"},
-    {"cmd": "/lead", "arg": "<'' | city | company id: offdefault/stay/socialhouse/snout | list | reply:<words> | stats>",
+    {"cmd": "/lead", "arg": "<'' | city | company id: offdefault/stay/socialhouse/snout | list | best | reply:<words> | stats>",
      "does": "the next sales lead, one at a time, with its WhatsApp message ready and Sent/No WhatsApp/Skip buttons "
-     "(from leads already found). list = everything on one screen: who to answer, follow-ups due, new ones per company "
+     "(from leads already found). best = today's 10 best leads. list = everything on one screen: who to answer, follow-ups due, new ones per company "
      "(use when he asks how leads are going or who is next). reply:<what the lead said, with their name> = a lead "
      "ANSWERED him (his words, their words pasted, or a chat screenshot): writes his answer to that lead; never send "
      "him a new lead then. stats = the client funnel"},
@@ -85,6 +85,12 @@ ACTIONS = [
      "that is added to a company's follow-ups until its end date (an end date is required), or list/stop offers"},
     {"cmd": "/leads", "arg": "<city> [100]", "does": "leads in a CITY: the next one at once if we have some there, "
      "else search Google Maps (10-20 min; 100 = the CSV). Never a company name"},
+    {"cmd": "/deals", "arg": "<'' | lead name: amount>", "does": "open deals from replied to paid with the next step; save an "
+     "amount only when he says it"},
+    {"cmd": "/price", "arg": "<'' | company item: price>", "does": "his approved prices per company, or save one exactly as he "
+     "said it. Never invent one"},
+    {"cmd": "/proposal", "arg": "<lead name>", "does": "make a proposal PDF for a lead who replied, sent to him only"},
+    {"cmd": "/callbrief", "arg": "<lead name>", "does": "one screen to read before he calls a lead"},
     {"cmd": "/mynumber", "arg": "<'' | his public WhatsApp number | off>", "does": "the WhatsApp number shown on every new "
      "demo site (public); empty = show it. Only a number he typed himself"},
     {"cmd": "/connections", "arg": "", "does": "status of the LinkedIn connections he sent as Connections.csv (up to 5 warm "

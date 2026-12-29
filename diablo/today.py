@@ -25,7 +25,7 @@ def _live() -> list[dict]:
     from .money import ledger
 
     def leads():
-        hot = [x for x in outreach.waiting() if not outreach._answered(x)]
+        hot = [x for x in outreach.waiting() if outreach.unanswered(x)]
         return hot and (f"Answer {_n(len(hot), 'lead')} who replied", 100, ("💬 Answer", "lead:board"))
 
     def hello():
@@ -47,9 +47,6 @@ def _live() -> list[dict]:
         n = len([t for t in outreach._due(datetime.now(timezone.utc)) if t[2] < outreach.CLOSE_DAYS])
         return n and (f"Send {_n(min(n, outreach.MAX_REMINDERS), 'follow-up')}", 60, ("🔁 Next follow-up", "lead:fudue"))
 
-    def fresh():
-        return outreach.pool() and ("Message 5 new leads", 50, ("🎯 First lead", "lead:next:offdefault"))
-
     def reels():
         with db.connect() as c:
             n = c.execute("SELECT COUNT(*) FROM reels WHERE status='awaiting_approval' AND parent_id IS NULL").fetchone()[0]
@@ -60,7 +57,7 @@ def _live() -> list[dict]:
         return n and (f"Decide {_n(n, 'approval')}", 40, ("🔎 Review", "dg:review"))
 
     out = []
-    for f in (leads, hello, ask, mails, follow, fresh, reels, oks):
+    for f in (leads, hello, ask, mails, follow, reels, oks):
         try:
             got = f()
         except Exception as e:  # noqa: BLE001 - one broken queue never hides the others

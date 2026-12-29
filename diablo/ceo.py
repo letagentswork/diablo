@@ -358,8 +358,9 @@ def run_calendar_day() -> dict:
         log.warning("Team morning lines failed: %s", e)
     top, rows = [], []
     try:
-        from . import today
+        from . import outreach, today
 
+        outreach.morning_tasks()
         top, rows = today.morning_block(today.top())
     except Exception as e:  # noqa: BLE001
         log.warning("Top 3 failed: %s", type(e).__name__)
@@ -771,7 +772,7 @@ def handle_action(a: dict, done: list) -> None:
 
 # Three chats (owner, 21 Dec): a tap or command answers in the chat its kind belongs to, else where it came from.
 SALES_TAPS = {"offer", "find", "mail", "cm", "lead", "leads", "now", "agency", "clients",
-              "mynumber", "testimonial", "ref", "connections", "conn"}
+              "mynumber", "testimonial", "ref", "connections", "conn", "price", "proposal", "callbrief", "deals"}
 STUDIO_TAPS = {"approve", "reject", "xapprove", "xreject", "make", "post", "repost", "repost_no", "reel_lab",
                "voices", "style", "vo", "reelbuild"}
 LI_STUDIO = {"ok", "okall", "skip", "done", "edit", "rewrite", "plan", "pages", "profile", "personal", "reel"}
@@ -943,6 +944,12 @@ def _handle_action(a: dict, done: list) -> None:
         from . import offers
 
         telegram.send(offers.command(str(a.get("arg") or "")))
+    elif t in ("price", "deals", "proposal", "callbrief"):  # sales desk: approved prices, deals, proposal PDF, call brief
+        from . import callbrief, deals, prices, proposal
+
+        out = {"price": prices, "deals": deals, "proposal": proposal, "callbrief": callbrief}[t].command(str(a.get("arg") or ""))
+        if out:
+            telegram.send(out)
     elif t == "mynumber":  # his public WhatsApp number on demo sites
         from . import website_agency
 
@@ -1200,6 +1207,14 @@ def hourly() -> dict:
             done.append(line)
     except Exception as e:  # noqa: BLE001
         log.warning("Paper lab failed: %s", e)
+    try:  # a lead who answered and still waits for him: again every 3 hours, 09:00-21:00
+        from . import outreach
+
+        line = outreach.alert_tick()
+        if line:
+            done.append(line)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Lead alerts failed: %s", type(e).__name__)
     try:  # follow-up reminders for leads the owner messaged (day 3 and 7, closed after 14)
         from . import outreach
 

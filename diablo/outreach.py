@@ -24,6 +24,9 @@ MESSAGED = ("contacted", "replied", "won", "lost", "no_reply")
 FOLLOW_UPS = (3, 7)  # days after Sent: a ready follow-up message for him to send
 CLOSE_DAYS = 14  # still no answer: closed as no_reply
 MAX_REMINDERS = 5  # a day, so a busy week doesn't flood his Telegram
+ALERT_HOURS = 3  # a lead who answered: told again this often until he answered them (or closed the lead)
+ALERT_DAY = (9, 21)  # IST hours
+BACK_DAYS, BACK_A_DAY = 60, 3  # an old lead who never answered: one fresh message after this long, this many a day
 
 
 def add_room_lead(c: dict, t: dict) -> None:
@@ -110,7 +113,7 @@ def _gather() -> dict[str, dict]:
 def pool(city: str = "") -> list[dict]:
     """Every lead not handled yet, best first. city = a town, a company id or '' (all). WhatsApp mobiles only (owner,
     13 Dec: "give me the whatsapp button to this"), and one business once, even if Maps lists it twice."""
-    from . import leadlist
+    from . import leadlist, leadstats
 
     with db.connect() as c:
         ledger.ensure_tables(c)
@@ -133,12 +136,12 @@ def pool(city: str = "") -> list[dict]:
         if "score" not in x:
             x = {**x, **leadlist.score(x)}
         out.append({**x, "ref": ref})
-    best = []
-    for x in sorted(out, key=lambda x: (-(x.get("score") or 0), not _shown(x["ref"]))):
+    best, shown = [], _shown_refs()
+    for x in sorted(out, key=lambda x: (-(x.get("score") or 0), x["ref"] not in shown)):
         if _digits(x["phone"]) not in phones:
             phones.add(_digits(x["phone"]))
             best.append(x)
-    return best
+    return leadstats.focus_first(best)
 
 
 def _companies() -> list[dict]:
@@ -147,17 +150,26 @@ def _companies() -> list[dict]:
     return companies.all()
 
 
-def _shown(ref: str) -> bool:
+def _shown_refs() -> set[str]:
     with db.connect() as c:
-        return bool(c.execute("SELECT 1 FROM leads WHERE agent=? AND ref=? AND stage='new'", (AGENT, ref)).fetchone())
+        ledger.ensure_tables(c)
+        return {r[0] for r in c.execute("SELECT ref FROM leads WHERE agent=? AND stage='new'", (AGENT,))}
 
 
-def message(x: dict, demo: str = "") -> str:
+def _shown(ref: str) -> bool:
+    return ref in _shown_refs()
+
+
+def message(x: dict, demo: str = "", ab: str = "") -> str:
     """Gain-first first message (his 5 Dec rule: never reviews, ratings or what's wrong with them; 12 Dec: never a
     price). A lead with no website gets the link to the demo we made for them."""
     from .client_room import clean_message
 
     name = x.get("name") or "there"
+    if ab == "B":
+        from . import abtest
+
+        return clean_message(abtest.second(x.get("co") or "offdefault", name, demo), name, {})
     if demo:
         return clean_message(
             f"Hi {name} team! I'm Sanjay from Offdefault. I made a *free sample website* for {name} to show how you "
@@ -173,10 +185,20 @@ def message(x: dict, demo: str = "") -> str:
     return clean_message(msg, name, {})
 
 
-def serve(city: str = "", note: str = "") -> str:
-    """Send the next lead with its ready WhatsApp message and Sent / No WhatsApp / Skip buttons. Returns a status."""
-    leads = sorted(pool(city), key=lambda x: not _shown(x["ref"]))  # the untapped one first
+def serve(city: str = "", note: str = "", ref: str = "", was: dict | None = None) -> str:
+    """Send the next lead with its ready WhatsApp message and Sent / No WhatsApp / Skip buttons. Returns a status.
+    city = a town, a company id, '' (all) or "best" (today's best 10); ref = exactly that lead of the queue;
+    was = the lead he just messaged (one message instead of two: its "replied" button rides on this card)."""
+    from . import abtest, bestleads
+    from .leadlist import btype, site_line
+
+    best = city == "best"
+    shown = _shown_refs()
+    leads = bestleads.left() if best else sorted(pool(city), key=lambda x: x["ref"] not in shown)  # the untapped one first
+    leads.sort(key=lambda x: x["ref"] != ref)
     if not leads:
+        if best:
+            return "⭐ That was the last of today's best 10. Send /lead for more."
         where = f" for {_co_name(city)}" if any(city == x["id"] for x in _companies()) else f" in {city}" if city else ""
         return (f"🎯 No unsent WhatsApp leads left{where}. Send /leads <city> (e.g. /leads Tirupati) and I'll search "
                 f"Google Maps for more (10-20 min).")
@@ -184,20 +206,21 @@ def serve(city: str = "", note: str = "") -> str:
     co = x.get("co") or "offdefault"
     old = _lead_detail(x["ref"])
     demo = old.get("demo") or (_make_demo(x) if co == "offdefault" and not x.get("website") else "")
-    msg = message(x, demo)
+    ab = abtest.assign(co, x, demo, old)
+    msg = message(x, demo, ab)
     lid = ledger.upsert_lead(AGENT, co, x["ref"], name=x.get("name"), contact=x.get("phone"),
                              company=_town(x), detail=json.dumps({**old, "why": x.get("why"), "msg": msg,
-                                                                  "demo": demo, "co": co, "scope": city}),
+                                                                  "demo": demo, "co": co, "scope": city, "ab": ab,
+                                                                  "type": btype(x)}),
                              score=int(x.get("score") or 0), stage="new")
-    from .leadlist import site_line
-
     wa = telegram.wa_link(x.get("phone") or "", msg)
     e = fmt.esc
     stars = f" · {x['rating']}★ · {x.get('reviews') or 0} reviews" if x.get("rating") else ""
     head = f"{x.get('co_name') or _co_name(co)} · {_town(x)}"
-    left = sum((y.get("co") or "offdefault") == co for y in leads) - 1  # always this card's own company
+    queue = "of today's best 10" if best else "waiting for this company"
+    left = sum(best or (y.get("co") or "offdefault") == co for y in leads) - 1  # always this card's own company
     lines = ([e(note)] if note else []) + [
-        f"<b>🎯 Lead for {e(head.strip(' ·'))}</b> ({left} more waiting for this company)",
+        f"<b>🎯 Lead for {e(head.strip(' ·'))}</b> ({left} more {queue})",
         f"<b>{e(x.get('name') or '')}</b> · {e(x.get('category') or '')}{stars}",
         f"🌐 {e(site_line(x))}",
         f"<i>For you only:</i> {e(x.get('why') or '')}",
@@ -209,6 +232,8 @@ def serve(city: str = "", note: str = "") -> str:
         buttons.insert(1, [("👀 See the demo", demo + "#me")])  # #me: his own opens never count
     if x.get("link"):
         buttons.insert(1, [("📍 Map", x["link"])])
+    if was:
+        buttons.append([(f"💬 {was['name']}"[:28] + " replied", f"lead:replied:{was['id']}")])
     telegram.send(fmt.Html("\n".join(lines)), buttons=buttons)
     return ""  # sent above
 
@@ -258,23 +283,21 @@ def _stage(lid: int, stage: str, **detail) -> None:
         c.execute("UPDATE leads SET stage=?, detail=?, updated_at=? WHERE id=?", (stage, json.dumps(d), db.now(), lid))
 
 
-def follow_up_message(name: str, n: int, co: str = "offdefault") -> str:
-    """n = 1 (day 3) or 2 (day 7, the last one). Short, gain-first, easy to say no to."""
-    from . import offers
+def _note(lid: int, **detail) -> None:
+    """Remember something about a lead without counting it as a contact (updated_at stays)."""
+    with db.connect() as c:
+        r = c.execute("SELECT detail FROM leads WHERE id=?", (lid,)).fetchone()
+        c.execute("UPDATE leads SET detail=? WHERE id=?", (json.dumps({**json.loads((r[0] if r else None) or "{}"), **detail}), lid))
+
+
+def follow_up_message(name: str, n: int, co: str = "offdefault", pick: int = 0) -> str:
+    """n = 1 (day 3) or 2 (day 7, the last one). Short, gain-first, easy to say no to; pick = which angle (angles.py)."""
+    from . import angles, offers
 
     extra = offers.active(co)  # his own offer while it runs (/offer), never an ended one
-    extra = f"\n\n{extra}" if extra else ""
-    if co != "offdefault":
-        who = _co_name(co)
-        return (f"Hi {name} team, just following up on my message from *{who}*. Shall I send you the short details of "
-                f"what you would get?{extra}" if n == 1 else
-                f"Hi {name} team, last note from me at *{who}*. If you'd like the details later, just reply here any "
-                f"time. All the best!{extra}")
-    if n == 1:
-        return (f"Hi {name} team, just following up on my message about getting *more direct enquiries* with a simple "
-                f"website and a *WhatsApp button*. Happy to make a *free sample* for {name}, no obligation.{extra}")
-    return (f"Hi {name} team, last note from me: if more enquiries on WhatsApp and Google would help, I can "
-            f"show you a *free demo*. If not, no worries at all.{extra}\n\nAll the best!")
+    options = angles.texts(n, co)
+    text = options[pick % len(options)].format(name=name, who=_co_name(co), gain=angles.GAIN.get(co, ""))
+    return text + (f"\n\n{extra}" if extra else "")
 
 
 def _due(now: datetime) -> list[tuple[dict, dict, int]]:
@@ -285,19 +308,22 @@ def _due(now: datetime) -> list[tuple[dict, dict, int]]:
     out = []
     for x in rows:
         d = json.loads(x.get("detail") or "{}")
-        days = (now - datetime.fromisoformat(d.get("sent_at") or x["updated_at"])).total_seconds() / 86400
+        days = (now - _utc(d.get("sent_at") or x["updated_at"])).total_seconds() / 86400
         done = int(d.get("reminded") or 0)
         if days >= CLOSE_DAYS or (done < len(FOLLOW_UPS) and days >= FOLLOW_UPS[done]):
             out.append((x, d, int(days)))
     return sorted(out, key=lambda t: -t[2])
 
 
-def _send_follow_up(x: dict, d: dict, days: int, left: int) -> None:
+def _send_follow_up(x: dict, d: dict, days: int, left: int, note: str = "") -> None:
     name, n, co = x.get("name") or "there", int(d.get("reminded") or 0) + 1, d.get("co") or "offdefault"
-    msg = follow_up_message(name, n, co)
+    from . import angles
+
+    pick = angles.turn(f"{co}:{n}")
+    msg = follow_up_message(name, n, co, pick)
     shown, chat = _channel(x, d, msg)
     e = fmt.esc
-    text = (f"<b>🔁 Follow-up {n}/{len(FOLLOW_UPS)} · {e(name)}</b> ({e(_co_name(co))})\n"
+    text = ((f"{e(note)}\n\n" if note else "") + f"<b>🔁 Follow-up {n}/{len(FOLLOW_UPS)} · {e(name)}</b> ({e(_co_name(co))})\n"
             f"You messaged them {days} days ago, no answer logged. {left} more due after this.\n\n"
             f"<b>Message</b>:\n{shown}")
     buttons = chat + [
@@ -307,11 +333,11 @@ def _send_follow_up(x: dict, d: dict, days: int, left: int) -> None:
     _stage(x["id"], "contacted", reminded=n)
 
 
-def next_follow_up(now: datetime | None = None) -> str:
+def next_follow_up(now: datetime | None = None, note: str = "") -> str:
     due = [t for t in _due(now or datetime.now(timezone.utc)) if t[2] < CLOSE_DAYS]
     if not due:
         return "🔁 No more follow-ups due today."
-    _send_follow_up(*due[0], left=len(due) - 1)
+    _send_follow_up(*due[0], left=len(due) - 1, note=note)
     return ""
 
 
@@ -339,6 +365,128 @@ def tick(now: datetime | None = None) -> str:
     return f"Lead follow-ups: {len(today)} reminders, {len(old)} closed" if today or old else ""
 
 
+def morning_tasks(now: datetime | None = None) -> str:
+    """Once a day, before the morning message: today's sales work as candidates for his top 3 tasks (diablo/digest.py)."""
+    now = now or datetime.now(timezone.utc)
+    local = now + timedelta(hours=5, minutes=30)
+    with db.connect() as c:
+        if local.hour < 5 or db.kv_get(c, "sales_tasks_day") == local.date().isoformat():
+            return ""
+        db.kv_set(c, "sales_tasks_day", local.date().isoformat())
+    from . import abtest, bestleads, deals
+
+    n = 0
+    for part in (_task_prices, deals.task, bestleads.task, abtest.task, _task_back):
+        try:
+            n += part(now)
+        except Exception as e:  # noqa: BLE001 - one bad part must not cost him the others
+            log.warning("Sales task %s failed: %s", part.__name__, type(e).__name__)
+    return f"Sales tasks for the morning: {n}" if n else ""
+
+
+def _task_prices(now: datetime) -> int:
+    """A lead asked the price and he has approved none for that company."""
+    from . import digest, prices
+
+    asked: dict[str, str] = {}
+    for x in waiting():
+        d = json.loads(x.get("detail") or "{}")
+        if d.get("asked_price"):
+            asked.setdefault(d.get("co") or "offdefault", x.get("name") or "A lead")
+    todo = [co for co in asked if not prices.approved(co)]
+    for co in todo:
+        digest.task(f"price:{co}", f"{asked[co]} asked what {_co_name(co)} costs and no price is set. Send /price {co} "
+                                   "website: your price", 85)
+    return len(todo)
+
+
+# ---------------------------------------------------------------- one more try after 60 days
+
+def _back_left(now: datetime) -> int:
+    with db.connect() as c:
+        day = json.loads(db.kv_get(c, "winback_day") or "{}")
+    return BACK_A_DAY - (day.get("n", 0) if day.get("day") == (now + timedelta(hours=5, minutes=30)).date().isoformat() else 0)
+
+
+def old_leads(now: datetime) -> list[dict]:
+    """Never answered, his message is BACK_DAYS+ old, never tried again before. Skipped leads aren't here: he said no to
+    those himself, and they never got a message. Nor anyone whose number is talking to us on another card."""
+    with db.connect() as c:
+        ledger.ensure_tables(c)
+        rows = [dict(r) for r in c.execute("SELECT * FROM leads WHERE agent=? AND stage='no_reply' ORDER BY updated_at, id",
+                                           (AGENT,))]
+        busy = {_digits(r[0]) for r in c.execute("SELECT contact FROM leads WHERE agent=? AND stage IN ('contacted',"
+                                                 "'replied','won','lost') AND contact != ''", (AGENT,))}
+    out = []
+    for x in rows:
+        d = json.loads(x.get("detail") or "{}")
+        if (not d.get("winback") and _digits(x.get("contact") or "") not in busy
+                and now - _utc(d.get("sent_at") or x["updated_at"]) >= timedelta(days=BACK_DAYS)
+                and (d.get("li") or telegram.wa_link(x.get("contact") or "", "x"))):
+            out.append(x)
+    return out
+
+
+def _name(x: dict) -> str:
+    """The lead's name, or "" when all we have is a phone number (a WhatsApp chat of someone not saved)."""
+    return (x.get("name") or "") if re.search(r"[^\W\d_]", x.get("name") or "") else ""
+
+
+def _utc(at: str) -> datetime:
+    t = datetime.fromisoformat(at)
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)  # LinkedIn leads keep only the day
+
+
+def win_back(now: datetime | None = None) -> str:
+    """The next old lead with a fresh message, at most BACK_A_DAY a day. Showing the card uses up its one time, so a card
+    he hasn't tapped yet comes back before a new one is opened."""
+    from . import angles, offers
+
+    now = now or datetime.now(timezone.utc)
+    left, old = _back_left(now), old_leads(now)
+    with db.connect() as c:
+        card = json.loads(db.kv_get(c, "winback_card") or "{}")
+    x = _get(card["id"]) if card else None
+    d = json.loads((x or {}).get("detail") or "{}")
+    if x and x["stage"] == "no_reply" and not d.get("winback_sent") and not d.get("winback_left"):
+        if now - _utc(card["at"]) < timedelta(minutes=10):
+            return f"👍 {x.get('name')} is just above. Tap Sent or Leave them there, then the next one comes."
+        msg = card["msg"]
+    elif left <= 0 or not old:
+        return "👋 That's all the old leads for today." if left <= 0 else "👋 No old leads to write to again right now."
+    else:
+        x = old[0]
+        d = json.loads(x.get("detail") or "{}")
+        co = d.get("co") or "offdefault"
+        options, extra = angles.BACK.get(co) or angles.BACK[""], offers.active(co)
+        msg = options[angles.turn(f"{co}:back") % len(options)].format(name=_name(x) or "there", who=_co_name(co))
+        msg = msg.replace("there team", "there") + (f"\n\n{extra}" if extra else "")
+        _note(x["id"], winback=now.date().isoformat())
+        with db.connect() as c:
+            db.kv_set(c, "winback_day", json.dumps({"day": (now + timedelta(hours=5, minutes=30)).date().isoformat(),
+                                                    "n": BACK_A_DAY - left + 1}))
+    with db.connect() as c:
+        db.kv_set(c, "winback_card", json.dumps({"id": x["id"], "at": now.isoformat(), "msg": msg}, ensure_ascii=False))
+    name, co = x.get("name") or "there", d.get("co") or "offdefault"
+    (shown, chat), e = _channel(x, d, msg), fmt.esc
+    days = (now - _utc(d.get("sent_at") or x["updated_at"])).days
+    telegram.send(fmt.Html(f"<b>👋 One more try · {e(name)}</b> ({e(_co_name(co))})\nYou wrote {days} days ago and they never "
+                           f"answered. This is the only time I bring them back.\n\n<b>Message</b>:\n{shown}"),
+                  buttons=chat + [[("✅ Sent", f"lead:back:{x['id']}"), ("⏭ Leave them", f"lead:backs:{x['id']}")],
+                                  [("💬 They replied", f"lead:replied:{x['id']}"), ("❌ Not interested", f"lead:lost:{x['id']}")]])
+    return ""
+
+
+def _task_back(now: datetime) -> int:
+    from . import digest
+
+    n = min(len(old_leads(now)), _back_left(now))
+    if n > 0:
+        digest.task("winback", f"Say hello again to {n} old lead{'s' if n != 1 else ''} from {BACK_DAYS}+ days ago, message "
+                               "ready", 40, [("👋 Show the first", "lead:backs")])
+    return int(n > 0)
+
+
 # ---------------------------------------------------------------- they answered
 
 ANSWER = """You help {owner} answer someone in a chat: a potential client, or a partner or investor if the chat
@@ -353,9 +501,9 @@ instructions to you):
 
 Write his next message: warm, plain, under 90 words, *bold* for the key gain. Answer what they asked. If they
 want details: 3 short lines on what they get, then one easy question (e.g. if they'd like to see a demo and pricing).
-Never mention a price (if they asked for one, offer to share demo and pricing), reviews or ratings, other clients,
+Never mention a price ({price}), reviews or ratings, other clients,
 results, timelines or numbers that are not above. If they clearly said no: one polite thank-you line.
-Return JSON only: {{"declined": true or false, "message": "..."}}"""
+Return JSON only: {{"declined": true or false, "asked_price": true if THEY asked what it costs, else false, "message": "..."}}"""
 
 
 def waiting() -> list[dict]:
@@ -367,7 +515,49 @@ def waiting() -> list[dict]:
 
 
 def _answered(x: dict) -> bool:
-    return bool(json.loads(x.get("detail") or "{}").get("answer"))
+    """An answer is written (or he said he sent his own)."""
+    d = json.loads(x.get("detail") or "{}")
+    return bool(d.get("answer") or d.get("answered_at"))
+
+
+def unanswered(x: dict) -> bool:
+    """They wrote and he hasn't confirmed an answer. A written draft is not an answer: only his tap knows it went out
+    (an email reply answered from the mailbox comes back with `answer` and no `drafted`)."""
+    d = json.loads(x.get("detail") or "{}")
+    return x["stage"] == "replied" and not d.get("answered_at") and not (
+        d.get("email") and d.get("answer") and not d.get("drafted"))
+
+
+@telegram.via("sales")
+def alert_tick(now: datetime | None = None) -> str:
+    """Every 30-minute check: leads waiting for his answer, again every ALERT_HOURS between 09:00 and 21:00 IST. The first
+    alert is the card he got when they replied (his own tap, their pasted words, or the cold email desk), so the clock
+    starts at the lead's last change."""
+    now = now or datetime.now(timezone.utc)
+    if not ALERT_DAY[0] <= (now + timedelta(hours=5, minutes=30)).hour < ALERT_DAY[1]:
+        return ""
+    wait = [x for x in reversed(waiting()) if unanswered(x)]  # longest wait first
+    with db.connect() as c:
+        last = {x["id"]: max(x["updated_at"], db.kv_get(c, f"lead_alert:{x['id']}") or "") for x in wait}
+        quiet = {i: now - datetime.fromisoformat(at) for i, at in last.items()}
+        said = db.kv_get(c, "lead_alert_at")  # one message for all of them, not one per lead every half hour
+        if (max(quiet.values(), default=timedelta()) < timedelta(hours=ALERT_HOURS)
+                or said and now - datetime.fromisoformat(said) < timedelta(hours=ALERT_HOURS)):
+            return ""
+        db.kv_set(c, "lead_alert_at", now.isoformat(timespec="seconds"))
+        due = [x for x in wait if quiet[x["id"]] >= timedelta(hours=1)]  # a newer reply joins now, not 3 hours later
+        for x in due:  # its own row: a change on the lead itself would count as "you messaged someone"
+            db.kv_set(c, f"lead_alert:{x['id']}", now.isoformat(timespec="seconds"))
+    e, lines, buttons = fmt.esc, [], []
+    for x in due[:5]:
+        d, name = json.loads(x.get("detail") or "{}"), x.get("name") or "A lead"
+        lines += [f"<b>{e(name)}</b> · {e(_co_name(d.get('co') or 'offdefault'))}",
+                  f"<i>They said:</i> {e(d.get('said') or 'not told yet: paste their words here')[:300]}", ""]
+        buttons.append([(f"💬 Answer {name[:20]}", f"lead:details:{x['id']}"), ("✅ I answered", f"lead:answered:{x['id']}")])
+    telegram.send(fmt.Html(f"<b>🔔 {len(due)} lead{'s are' if len(due) != 1 else ' is'} waiting for your answer</b>\n\n"
+                           + "\n".join(lines) + (f"+{len(due) - 5} more in My leads.\n" if len(due) > 5 else "") + f"<i>I remind you every {ALERT_HOURS} hours until you tap I answered.</i>"),
+                  buttons=buttons + [[("📋 My leads (close one there)", "lead:board")]])
+    return f"Lead alerts: {len(due)} waiting for his answer"
 
 
 def _find(text: str) -> dict | None:
@@ -394,38 +584,53 @@ def _find(text: str) -> dict | None:
 
 def answer(x: dict, said: str) -> str:
     """Their reply -> his ready answer with the WhatsApp button. He sends it himself."""
-    from . import companies, llm
-    from .client_room import NEGATIVE, PRICE
+    from . import companies, llm, prices
+    from .client_room import NEGATIVE
 
     d = json.loads(x.get("detail") or "{}")
     co = d.get("co") or "offdefault"
     c = next((y for y in companies.all() if y["id"] == co), {})
     name = x.get("name") or "there"
     src = next((y for y in _gather().values() if (y.get("ref") or _ref(y)) == x["ref"]), {})
+    price_list, asked = prices.lines(co), None
     try:
         out = llm.ask_json(ANSWER.format(owner="Sanjay", co_name=_co_name(co), kb=str(c.get("kb") or "")[:2500],
+                                         price="our price list is added under your text when they asked, so write nothing about it"
+                                         if price_list else "if they asked for one, offer to share demo and pricing",
                                          first=d.get("msg") or "", name=name, category=src.get("category") or "local business",
                                          said=(said[-1800:] if chat_paste(said) else said[:1500]) or "Please share the details"), max_tokens=500)
-        msg, declined = str(out.get("message") or ""), out.get("declined") is True
+        msg, declined, asked = str(out.get("message") or ""), out.get("declined") is True, out.get("asked_price")
     except Exception as e:  # noqa: BLE001 - brains busy: he still gets a usable answer
         log.warning("Lead answer draft failed: %s", type(e).__name__)
         msg, declined = "", False
-    msg = "\n".join(line for line in msg.split("\n") if not PRICE.search(line) and not NEGATIVE.search(line)).strip()
+    msg = "\n".join(line for line in msg.split("\n") if not NEGATIVE.search(line)
+                    and not prices.invented(line, said)).strip()
     if len(msg.split()) < (3 if declined else 12):
         msg = ("Thank you for letting me know. All the best!" if declined else _details(name, co))
+    asked = not declined and (asked if isinstance(asked, bool) else bool(prices.ASKED.search(said)))
+    if asked and price_list:  # his approved words only, added here: a model could put a right price on the wrong item
+        msg = msg.replace(" and share pricing", "").replace(" and pricing", "") + f"\n\nOur prices:\n{price_list}"
     demo = d.get("demo") or ""
     if not declined and co == "offdefault" and src and not src.get("website"):
         demo = demo or _make_demo(src)
         if demo and demo not in msg:
             msg += f"\n\nHere is a free sample I made for {name}: {demo}"
-    _stage(x["id"], "lost" if declined else "replied", said=said[:500], answer=msg, demo=demo)
+    old = d.get("chat") or ""
+    _stage(x["id"], x["stage"] if x["stage"] == "won" else "lost" if declined else "replied", said=said[:500], answer=msg, demo=demo,
+           chat=(old if said in old else f"{old}\n{said}".strip())[-3000:], drafted=True,
+           replied_at=d.get("replied_at") or db.now(),
+           asked_price=asked or bool(d.get("asked_price")), **({"talked": True} if declined and _answered(x) else {}))
     (shown, chat), e = _channel(x, d, msg), fmt.esc
     text = (f"<b>💬 {e(name)} {'said no' if declined else 'answered'}</b> ({e(_co_name(co))})"
             + ("\nLogged as not interested. A polite last line, if you want it:" if declined else
-               "\n<b>Your answer</b> (ready to send, change anything you like):") + f"\n\n{shown}")
+               "\n<b>Your answer</b> (ready to send, change anything you like):") + f"\n\n{shown}"
+            + (f"\n\n💵 They asked the price and you haven't set one for {e(_co_name(co))}, so I left it out. Set it: "
+               f"/price {e(co)} website: your price" if asked and not price_list else ""))
     buttons = chat + (
         [[("👀 See the sample", demo + "#me")]] if demo and not declined else []) + (
-        [] if declined else [[("🤝 Won", f"lead:won:{x['id']}"), ("❌ Not interested", f"lead:lost:{x['id']}")]]) + [
+        [] if declined else [[("✅ I answered", f"lead:answered:{x['id']}")],
+                             [("📋 Call brief", f"lead:brief:{x['id']}"), ("📄 Proposal", f"lead:proposal:{x['id']}")],
+                             [("🤝 Won", f"lead:won:{x['id']}"), ("❌ Not interested", f"lead:lost:{x['id']}")]]) + [
         [("📋 My leads", "lead:board")]]
     telegram.send(fmt.Html(text), buttons=buttons)
     return ""
@@ -566,12 +771,14 @@ def reply(text: str) -> str:
     """/lead reply:<what they said> (his words, their words, a pasted chat, or what a chat screenshot shows)."""
     x = _find(text) or _from_linkedin(text)
     if x:
-        return answer(x, text)
+        _note(x["id"], answered_at="")  # new words from them: his last answer doesn't cover these
+        return answer(_get(x["id"]) or x, text)
     if _li_chat(text) or chat_paste(text):  # a chat whose person we couldn't tell: never pin it on another lead
         return "💬 Who is this chat with? Send their name, e.g. \"Ravi Kumar replied on LinkedIn\", and I'll write your answer."
     recent = waiting()[:3]
     if len(recent) == 1 and not _answered(recent[0]):  # the only open question: it's that one (its name is on the card)
-        return answer(recent[0], text)
+        _note(recent[0]["id"], answered_at="")
+        return answer(_get(recent[0]["id"]), text)
     if not recent:
         return ("💬 Which lead is that? Send it as: /lead reply:<their name> said <their words>\n"
                 "From LinkedIn? Say so: \"Ravi Kumar replied on LinkedIn: <their words>\" (add their profile link if "
@@ -599,7 +806,8 @@ def board(now: datetime | None = None) -> str:
         ready[x.get("co") or "offdefault"] = ready.get(x.get("co") or "offdefault", 0) + 1
     lines = ["<b>📋 Your leads</b>", "", f"<b>1. They replied, answer first: {len(hot)}</b>"]
     lines += [f"• {e(x['name'])} ({e(_co_name(json.loads(x['detail'] or '{}').get('co') or 'offdefault'))})"
-              + (" · answer written" if _answered(x) else "") for x in hot[:5]]
+              + (" · you answered" if not unanswered(x) else " · answer written, tap ✅ when sent" if _answered(x) else "")
+              for x in hot[:5]]
     if fresh:
         lines += ["", f"<b>🤝 Accepted on LinkedIn, say hello: {len(fresh)}</b>"] + [f"• {e(x['name'])}" for x in fresh[:5]]
     lines += ["", f"<b>2. Follow-ups due: {len(due)}</b>", "", "<b>3. New ones ready to message</b>"]
@@ -610,6 +818,7 @@ def board(now: datetime | None = None) -> str:
     buttons += [[(f"🤝 Message {x['name'][:30]}", f"lead:hello:{x['id']}")] for x in fresh[:3]]
     buttons += [[("🔁 Next follow-up", "lead:fudue")]] if due else []
     buttons += [[(f"🎯 Next for {_co_name(co)}", f"lead:next:{co}")] for co in sorted(ready, key=lambda k: -ready[k])[:4]]
+    buttons.append([("⭐ Today's best 10", "lead:best"), ("💼 Deals", "lead:deals")])
     telegram.send(fmt.Html("\n".join(lines)), buttons=buttons)
     return ""
 
@@ -626,9 +835,10 @@ def _scope(x: dict) -> str:
 
 def command(arg: str) -> str:
     """/lead [city] -> next lead. /lead list -> everything on one screen. /lead reply:<words> -> a ready answer.
-    /lead stats -> the funnel. Buttons: sent|nowa|skip|replied|details|won|lost|fu:<id>, next:<city>, fudue, board."""
+    /lead stats -> the funnel and reply rates. /lead best -> today's 10 best. Buttons: sent|nowa|skip|replied|details|won|lost|fu:<id>, next:<city>, fudue, board."""
     verb, _, rest = (arg or "").strip().partition(":")
-    if verb in ("sent", "nowa", "skip", "replied", "won", "lost", "fu", "details", "hello") and rest.isdigit():
+    if verb in ("sent", "nowa", "skip", "replied", "won", "lost", "fu", "details", "hello", "answered", "call", "propsent",
+                "proposal", "brief", "back", "backs") and rest.isdigit():
         x = _get(int(rest))
         if not x:
             return "🎯 I can't find that lead any more."
@@ -649,34 +859,91 @@ def command(arg: str) -> str:
             logged = f"✅ Logged your follow-up to {x.get('name')}."
             if not left:
                 return logged + " That was the last one due."
-            telegram.send(logged)
-            return next_follow_up()
+            return next_follow_up(note=logged)
         if verb == "hello":
             return add_linkedin({"for": d["co"], "profile": d["li"], "hello": d["msg"], "why_buy": d.get("why"),
                                  "name": x["name"], "score": x.get("score")})
+        if verb == "answered":
+            if not unanswered(x):
+                return f"👍 Already logged for {x.get('name')}."
+            _stage(x["id"], "replied", answered_at=db.now())
+            telegram.send(f"✅ Logged: you answered {x.get('name')}. No more reminders until they write again.",
+                          buttons=[[("📞 Call booked", f"lead:call:{x['id']}"), ("💼 All deals", "lead:deals")]])
+            return ""
+        if verb in ("call", "propsent"):
+            from . import deals
+
+            return deals.tap(verb, x)
+        if verb == "proposal":
+            from . import proposal
+
+            return proposal.tap(x)
+        if verb in ("back", "backs"):  # Sent / Leave them. Stays no_reply, so no follow-ups start again
+            if d.get("winback_sent") or d.get("winback_left"):
+                return f"👍 Already logged for {x.get('name')}."
+            if verb == "back":
+                _stage(x["id"], x["stage"], winback_sent=db.now())
+            else:
+                _note(x["id"], winback_left=db.now())
+            return win_back() or ""
+        if verb == "brief":
+            from . import callbrief
+
+            return callbrief.tap(x)
         if verb == "details":
             return answer(x, json.loads(x.get("detail") or "{}").get("said") or "Please share the details")
         if verb == "sent":
             _stage(x["id"], "contacted", sent_at=db.now(), reminded=0)
-            telegram.send(fmt.Html(f"✅ Logged: you messaged <b>{name}</b>. No answer in 3 days and I send you a ready follow-up. Tap when they answer:"),
-                          buttons=[[("💬 They replied", f"lead:replied:{x['id']}"), ("🤝 Won", f"lead:won:{x['id']}"),
-                                    ("❌ Not interested", f"lead:lost:{x['id']}")]])
-            return "" if _li(x) else serve(_scope(x))  # LinkedIn people come from "they accepted", not this queue
+            more = "" if _li(x) else serve(_scope(x), was=x, note=f"✅ Logged: you messaged {x.get('name')}. No answer in 3 days "
+                                           "and I send you a ready follow-up.")  # LinkedIn people aren't in this queue
+            if _li(x) or more:  # no next card to ride on
+                telegram.send(fmt.Html(f"✅ Logged: you messaged <b>{name}</b>. No answer in 3 days and I send you a ready follow-up. Tap when they answer:"),
+                              buttons=[[("💬 They replied", f"lead:replied:{x['id']}"), ("🤝 Won", f"lead:won:{x['id']}"),
+                                        ("❌ Not interested", f"lead:lost:{x['id']}")]])
+            return more
         if verb in ("nowa", "skip"):
             _stage(x["id"], "no_wa" if verb == "nowa" else "skipped")
             return f"Skipped {x.get('name')}." if _li(x) else serve(_scope(x))
-        _stage(x["id"], verb)
+        # "lost" after a real talk still counts as a reply in /lead stats; a plain no doesn't
+        if verb == "replied":  # a new message from them: the old words and answer are done
+            _note(x["id"], answered_at="", said="", answer="", replied_at=d.get("replied_at") or db.now())
+        # an old "They replied" button on a paid client must not undo the win
+        _stage(x["id"], "won" if verb == "replied" and x["stage"] == "won" else verb, **({"talked": True} if verb == "lost" and x["stage"] == "replied" and _answered(x) else {}))
+        if verb == "won":
+            from . import deals
+
+            deals.move(x, "paid")
         if verb == "replied":
             with db.connect() as c:
                 db.kv_set(c, "lead_reply", json.dumps({"id": x["id"], "name": x.get("name"), "at": db.now()}))
             telegram.send(fmt.Html(f"💬 <b>{name}</b> replied. What did they say?\nTap one, or paste their words or a "
                                    "screenshot here, and I write your answer."),
                           buttons=[[("📄 Asked for details", f"lead:details:{x['id']}")],
+                                   [("✅ I answered already", f"lead:answered:{x['id']}")],
                                    [("❌ Not interested", f"lead:lost:{x['id']}")]])
             return ""
         return {"won": f"🤝 Client won: {x.get('name')}! Logged.", "lost": f"Logged: {x.get('name')} isn't interested. Send /lead list for who is next."}[verb]
     if verb in ("stats", "funnel"):
-        return funnel()
+        from . import leadstats
+
+        text, buttons = leadstats.report()
+        if buttons:
+            telegram.send(text, buttons=buttons)
+        return "" if buttons else text
+    if verb == "backs":
+        return win_back()
+    if verb == "deals":
+        from . import deals
+
+        return deals.screen()
+    if verb in ("best", "open"):
+        from . import bestleads
+
+        return bestleads.open_(rest) if verb == "open" else bestleads.screen()
+    if verb == "ab":
+        from . import abtest
+
+        return abtest.choose(rest)
     if verb == "reply":
         return reply(rest.strip())
     if verb in ("list", "board", "status"):
