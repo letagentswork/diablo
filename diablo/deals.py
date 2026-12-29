@@ -52,7 +52,7 @@ def next_step(x: dict, d: dict) -> tuple[str, list]:
     if d["step"] == "proposal":
         return "ask if they have questions, then get paid", [(f"💰 {name} paid", f"lead:won:{i}")]
     if d["step"] == "call":
-        return "hold the call, then send the proposal", [(f"✅ Proposal sent: {name}", f"lead:propsent:{i}")]
+        return "hold the call, then send the proposal", [(f"📄 Proposal: {name}", f"lead:proposal:{i}"), ("✅ Sent it", f"lead:propsent:{i}")]
     if outreach.unanswered(x):
         return "answer them", [(f"💬 Answer {name}", f"lead:details:{i}")]
     return "book a call", [(f"📞 Call booked: {name}", f"lead:call:{i}")]

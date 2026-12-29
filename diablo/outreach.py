@@ -534,6 +534,7 @@ def answer(x: dict, said: str) -> str:
     buttons = chat + (
         [[("👀 See the sample", demo)]] if demo and not declined else []) + (
         [] if declined else [[("✅ I answered", f"lead:answered:{x['id']}")],
+                             [("📄 Make a proposal", f"lead:proposal:{x['id']}")],
                              [("🤝 Won", f"lead:won:{x['id']}"), ("❌ Not interested", f"lead:lost:{x['id']}")]]) + [
         [("📋 My leads", "lead:board")]]
     telegram.send(fmt.Html(text), buttons=buttons)
@@ -741,7 +742,8 @@ def command(arg: str) -> str:
     """/lead [city] -> next lead. /lead list -> everything on one screen. /lead reply:<words> -> a ready answer.
     /lead stats -> the funnel and reply rates. /lead best -> today's 10 best. Buttons: sent|nowa|skip|replied|details|won|lost|fu:<id>, next:<city>, fudue, board."""
     verb, _, rest = (arg or "").strip().partition(":")
-    if verb in ("sent", "nowa", "skip", "replied", "won", "lost", "fu", "details", "hello", "answered", "call", "propsent") and rest.isdigit():
+    if verb in ("sent", "nowa", "skip", "replied", "won", "lost", "fu", "details", "hello", "answered", "call", "propsent",
+                "proposal") and rest.isdigit():
         x = _get(int(rest))
         if not x:
             return "🎯 I can't find that lead any more."
@@ -778,6 +780,10 @@ def command(arg: str) -> str:
             from . import deals
 
             return deals.tap(verb, x)
+        if verb == "proposal":
+            from . import proposal
+
+            return proposal.tap(x)
         if verb == "details":
             return answer(x, json.loads(x.get("detail") or "{}").get("said") or "Please share the details")
         if verb == "sent":
