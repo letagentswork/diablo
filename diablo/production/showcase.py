@@ -75,11 +75,28 @@ def pick() -> dict:
             kv_set(db, "showcase_turn", str(turn + 1))
     except Exception as e:  # noqa: BLE001 - no memory: start at the first sample
         log.warning("showcase turn unavailable: %s", e)
-    return _with_extras(SAMPLES[turn % len(SAMPLES)])
+    biz = _with_extras(SAMPLES[turn % len(SAMPLES)])
+    if turn % 2:  # every second one shows the site being put together (owner, 29 Dec), the others the finished site
+        biz["build"] = True
+    return biz
+
+
+def build_angle(biz: dict) -> str:
+    """Brief for a build reel: the demo site goes up section by section, from bare outline to finished."""
+    secs = list(biz.get("sections") or [])
+    return (f"We Built This, the BUILD: watch a SAMPLE website for a made-up {biz.get('kind', 'small business')} called \"{biz.get('name')}\" "
+            f"in {biz.get('city')} (fictional, not a client; say it is a sample) go up section by section, the way we make our demo "
+            f"sites. On screen every section starts as a grey outline and fills in while you talk about it. Sections, in order: "
+            f"{', '.join(secs)}. Open on the empty page. Write ONE scene per section, in that order ({len(secs)} scenes): what is being "
+            f"put in and why a visitor needs it. Then one closing CTA scene. Each scene's on_screen_text is a 2-3 word label of what "
+            f"goes in (e.g. \"{secs[2] if len(secs) > 2 else 'Booking form'}\"). It costs about {biz.get('cost')} with us (our sample "
+            "price). No invented clients, reviews, traffic or results, and no claim about how many sites we have built.")
 
 
 def angle(biz: dict) -> str:
     """Brief for the script writer: this exact sample site, nothing invented."""
+    if biz.get("build"):
+        return build_angle(biz)
     secs = list(biz.get("sections") or [])
     return (f"We Built This: a SAMPLE concept website Offdefault built for a made-up {biz.get('kind', 'small business')} called "
             f"\"{biz.get('name')}\" in {biz.get('city')} (fictional, not a client; say it is a sample/concept site). "
