@@ -78,6 +78,9 @@ def test_hourly_waits_for_peak_time(monkeypatch):
     monkeypatch.setattr(ceo, "_local_now", lambda: datetime(2026, 12, 1, 15, 0, tzinfo=ZoneInfo("Asia/Kolkata")))
     from diablo import website_agency
     monkeypatch.setattr(website_agency, "due", lambda now=None: False)  # its Monday run reads the real clock
+    from diablo import results, slim
+    monkeypatch.setattr(results, "tick", lambda: [])  # monthly and weekly upkeep: not what this is about
+    monkeypatch.setattr(slim, "tick", lambda: [])
     assert ceo.hourly()["handled"] == []
 
 

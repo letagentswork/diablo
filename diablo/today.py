@@ -12,6 +12,7 @@ from . import db, digest, fmt, telegram
 log = logging.getLogger("diablo.today")
 IST = ZoneInfo("Asia/Kolkata")
 EVENING_H = 20
+MORE = 5
 
 
 def _n(n: int, one: str, many: str = "") -> str:
@@ -70,17 +71,24 @@ def _live() -> list[dict]:
     return out
 
 
-def top(n: int = 3) -> list[dict]:
-    """The n most useful things to do today."""
-    return sorted(_live() + digest.take("task"), key=lambda t: -t["value"])[:n]
+def top() -> list[dict]:
+    """What to do today, the most useful first. The morning message leads with 3; what other agents asked for never gets
+    lost: it follows under "Also today" (their task is handed over once)."""
+    live, asked = _live(), digest.take("task")
+    first = sorted(live + asked, key=lambda t: -t["value"])[:3]
+    return first + [t for t in asked if t not in first][:MORE]
 
 
 def morning_block(tasks: list[dict]) -> tuple[list[str], list]:
     """(lines, buttons) for the top of the morning message."""
     e = fmt.esc
     lines = ["<b>👉 Your top 3 today</b>" if len(tasks) > 2 else "<b>👉 For you today</b>"]
-    lines += [f"{k}. {e(t['text'])}" for k, t in enumerate(tasks, 1)] or ["Nothing needs you. Enjoy the day."]
-    rows = [[(f"{k}. {b[0]}"[:40], b[1]) for b in t["buttons"][:1]] for k, t in enumerate(tasks, 1) if t["buttons"]]
+    each = [f"{k}. {e(t['text'])}" for k, t in enumerate(tasks, 1)]
+    lines += each[:3] or ["Nothing needs you. Enjoy the day."]
+    if each[3:]:
+        lines += ["", "<b>Also today</b>", *each[3:]]
+    rows = [[(f"{k}. {b[0]}"[:40] if not i else b[0], b[1]) for i, b in enumerate(t["buttons"][:3])]
+            for k, t in enumerate(tasks, 1) if t["buttons"]]
     news = [r["text"] for r in digest.take("morning")]
     if news:
         lines += [str(fmt.fold(f"News ({len(news)})", [e(x) for x in news]))]

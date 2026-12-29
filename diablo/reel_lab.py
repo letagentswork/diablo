@@ -339,6 +339,7 @@ def build(answers: str) -> str:
          "at": datetime.now(timezone.utc).isoformat()}]
     _save(lab)
     msg = str(plan.get("reply") or "On it.").strip()
+    made = [j for j in made if j["status"] != "exists"]
     if made:
         msg += "\n\n🛠 With my engineer:\n" + "\n".join(f"#{j['id']} {_short(j['what'])}" for j in made)
         msg += "\nSafe ones ship once tests pass; risky ones come to you."

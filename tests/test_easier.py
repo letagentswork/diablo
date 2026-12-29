@@ -25,7 +25,12 @@ def test_top_three_puts_a_waiting_client_first(out):
     digest.task("x", "Sixty", 61)
     digest.task("y", "Tiny", 1)
     t = today.top()
-    assert t[0]["text"] == "Answer 1 lead who replied" and [x["text"] for x in t][1] == "Sixty" and len(t) <= 3
+    assert t[0]["text"] == "Answer 1 lead who replied" and [x["text"] for x in t][1] == "Sixty" and [x["text"] for x in t] == ["Answer 1 lead who replied", "Sixty", "Tiny"]
+    for k in range(4):
+        digest.task(f"k{k}", f"job {k}", 40 + k, [("Go", "a:1"), ("No", "a:2")])
+    more = today.top()
+    lines, rows = today.morning_block(more)
+    assert len(more) == 5 and "Also today" in "\n".join(lines) and rows[-1] == [("5. Go", "a:1"), ("No", "a:2")]
     digest.note("morning", "Key ends in 7 days")
     lines, rows = today.morning_block(t)
     assert "1. Answer 1 lead" in "\n".join(lines) and "Key ends" in "\n".join(lines) and rows[0][0][1] == "lead:board"

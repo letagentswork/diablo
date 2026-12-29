@@ -59,6 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("drive-pdfs")
     sub.add_parser("backup-brain")  # start FreeLLMAPI beside this job (needs the FREELLMAPI_KEYS secret)
     sec = sub.add_parser("security-scan"); sec.add_argument("--topic", default="repo")  # Strix: repo or one of your sites
+    sub.add_parser("selftest")  # a pretend lead, email and reel through the real code (sealed copy, sends nothing)
     sub.add_parser("relay-setup")  # instant Telegram taps via a free Cloudflare Worker
     sub.add_parser("relay-off")    # back to reading Telegram every 2 hours
     sub.add_parser("tap")          # handle new taps/messages right now (started by the relay)
@@ -178,6 +179,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "security-scan":
         from . import security
         out = security.scan(getattr(args, "topic", None) or "repo")
+    elif args.cmd == "selftest":
+        from . import selftest
+        out = selftest.run()
     elif args.cmd == "relay-setup":
         from . import relay, telegram
         out = relay.setup()

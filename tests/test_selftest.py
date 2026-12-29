@@ -12,7 +12,7 @@ MAIN = "; from diablo import selftest; selftest.main()"
 
 
 def _files():
-    return {p.name: (p.stat().st_size, p.stat().st_mtime_ns) for p in DATA_DIR.iterdir()}
+    return {p.name: (p.stat().st_size, p.stat().st_mtime_ns) for p in DATA_DIR.glob("diablo.db*")}  # the memory; other tests use the rest
 
 
 def test_every_step_works_and_nothing_real_is_touched(monkeypatch):

@@ -880,9 +880,10 @@ def _handle_action(a: dict, done: list) -> None:
             job = engineer.queue(what, "owner")
             from .strategist import ENG_ACK
 
-            telegram.send("🛠 Job #" + str(job["id"])
-                          + ("" if job["status"] in ("working", "queued") else f" ({job['status']})")
-                          + ": " + telegram.vary("eng_ack", ENG_ACK))
+            if job["status"] != "exists":  # else the engineer already told him what does it today
+                telegram.send("🛠 Job #" + str(job["id"])
+                              + ("" if job["status"] in ("working", "queued") else f" ({job['status']})")
+                              + ": " + telegram.vary("eng_ack", ENG_ACK))
     elif t in ("company", "project", "ceo", "officer"):  # Tempest companies, their CEO agents and officers
         from . import companies, officers
 
@@ -1146,6 +1147,13 @@ def hourly() -> dict:
             engineer.dispatch()
     except Exception as e:  # noqa: BLE001
         log.warning("Engineer failed: %s", e)
+    from . import llm, results, slim
+
+    for job in (llm.brain_check, results.tick, slim.tick):  # each guards its own period (a week, a month)
+        try:
+            done += job()
+        except Exception as e:  # noqa: BLE001
+            log.warning("%s failed: %s", job.__module__, type(e).__name__)
     try:  # a shared reel Gemini couldn't watch earlier: second look (silent unless it works)
         from . import reel_lab
 
