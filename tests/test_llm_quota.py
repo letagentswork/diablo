@@ -48,10 +48,10 @@ def test_quota_reason_reads_google_details():
     assert llm._quota_reason(_Resp(429, {})) == ("unknown", 0.0)
 
 
-def test_per_minute_limit_switches_to_lite_without_waiting(gemini):
+def test_per_minute_limit_switches_to_lite_with_backoff(gemini):
     run, calls, sleeps = gemini
     assert run(_limit("GenerateRequestsPerMinutePerProjectPerModel-FreeTier"), OK) == "hi"
-    assert "flash:" in calls[0] and "lite:" in calls[1] and sleeps == []
+    assert "flash:" in calls[0] and "lite:" in calls[1] and sleeps == [30.0]
     assert "flash" not in llm._slow_models  # next call tries the main model again
 
 
@@ -66,7 +66,7 @@ def test_both_daily_limits_spent_stops_at_once(gemini):
     day = "GenerateRequestsPerDayPerProjectPerModel-FreeTier"
     with pytest.raises(RuntimeError, match="rate-limiting"):
         run(_limit(day), _limit(day))
-    assert len(calls) == 2 and sleeps == []
+    assert len(calls) == 2 and sleeps == [30.0]
     assert llm._cooldown_until > 0
 
 
