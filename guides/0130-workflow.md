@@ -1,23 +1,26 @@
 # Automate Late-Night Restaurant Bookings with AI Agents
-Get a step-by-step guide to save tables and boost revenue after hours.
+Get a free step-by-step guide to build a booking agent that confirms bookings after hours without extra fees.
 
 ## What You Need
-- n8n account (free plan available)
-- Claude account (free plan available, with limited usage)
-- WhatsApp Business account (free)
-- Instagram Business account (free)
-- Google Sheets account (free)
+- n8n account (free)
+- Claude account (free, with paid options for high volume)
+- WhatsApp Business account (free, with paid options for high volume)
+- Google Calendar account (free)
+- Cost: only pay a tiny fraction of a cent per message (check current pricing on Claude and WhatsApp Business websites)
 
-## Steps to Automate Bookings
-1. Connect WhatsApp to n8n: Create a new workflow, add a WhatsApp Receiver node, and set up your WhatsApp Business account.
-2. Connect Instagram to n8n: Add an Instagram node, and set up your Instagram Business account.
-3. Set up Claude to extract information: Create a new Claude workflow, add an "Extract Entities" node, and use the prompt `Extract name, phone number, and booking details`.
-4. Set up Google Sheets to track tables: Create a new sheet, add columns for name, phone number, and booking details, and note that concurrent writes can cause issues.
-5. Configure n8n to update Google Sheets: Add a Google Sheets node, set the operation to "Update", and use the sheet ID and range to update the table.
+## Step-by-Step Guide
+1. Sign up for n8n and create a new workflow.
+2. Add a WhatsApp trigger node and set up your WhatsApp Business account.
+3. Add a Claude node and set the prompt to: "Check availability for {{date}} at {{time}}" (replace {{date}} and {{time}} with customer input).
+4. Connect the Claude node to a Google Calendar node and set the event creation settings.
+5. Add a response node to send booking confirmations to customers.
+6. Configure the workflow to update your Google Calendar with new bookings.
+7. Test the workflow with a sample booking request.
 
 ## Common Mistakes and Fixes
-- Concurrent writes issue: Consider using a proper database for production.
-- Claude usage limits: Check your Claude account dashboard for current usage and limits.
+- Make sure to connect the correct WhatsApp Business account to your n8n workflow.
+- Check that your Google Calendar is set to the correct timezone.
+- If bookings are not being updated, check the Claude node prompt for errors.
 
 ## Next Step
-Follow @letagentswork for more automation guides and tips.
+Follow @letagentswork for more automation tutorials and workflow ideas.
