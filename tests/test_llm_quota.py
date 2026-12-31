@@ -56,9 +56,9 @@ def test_per_minute_limit_switches_to_lite_with_backoff(gemini):
 
 
 def test_daily_limit_skips_main_model_for_the_run(gemini):
-    run, calls, _ = gemini
+    run, calls, sleeps = gemini
     run(_limit("GenerateRequestsPerDayPerProjectPerModel-FreeTier"), OK)
-    assert "flash" in llm._slow_models
+    assert "flash" in llm._slow_models and sleeps == []  # no waiting on a spent day
 
 
 def test_both_daily_limits_spent_stops_at_once(gemini):
@@ -66,7 +66,7 @@ def test_both_daily_limits_spent_stops_at_once(gemini):
     day = "GenerateRequestsPerDayPerProjectPerModel-FreeTier"
     with pytest.raises(RuntimeError, match="rate-limiting"):
         run(_limit(day), _limit(day))
-    assert len(calls) == 2 and sleeps == [30.0]
+    assert len(calls) == 2 and sleeps == []
     assert llm._cooldown_until > 0
 
 

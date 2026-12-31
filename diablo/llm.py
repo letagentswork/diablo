@@ -170,8 +170,9 @@ def _gemini(prompt: str, system: str, model: str, max_tokens: int, want_json: bo
             if "PerDay" in quota:
                 _slow_models.add(model)  # spent for today: skip it for the rest of this run
             if next_model():
-                time.sleep(_backoff(fails, wait))  # exponential backoff before switching models
-                fails += 1
+                if "PerDay" not in quota:  # a spent day won't come back: hand over at once
+                    time.sleep(_backoff(fails, wait))  # exponential backoff before switching models
+                    fails += 1
                 continue
             if "PerDay" in quota:
                 break  # today's allowance is gone: retrying only burns Actions minutes
