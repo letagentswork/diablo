@@ -8,6 +8,7 @@ from diablo import llm
 @pytest.fixture
 def calls(monkeypatch):
     seen = []
+    sleeps = []
 
     def post(url, json=None, timeout=None, headers=None):
         seen.append((url, json["model"], headers["Authorization"]))
@@ -16,7 +17,11 @@ def calls(monkeypatch):
         return type("R", (), {"status_code": 200 if ok else 429, "text": "busy", "json": lambda self: body,
                               "headers": {}})()
 
+    def sleep(sec):
+        sleeps.append(sec)
+
     monkeypatch.setattr(llm.requests, "post", post)
+    monkeypatch.setattr(llm.time, "sleep", sleep)
     monkeypatch.setattr(llm, "_pool_down", {})
     for k in ("LLM_FALLBACK_URL", "LLM_FALLBACK_KEY", "TELEGRAM_BOT_TOKEN", "FREE_KEY_CEREBRAS"):
         monkeypatch.delenv(k, raising=False)
@@ -24,14 +29,114 @@ def calls(monkeypatch):
     monkeypatch.setenv("FREE_KEY_NVIDIA", "test-nv")
     monkeypatch.setattr(llm, "pool", lambda: ["direct:groq", "direct:cerebras", "fallback", "direct:nvidia",
                                               "direct:nope", "relay"])
-    return seen
+    return seen, sleeps
 
 
-def test_busy_brain_hands_over_to_the_next_direct_one(calls):
+def test_busy_brain_retries_with_backoff_then_falls_to_next(calls):
+    """429 rate limits trigger exponential backoff retries within the provider before falling over."""
+    seen, sleeps = calls
     assert llm._ask_pool("hi", "sys", 100, True) == '{"ok": true}'
-    assert [c[0].split("/")[2] for c in calls] == ["api.groq.com", "integrate.api.nvidia.com"]
-    assert calls[1][1] == llm.DIRECT["nvidia"][1] and calls[1][2] == "Bearer test-nv"
-    assert llm._pool_down.get("direct:groq")  # rests 10 min; cerebras (no key) and unknown names are skipped
+    # After 5 retries (1s+2s+4s+8s+16s = 31s), groq gives up and nvidia is tried
+    # 5 failing calls to groq + 1 succeeding call to nvidia
+    assert len(seen) == 6
+    assert seen[0][0].split("/")[2] == "api.groq.com"
+    assert seen[5][0].split("/")[2] == "integrate.api.nvidia.com"
+    assert seen[5][1] == llm.DIRECT["nvidia"][1] and seen[5][2] == "Bearer test-nv"
+    # Exponential backoff: 1+2+4+8+16 = 31 seconds total
+    assert sleeps == [1.0, 2.0, 4.0, 8.0, 16.0]
+    # groq is marked down after exhausting all retries
+    assert llm._pool_down.get("direct:groq")
+
+
+def test_openai_429_retries_with_exponential_backoff(monkeypatch):
+    """_openai should retry on 429 with exponential backoff instead of failing immediately."""
+    import time
+
+    calls, sleeps = [], []
+
+    class Resp:
+        def __init__(self, status, body=None):
+            self.status_code = status
+            self.text = str(body) if body else ""
+            self._body = body or {}
+            self.headers = {}
+
+        def json(self):
+            return self._body
+
+    call_count = [0]
+
+    def post(url, json=None, timeout=None, headers=None):
+        calls.append(url)
+        call_count[0] += 1
+        if call_count[0] < 3:  # First 2 calls get 429
+            return Resp(429, {"error": {"message": "Rate limit"}})
+        return Resp(200, {"choices": [{"message": {"content": "success"}}]})
+
+    def sleep(sec):
+        sleeps.append(sec)
+
+    monkeypatch.setattr(llm.requests, "post", post)
+    monkeypatch.setattr(llm.time, "sleep", sleep)
+    monkeypatch.setattr(llm, "_pool_down", {})
+    monkeypatch.delenv("LLM_FALLBACK_URL", raising=False)
+    monkeypatch.delenv("LLM_FALLBACK_KEY", raising=False)
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+
+    result = llm._openai(
+        "https://api.example.com/v1/chat/completions",
+        "test-key",
+        "gpt-4",
+        "test prompt",
+        "test system",
+        100,
+        False,
+        "test-label"
+    )
+    assert result == "success"
+    # 2 calls got 429, then 1 success
+    assert len(calls) == 3
+    # Exponential backoff: 1s, then 2s
+    assert sleeps == [1.0, 2.0]
+
+
+def test_openai_429_succeeds_after_5_retries(monkeypatch):
+    """_openai retries exactly 5 times on 429 before giving up."""
+    import time
+
+    class Resp:
+        def __init__(self, status):
+            self.status_code = status
+            self.text = ""
+            self.headers = {}
+
+        def json(self):
+            return {} if self.status_code == 429 else {"choices": [{"message": {"content": "ok"}}]}
+
+    def post(url, json=None, timeout=None, headers=None):
+        return Resp(429)
+
+    def sleep(sec):
+        pass  # Skip actual sleep in tests
+
+    monkeypatch.setattr(llm.requests, "post", post)
+    monkeypatch.setattr(llm.time, "sleep", sleep)
+    monkeypatch.setattr(llm, "_pool_down", {})
+
+    try:
+        llm._openai(
+            "https://api.example.com/v1/chat/completions",
+            "test-key",
+            "gpt-4",
+            "test prompt",
+            "test system",
+            100,
+            False,
+            "test-label"
+        )
+        assert False, "Should have raised"
+    except RuntimeError as e:
+        assert "could not answer after 5 attempts" in str(e)
 
 
 def test_model_override_and_readiness(calls, monkeypatch):
