@@ -501,11 +501,18 @@ def _openai(url: str, key: str, model: str, prompt: str, system: str, max_tokens
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
     if want_json:
         body["response_format"] = {"type": "json_object"}
-    for _ in range(2):
+    # Retry loop with exponential backoff for 429 rate limits
+    for attempt in range(5):
         r = requests.post(url, json=body, timeout=90, headers={"Authorization": f"Bearer {key}"})
         _note(label, r.status_code)
         if r.status_code == 400 and "response_format" in body:
             body.pop("response_format")
+            continue
+        if r.status_code == 429:
+            # Rate limit: wait with exponential backoff, up to 60s
+            wait = min(60, 2 ** attempt)
+            log.warning("%s rate-limited (429), retrying in %.0fs (attempt %d)", label, wait, attempt + 1)
+            time.sleep(wait)
             continue
         if r.status_code >= 400:
             raise RuntimeError(f"{label} {r.status_code}: {r.text[:150]}")
@@ -514,7 +521,7 @@ def _openai(url: str, key: str, model: str, prompt: str, system: str, max_tokens
         if text.strip():
             return text
         raise RuntimeError(f"{label} returned an empty answer")
-    raise RuntimeError(f"{label} could not answer")
+    raise RuntimeError(f"{label} could not answer after {5} attempts")
 
 
 def _backup(prompt: str, system: str, max_tokens: int, want_json: bool) -> str:
